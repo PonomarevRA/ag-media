@@ -60,7 +60,7 @@ def milliseconds(value):
 
 
 def probe_source(source, *, timeout=15):
-    """Read the duration and real audio/video streams of an explicit local file."""
+    """Read local media metadata or raise a diagnostic without exposing external stderr."""
     source = Path(source)
     if not source.is_absolute() or not source.is_file():
         raise ValueError("Укажи абсолютный путь к локальному медиафайлу.")
@@ -71,6 +71,16 @@ def probe_source(source, *, timeout=15):
              "-of", "json", str(source)],
             stderr=subprocess.DEVNULL, timeout=min(15, max(.001, timeout)),
         )
+    except FileNotFoundError as exc:
+        raise ValueError("ffprobe не найден в PATH процесса AG Media. Установи FFmpeg и перезапусти Studio или MCP.") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("ffprobe не успел прочитать параметры медиафайла.") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("ffprobe запустился, но не прочитал медиафайл. Проверь формат и целостность файла.") from exc
+    except OSError as exc:
+        raise ValueError("Не удалось запустить ffprobe. Проверь доступ к исполняемому файлу.") from exc
+
+    try:
         info = json.loads(raw)
         container = info.get("format", {})
         origin = milliseconds(container.get("start_time")) or 0
@@ -96,8 +106,8 @@ def probe_source(source, *, timeout=15):
             duration -= origin
         if duration is None:
             duration = max((row["startMs"] + (row["durationMs"] or 0) for row in streams), default=0)
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        raise ValueError("Не удалось прочитать параметры локального медиафайла.") from exc
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("ffprobe вернул некорректные параметры медиафайла.") from exc
     audio = next((row for row in streams if row["kind"] == "audio"), None)
     video = next((row for row in streams if row["kind"] == "video"), None)
     if not (audio or video):

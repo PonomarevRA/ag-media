@@ -57,6 +57,7 @@ STATIC = {
     "/analysis-step-window.js": ("analysis-step-window.js", "text/javascript; charset=utf-8"),
     "/video-evidence.js": ("video-evidence.js", "text/javascript; charset=utf-8"),
     "/video-frame-inspection.js": ("video-frame-inspection.js", "text/javascript; charset=utf-8"),
+    "/video-reference-comparison.js": ("video-reference-comparison.js", "text/javascript; charset=utf-8"),
     "/timeline-intervals.js": ("timeline-intervals.js", "text/javascript; charset=utf-8"),
     "/video-frame-details.js": ("video-frame-details.js", "text/javascript; charset=utf-8"),
     "/video-overlay.js": ("video-overlay.js", "text/javascript; charset=utf-8"),

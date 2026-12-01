@@ -13,6 +13,7 @@ import {mergeAnalysisPartial, mountMediaAnalysis} from "./video-analysis.js";
 import {mountMusicSample} from "./music-sample.js";
 import {mountVideoScene} from "./video-scene.js";
 import {mountFrameInspection} from "./video-frame-inspection.js";
+import {mountReferenceComparison} from "./video-reference-comparison.js";
 import {mountFrameDetails} from "./video-frame-details.js";
 import {mountVideoOverlay} from "./video-overlay.js";
 import {mountVideoDub} from "./video-dub.js";
@@ -112,6 +113,7 @@ export function mountMediaTranscript(request, currentLanguage) {
   const input = find("media-upload");
   const status = find("media-status");
   const playback = find("media-preview");
+  const referenceComparison = mountReferenceComparison(find, playback);
   const statistics = mountVideoStatistics(find, playback);
   const clothing = mountClothingExport(find, playback, request);
   const profileDialog = mountSpeakerProfileDialog(find, playback);
@@ -291,6 +293,7 @@ export function mountMediaTranscript(request, currentLanguage) {
   /** Free the last local media URL and reset the visible transcript. */
   function reset() {
     images.clear();
+    referenceComparison.reset();
     uiContextRevision++;
     analysis.reset();
     music.setSource(null);

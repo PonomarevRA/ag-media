@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -13,6 +14,28 @@ from voice_studio.graph.media_graph_ingest import (
 
 
 class MediaGraphIngestTests(TestCase):
+    def test_probe_reports_the_failed_step_without_returning_stderr(self):
+        """Tell launch, timeout, rejected input and invalid output apart in Studio and MCP."""
+        failures = (
+            (FileNotFoundError(), "не найден в PATH"),
+            (PermissionError(), "Не удалось запустить ffprobe"),
+            (subprocess.TimeoutExpired(["ffprobe"], 1), "не успел прочитать"),
+            (subprocess.CalledProcessError(1, ["ffprobe"], stderr=b"internal path"), "не прочитал медиафайл"),
+        )
+        with TemporaryDirectory() as root:
+            source = Path(root) / "media.mp4"
+            source.touch()
+            for failure, expected in failures:
+                with self.subTest(failure=failure), patch(
+                    'voice_studio.graph.media_graph_ingest.subprocess.check_output', side_effect=failure,
+                ):
+                    with self.assertRaisesRegex(ValueError, expected) as raised:
+                        probe_source(source)
+                    self.assertNotIn("internal path", str(raised.exception))
+            with patch('voice_studio.graph.media_graph_ingest.subprocess.check_output', return_value=b'[]'), \
+                    self.assertRaisesRegex(ValueError, "некорректные параметры"):
+                probe_source(source)
+
     def test_shifted_matroska_and_mp4_join_at_the_playback_origin(self):
         """Container durations have distinct time bases at a positive start."""
         with TemporaryDirectory() as root:

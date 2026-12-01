@@ -490,6 +490,29 @@
                     aria-expanded="false" aria-controls="media-clothing-export" hidden></button>
             <span id="media-video-export-status" class="muted" role="status"></span>
           </div>
+          <details id="media-reference-comparison" class="capture-options reference-comparison" hidden>
+            <summary>Сравнение кадров</summary>
+            <div class="reference-comparison-frames">
+              <figure>
+                <figcaption>До <output id="media-reference-before-time"></output></figcaption>
+                <canvas id="media-reference-before-frame" width="1" height="1" role="img" hidden></canvas>
+                <button id="media-reference-before-capture" type="button" disabled>Снять кадр «до»</button>
+              </figure>
+              <figure>
+                <figcaption>После <output id="media-reference-after-time"></output></figcaption>
+                <canvas id="media-reference-after-frame" width="1" height="1" role="img" hidden></canvas>
+                <button id="media-reference-after-capture" type="button" disabled>Снять кадр «после»</button>
+              </figure>
+            </div>
+            <label class="reference-comparison-field">Наблюдение <textarea id="media-reference-note" rows="2" maxlength="1000"></textarea></label>
+            <label class="reference-comparison-field">Ссылка на исходный ролик
+              <input id="media-reference-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false"
+                     aria-describedby="media-reference-link-status">
+            </label>
+            <p id="media-reference-link-status" class="muted" role="status" hidden></p>
+            <a id="media-reference-link" target="_blank" rel="noopener noreferrer" hidden>Открыть исходный ролик</a>
+            <p id="media-reference-frame-status" class="muted" role="status" hidden></p>
+          </details>
           <details id="media-clothing-export" class="capture-options" hidden>
             <summary>Маски одежды для монтажа</summary>
             <div class="capture-fields">

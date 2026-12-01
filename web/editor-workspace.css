@@ -222,7 +222,31 @@ body.editor-workspace-focused { overflow: hidden; }
 .editor-preview-secondary > .actions:has(> #media-video-export-status:empty) { display: none; }
 #media-clothing-export[data-toolbar-disclosure="true"]:not([open]) { display: none; }
 #media-clothing-export[data-toolbar-disclosure="true"] > summary { display: none; }
-.editor-workbench[data-bounded="true"] .editor-preview-secondary:has(#media-clothing-export[open]:not([hidden])) { max-block-size: min(42dvh, 22rem); }
+.editor-workbench[data-bounded="true"] .editor-preview-secondary:has(:is(#media-clothing-export, #media-reference-comparison)[open]:not([hidden])) {
+  max-block-size: min(42dvh, 22rem);
+}
+.reference-comparison-frames {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+  gap: var(--studio-gap);
+}
+.reference-comparison-frames figure {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+}
+.reference-comparison-frames output { font-variant-numeric: tabular-nums; }
+.reference-comparison-frames canvas {
+  inline-size: 100%;
+  max-block-size: 30dvh;
+  object-fit: contain;
+  background: var(--surface-alt);
+}
+.reference-comparison-frames button { white-space: normal; }
+.reference-comparison-field { display: grid; gap: 4px; margin-block-start: 8px; }
+.reference-comparison-field :is(input, textarea) { inline-size: 100%; min-inline-size: 0; }
 @container (min-width: 29rem) {
   .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport { grid-template-columns: minmax(0, 1fr) clamp(11.25rem, 30%, 14rem); }
   .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport-clock { grid-column: 2; }
