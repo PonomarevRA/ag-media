@@ -2,8 +2,8 @@ import {uiText} from "./i18n.js";
 import {packMedia} from "./person-layer.js";
 import {accentStyleLabel, voiceProfileLabel} from "./voice-catalog.js";
 
-/** Enroll short, reviewed acoustic references and listen to the saved accent takes. */
-export function mountAccentProfiles(find, request) {
+/** Enroll short voice references with an optional accent and preview the saved takes. */
+export function mountAccentProfiles(find, request, refreshCatalog) {
   const panel = find("voice-accent-profiles");
   const form = find("voice-accent-form");
   const style = find("voice-accent-style");
@@ -18,11 +18,12 @@ export function mountAccentProfiles(find, request) {
   let loading = 0;
 
   function chooseLanguage(reset) {
-    const native = style.value === "german" ? "de" : "ja";
+    const native = {german: "de", japanese: "ja", anime: "ja"}[style.value];
+    const valid = [native, "ru", "en"];
     for (const option of language.options) {
-      option.hidden = option.disabled = ![native, "ru", "en"].includes(option.value);
+      option.hidden = option.disabled = !valid.includes(option.value);
     }
-    if (reset) language.value = native;
+    if (reset || !valid.includes(language.value)) language.value = native || "ru";
   }
 
   async function refresh() {
@@ -31,11 +32,12 @@ export function mountAccentProfiles(find, request) {
       const {profiles} = await request("voice-catalog", undefined, {purpose: "dubbing"});
       if (generation !== loading) return;
       list.replaceChildren();
-      for (const profile of profiles.filter(row => row.accentStyle)) {
+      for (const profile of profiles.filter(row => row.metrics?.metric === "reference-signal-quality")) {
         const row = document.createElement("li");
         row.className = "candidate";
         const label = document.createElement("span");
-        label.textContent = `${voiceProfileLabel(profile)} · ${accentStyleLabel(profile.accentStyle)}`;
+        const delivery = accentStyleLabel(profile.accentStyle) || uiText("Без акцента");
+        label.textContent = `${voiceProfileLabel(profile)} · ${delivery}`;
         const preview = document.createElement("button");
         preview.type = "button";
         preview.textContent = uiText("Прослушать");
@@ -71,7 +73,7 @@ export function mountAccentProfiles(find, request) {
       form.reset();
       chooseLanguage(true);
       status.textContent = uiText("Профиль сохранён. Выбери его для спикера в дубляже.");
-      await refresh();
+      await Promise.all([refresh(), refreshCatalog()]);
     } catch (error) {
       status.textContent = error.message;
     } finally {

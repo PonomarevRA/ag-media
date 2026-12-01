@@ -26,4 +26,4 @@ python3 scripts/build_wiki.py
 python3 scripts/build_wiki.py --check
 ```
 
-Open `/wiki?ui=en`. The wiki does not execute models or read recordings. Its navigation link opens a separate tab, keeping the active studio workspace mounted.
+Open Documentation from the Studio menu. Help uses the current color scheme. Close it to resume work on the same screen.

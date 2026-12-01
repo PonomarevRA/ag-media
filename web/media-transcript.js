@@ -77,6 +77,35 @@ export function applyReportEvidenceLayers(report, current, setters) {
   return current;
 }
 
+/** Switch source forms without remounting or clearing any in-progress input. */
+function mountPreparationTabs(find) {
+  const tabList = find("media-source-tabs");
+  const tabs = [...tabList.querySelectorAll('[role="tab"]')];
+  const select = tab => {
+    for (const item of tabs) {
+      const active = item === tab;
+      const panel = find(item.getAttribute("aria-controls"));
+      const wasHidden = panel.hidden;
+      item.setAttribute("aria-selected", String(active));
+      item.tabIndex = active ? 0 : -1;
+      panel.hidden = !active;
+      if (active && wasHidden) panel.dispatchEvent(new Event("media-tab-shown"));
+    }
+  };
+  for (const tab of tabs) tab.onclick = () => select(tab);
+  tabList.onkeydown = event => {
+    const index = tabs.indexOf(event.target);
+    if (index < 0) return;
+    const target = {ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1}[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    select(tabs[target]);
+    tabs[target].focus();
+  };
+  return select;
+}
+
 /** Connect file and live sources to the shared transcript and subtitle exports. */
 export function mountMediaTranscript(request, currentLanguage) {
   const find = id => document.getElementById(id);
@@ -96,9 +125,11 @@ export function mountMediaTranscript(request, currentLanguage) {
   const editorTimeline = mountVideoTimeline(find, playback, openProfile, overlay.paintSnapshot);
   const frameInspection = mountFrameInspection(find, playback, {
     paint: overlay.paintSnapshot, openObject: editorTimeline.inspectFrameObject, openProfile,
+    getSourceDigest: () => exportData?.sourceDigest,
   });
   mountVideoShortcuts(playback, find("media-panel"), () => displayedEvidence?.timeline?.stepMs ?? 40);
-  const scene = mountVideoScene(find, playback, overlay);
+  const scene = mountVideoScene(find, playback, overlay, (number, timeMs, trigger) =>
+    frameInspection.open("shot", uiText("План"), {shot: number, timeMs}, trigger));
   const analysis = mountMediaAnalysis(find, rerunMediaStages);
   const stageSelection = mountAnalysisStageSelection(find, rerunMediaStages);
   const music = mountMusicSample(find, playback, request);
@@ -111,7 +142,7 @@ export function mountMediaTranscript(request, currentLanguage) {
     workbench: find("media-panel").querySelector(".editor-workbench")});
   mountTranscriptPanel(result, find("editor-inspector-toggle"));
   const sourceName = find("editor-source-name");
-  const analysisOptions = find("media-analysis-options");
+  const selectPreparationTab = mountPreparationTabs(find);
   const list = find("media-segments");
   const chat = mountTranscriptChat(list);
   for (const button of [find("media-srt"), find("media-json")]) {
@@ -191,6 +222,7 @@ export function mountMediaTranscript(request, currentLanguage) {
   let draftTitle;
   const editing = mountTranscriptEditor(find, request, {
     current: () => exportData, title: () => draftTitle || uiText("Транскрипция"), apply: showMaterial,
+    showDrafts: () => selectPreparationTab(find("media-drafts-tab")),
   });
   let monitor = null;
   let outputDevices = new Map();
@@ -734,7 +766,6 @@ export function mountMediaTranscript(request, currentLanguage) {
       const data = displayAnalysisReport(final, true, partial !== null);
       if (tracked) {
         analysis.finish(undefined, data.analysisStages, data.pipeline);
-        analysisOptions.open = false;
       }
       const soundStatus = ["unavailable", "failed"].includes(data.soundAnalysisStatus)
         ? uiText(" · классификация музыки и фоновых звуков недоступна") : "";
@@ -744,9 +775,11 @@ export function mountMediaTranscript(request, currentLanguage) {
       const decisions = (data.speakerReview?.merges?.length ?? 0) + (data.speakerReview?.cueDecisions?.length ?? 0)
         + (data.speakerReview?.shortReplyDecisions?.length ?? 0);
       const reviewed = decisions ? uiText` · уточнений по профилям: ${decisions}` : "";
+      const engine = {"whisper-small": "Whisper Small", "gigaam-v4-rnnt-int8": "GigaAM-v4"}[data.recognitionModel];
+      const fallback = data.recognitionFallback ? uiText(" · GigaAM не завершила распознавание. Использован Whisper.") : "";
       status.textContent = uiText`Готово · фраз: ${data.segments.length}` + detectedLanguage(data) + speakerStatus(data)
-        + (data.recognitionWarning ? " · " + apiText(data.recognitionWarning)
-          : data.recognitionModel === "whisper-small" ? uiText(" · Whisper Small") : "") + context + reviewed
+        + (engine ? " · " + engine : "") + fallback
+        + (data.recognitionWarning ? " · " + apiText(data.recognitionWarning) : "") + context + reviewed
         + (soundName ? " · " + soundName : "") + soundStatus
         + (data.speakerProfileWarning ? " · " + apiText(data.speakerProfileWarning) : "");
       return data;
@@ -760,11 +793,16 @@ export function mountMediaTranscript(request, currentLanguage) {
   }
 
   input.onchange = () => {
-    const file = input.files[0];
+    const files = Array.from(input.files);
+    const file = files[0];
     if (!file) return;
-    if (isImageFile(file)) {
-      input.value = "";
-      images.open(file);
+    input.value = "";
+    if (files.every(isImageFile)) {
+      images.openFiles(files);
+      return;
+    }
+    if (files.length > 1) {
+      status.textContent = uiText("Выбери несколько изображений или один файл видео или аудио.");
       return;
     }
     let options;
@@ -772,7 +810,6 @@ export function mountMediaTranscript(request, currentLanguage) {
       options = speakerOptions();
     } catch (error) {
       status.textContent = error.message;
-      input.value = "";
       return;
     }
     reset();
@@ -784,7 +821,6 @@ export function mountMediaTranscript(request, currentLanguage) {
     music.setSource(file);
     playback.src = mediaUrl;
     playback.hidden = false;
-    input.value = "";
     stageSelection.setSource(file);
     transcribe("transcribe-media", file,
       uiText(file.type.startsWith("audio/") ? "Распознаём речь…" : "Распознаём речь и проверяем видео…"),

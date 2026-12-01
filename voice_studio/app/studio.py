@@ -4,6 +4,7 @@ from voice_studio.builtin_mods.synthesis import capture_synthesis
 from voice_studio.mod_runtime import current_snapshot
 
 from voice_studio.app.transcript_editor import TranscriptEditor
+from voice_studio.app.voice_library import library_counts, update_library
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -31,13 +32,13 @@ from voice_studio.synthesis.engines import (F5_ACCENT_WEIGHTS, MODELS, SINGLE_RE
 from voice_studio.synthesis.fragment_similarity import matching_windows, score_windows
 from voice_studio.prosody.reading_story import recording_story
 from voice_studio.prosody.reference_script import recorded_prompt, reference_script
-from voice_studio.prosody.reference_take_matching import extract_reference_takes
+from voice_studio.prosody.reference_take_matching import REFERENCE_BATCH_SECONDS, extract_reference_takes
 from voice_studio.speech.recognition import SMALL_MODEL, ready as recognition_ready, transcribe
 from voice_studio.prosody.prosody import VERSION as PROSODY_VERSION
 from voice_studio.prosody.revolver import (VERSION as REVOLVER_VERSION, fragment_radius, fragment_trials, mark_lapshi,
                       review_words, synthesis_variants)
 from voice_studio.synthesis.speech_metrics import measure, speaker_encoder
-from voice_studio.synthesis.accent_profiles import reference_language, saved_accent
+from voice_studio.synthesis.accent_profiles import REFERENCE_METRIC, reference_language, saved_accent
 from voice_studio.synthesis.reference_enrollment import MAX_TAKES, check_references, delivery_comparison, inspect_take
 from voice_studio.synthesis.voice_sequence import render_voice_sequence
 from voice_studio.synthesis.voice_catalog import profile_name, voice_catalog
@@ -115,6 +116,8 @@ class Studio:
                 db.execute("ALTER TABLE recordings ADD COLUMN evaluation_only INTEGER NOT NULL DEFAULT 0")
             if "reference_prompt" not in recording_columns:
                 db.execute("ALTER TABLE recordings ADD COLUMN reference_prompt TEXT")
+            if "archived" not in recording_columns:
+                db.execute("ALTER TABLE recordings ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
             profile_columns = {row["name"] for row in db.execute("PRAGMA table_info(profiles)")}
             if "reference_report" not in profile_columns:
                 db.execute("ALTER TABLE profiles ADD COLUMN reference_report TEXT")
@@ -123,6 +126,8 @@ class Studio:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
             if "checkpoint_id" not in columns:
                 db.execute("ALTER TABLE jobs ADD COLUMN checkpoint_id TEXT")
+            if "archived" not in columns:
+                db.execute("ALTER TABLE jobs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
             for name, kind in (("comparison_id", "TEXT"), ("seed", "INTEGER"),
                                ("word_error_rate", "REAL"), ("speaker_cosine", "REAL"), ("variant", "TEXT"), ("baseline_id", "TEXT"),
                                ("comparison_start", "INTEGER"), ("retry_focus", "INTEGER"), ("retry_stress", "INTEGER"),
@@ -157,7 +162,7 @@ class Studio:
     def state(self, language):
         """Return only UI fields, current prompt and engine status."""
         base_whisper_ready = recognition_ready()
-        recordings = self.rows("SELECT * FROM recordings WHERE language=? ORDER BY rowid", (language,))
+        recordings = self.rows("SELECT * FROM recordings WHERE language=? AND archived=0 ORDER BY rowid", (language,))
         corpus_recordings = [row for row in recordings if not row["evaluation_only"]]
         plan = reading_plan(language, PROMPTS[language], corpus_recordings)
         profiles = self.rows("SELECT * FROM profiles WHERE language=? ORDER BY version DESC", (language,))
@@ -167,15 +172,18 @@ class Studio:
                                    comparison_id,seed,word_error_rate,speaker_cosine,speaker_encoder,jobs.variant,
                                    jobs.baseline_id,jobs.retry_focus,jobs.batch_id,jobs.delivery_comparison,jobs.voice_sequence
                             FROM jobs LEFT JOIN checkpoints ON jobs.checkpoint_id=checkpoints.id
-                            WHERE jobs.language=? AND demo=? ORDER BY jobs.rowid DESC""",
+                            WHERE jobs.language=? AND demo=? AND jobs.archived=0 ORDER BY jobs.rowid DESC""",
                          (language, int(self.demo)))
         for job in jobs:
             if job["variant"] == "pilot-plain" and job["status"] == "done" and job["run_id"]:
                 job["listener_choice"] = self.tracking.client.get_run(job["run_id"]).data.tags.get(
                     "listener_stress_choice")
+        with closing(self.connect()) as db:
+            archived = library_counts(db, language, int(self.demo))
         return {"recordings": recordings, "profiles": profiles, **plan, "recognition": base_whisper_ready,
                 "voiceCatalog": voice_catalog(profiles, recordings),
                 "referenceBatchReady": base_whisper_ready or recognition_ready(SMALL_MODEL),
+                "referenceBatchSeconds": REFERENCE_BATCH_SECONDS, "voiceArchive": archived,
                 "checkpoints": checkpoints, "jobs": jobs, "demo": self.demo, "readingStory": recording_story(language),
                 "referenceScript": reference_script(language), "referenceTakeLimit": MAX_TAKES,
                 "autoRuns": self.automatic.state(language), "autoReady": self.automatic.enabled(),
@@ -244,7 +252,7 @@ class Studio:
         if (not isinstance(ids, list) or not 1 <= len(ids) <= maximum
                 or not all(isinstance(key, str) for key in ids) or len(set(ids)) != len(ids)):
             raise ValueError(f"Выберите от 1 до {maximum} разных записей.")
-        rows = self.rows("SELECT * FROM recordings WHERE language=?", (language,))
+        rows = self.rows("SELECT * FROM recordings WHERE language=? AND archived=0", (language,))
         index = {item["id"]: item for item in rows}
         if any(key not in index for key in ids):
             raise ValueError("Некоторые записи больше недоступны.")
@@ -276,8 +284,8 @@ class Studio:
         return report
 
     def import_accent_profile(self, source, metadata):
-        """Validate one accent sample and publish its recording and profile together."""
-        style = metadata.get("style")
+        """Validate one voice reference and publish its recording and profile together."""
+        style = metadata.get("style", "neutral")
         language = reference_language(style, metadata.get("referenceLanguage"))
         text = require_text(metadata.get("text"), 500)
         name = profile_name(metadata.get("name"))
@@ -291,7 +299,9 @@ class Studio:
             take, _, _ = inspect_take({"id": key, "text": text}, wav)
             if take["issues"]:
                 raise ValueError("Нужен чёткий образец речи до 18 секунд без перегруза.")
-            report = {"metric": "reference-signal-quality", "accentStyle": style, "takes": [take], "pairs": []}
+            report = {"metric": REFERENCE_METRIC, "takes": [take], "pairs": []}
+            if style != "neutral":
+                report["accentStyle"] = style
             try:
                 with closing(self.connect()) as db, db:
                     db.execute("BEGIN IMMEDIATE")
@@ -320,11 +330,11 @@ class Studio:
         return voice_catalog(profiles, recordings)
 
     def accent_preview(self, version):
-        """Resolve an accent preview from the reviewed recording, never a caller-supplied path."""
+        """Resolve a preview from an imported reference's saved recording."""
         if not 1 <= version < 2**63:
             return None
         rows = self.rows("SELECT * FROM profiles WHERE version=? AND reference_report IS NOT NULL", (version,))
-        if not rows or not saved_accent(rows[0]["reference_report"]):
+        if not rows or json.loads(rows[0]["reference_report"]).get("metric") != REFERENCE_METRIC:
             return None
         refs = json.loads(rows[0]["refs"])
         if not refs:
@@ -427,6 +437,12 @@ class Studio:
                 raise ValueError("Элемент недоступен для удаления.")
             if kind != "profile":
                 (self.media / f"{key}.wav").unlink(missing_ok=True)
+
+    def archive_voice_library(self, language, action):
+        """Apply a reversible library cleanup with an exclusive SQLite write reservation."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return update_library(db, language, int(self.demo), action)
 
     def write_corpus(self, archive, rows):
         """Write normalized WAVs and JSON Lines manifest to an open archive."""
@@ -872,7 +888,7 @@ class Studio:
                 or not all(isinstance(key, str) for key in ids) or len(set(ids)) != len(ids)):
             raise ValueError("Выберите от 2 до 12 дублей в нужном порядке.")
         rows = self.rows("""SELECT id,text,seconds FROM jobs WHERE language=? AND status='done'
-                            AND kind='synthesis' AND demo=?""", (language, int(self.demo)))
+                            AND kind='synthesis' AND demo=? AND archived=0""", (language, int(self.demo)))
         sources = {row["id"]: row for row in rows}
         if any(key not in sources for key in ids):
             raise ValueError("Некоторые дубли недоступны.")
@@ -899,7 +915,7 @@ class Studio:
     def assemble_blocks(self, language, blocks):
         """Publish a WAV built from approved ranges and retain source provenance."""
         rows = self.rows("""SELECT id, seconds FROM jobs WHERE language=? AND status='done'
-                            AND kind='synthesis' AND demo=?""", (language, int(self.demo)))
+                            AND kind='synthesis' AND demo=? AND archived=0""", (language, int(self.demo)))
         parts = checked_blocks(blocks, {row["id"]: row for row in rows})
         key = uuid4().hex
         target = self.media / f"{key}.wav"

@@ -31,10 +31,13 @@ class VoiceSequenceTests(TestCase):
         self.assertGreaterEqual(found[0]["startMs"], data[1]["offsets"]["to"])
         self.assertLessEqual(found[0]["endMs"], found[1]["startMs"])
 
-    def test_conflicting_marker_and_repeated_match_are_not_saved(self):
+    def test_conflicting_marker_is_rejected_and_a_complete_restart_is_saved(self):
         phrases = spoken_words(GUIDES["en"][0].text)
         self.assertEqual(find_takes("en", whisper_fixture(["number", "two", *phrases]), 10_000), [])
-        self.assertEqual(find_takes("en", whisper_fixture([*phrases, *phrases]), 15_000), [])
+        for previous in (phrases[:4], phrases):
+            segments = whisper_fixture([*previous, *phrases], clock=80_000)
+            [take] = find_takes("en", segments, 180_000)
+            self.assertGreaterEqual(take["startMs"], segments[len(previous) - 1]["offsets"]["to"])
 
     def test_digit_spellings_match_and_uncertain_words_require_a_unique_number(self):
         second, eighth = [spoken_words(GUIDES["en"][index].text) for index in (1, 7)]
@@ -50,8 +53,11 @@ class VoiceSequenceTests(TestCase):
         self.assertGreaterEqual(review[0]["startMs"], segments[1]["offsets"]["to"])
         self.assertLessEqual(review[0]["endMs"], segments[2 + len(second)]["offsets"]["from"])
         self.assertEqual(review_numbered_takes("en", whisper_fixture(second), 20_000, []), [])
-        self.assertEqual(review_numbered_takes("en", whisper_fixture(words + ["number", "2", *second]),
-                                               30_000, exact), [])
+        retake = whisper_fixture(words + ["number", "2", *second[:3], *second])
+        [review] = review_numbered_takes("en", retake, 30_000, exact)
+        self.assertEqual(review["number"], 2)
+        self.assertIn("duck", review["heard"])
+        self.assertGreaterEqual(review["startMs"], retake[len(words) + 4]["offsets"]["to"])
 
     def test_global_selection_picks_smoother_neighbor_on_equal_content(self):
         lead = Take(Path("lead"), 0, 0, -22, 130, [1., 0.])

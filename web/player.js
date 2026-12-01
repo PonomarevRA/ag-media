@@ -88,13 +88,15 @@ export function mountPlayer(audio, name, initialDuration = 0) {
 
   return {
     root,
-    /** Set or clear a recorder preview while retaining the existing audio element. */
-    setSource(source) {
+    /** Set or clear a preview with optional duration and start position in seconds. */
+    setSource(source, seconds = 0, position = 0) {
+      initialDuration = seconds;
       status.textContent = "";
       root.hidden = !source;
       if (source) audio.src = source;
       else audio.removeAttribute("src");
       audio.load();
+      if (source && position > 0) audio.currentTime = position;
       update();
     }
   };

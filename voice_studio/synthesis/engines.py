@@ -154,6 +154,12 @@ def generate(model, job, demo):
         ffmpeg(["-f", "lavfi", "-i", f"sine=frequency={frequency}:duration=1.5", str(output)],
                timeout=bounded_timeout(deadline, 90))
         return
+    # A prepared dub cue can intentionally use literal phonetic input.
+    if job.get("language") == "ru" and not job.get("verbatimText"):
+        from voice_studio.synthesis.russian_numbers import normalize_russian_numbers
+
+        job = {**job, "text": normalize_russian_numbers(job["text"])}
+    job.pop("verbatimText", None)
     if model in commercial_voice.MODELS:
         commercial_voice.generate(model, json.dumps(job), bounded_timeout(deadline, 900))
         return

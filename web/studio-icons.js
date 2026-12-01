@@ -1,6 +1,10 @@
 const paths = {
   edit: "m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4",
   check: "m5 12 4 4L20 5",
+  save: "M4 3h13l3 3v15H4Zm3 0v6h9V3M7 21v-7h10v7",
+  "verified-save": "M4 3h13l3 3v15H4Zm3 0v6h9V3m-8 12 2 2 5-5",
+  archive: "M3 4h18v5H3Zm2 5v11h14V9m-10 4h6",
+  graph: "M7 7l10 4m0 2-10 4M7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm14 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   pin: "m9 3 6 0-1 6 4 4H6l4-4-1-6Zm3 10v8",
   voices: "M3 8v8m4-11v14m4-9v4m3-6v8m4-13v18m4-12v6",
   spell: "M3 15 7 4l4 11M5 10h4m5 8 3 3 5-6",
@@ -25,6 +29,7 @@ const paths = {
   settings: "M4 7h3m4 0h9M4 12h9m4 0h3M4 17h3m4 0h9M7 5v4m6 1v4m-6 1v4",
   menu: "M4 6h16M4 12h16M4 18h16",
   close: "m6 6 12 12M18 6 6 18",
+  "chevron-down": "m6 9 6 6 6-6",
   minimize: "M5 17h14",
   "expand-window": "M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4",
   inspector: "M4 5h16v14H4zM14 5v14m2-10h2m-2 4h2",

@@ -44,6 +44,7 @@ def analyze_image(path, options, *, emit=ignore_progress):
         with stage(emit, "image_vision"), temporary_directory() as directory:
             settings = {key: value for key, value in options.items() if key != "markdown_language"}
             settings["work_dir"] = str(directory)
+            settings["include_qr"] = True
             try:
                 result = run_worker("voice_studio.vision.video_scene", ["--screenshot", source, json.dumps(settings)], [VISION], timeout=110)
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -51,7 +52,8 @@ def analyze_image(path, options, *, emit=ignore_progress):
         if not options["include_objects"]:
             result.update(objects=[], objectStatus="skipped")
         unavailable = (result.get("objectStatus") in {"unavailable", "failed"}
-                       or result.get("uiStatus") in {"partial", "unavailable"})
+                       or result.get("uiStatus") in {"partial", "unavailable"}
+                       or result.get("qrStatus") == "failed")
         if language := options.get("markdown_language"):
             result["markdown"] = screenshot_markdown(result, language)
         return {**result, "schemaVersion": "ag-media-image-analysis/1", "status": "partial" if unavailable else "ok",

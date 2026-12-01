@@ -25,6 +25,18 @@ test("render proposals reject invalid coordinates and distinguish UI candidates 
   assert.equal(items[1].label, "<img onerror=alert(1)>");
 });
 
+test("QR payloads are local data, with boxes even when decoding fails", () => {
+  const payload = "https://example.invalid/<script>";
+  const items = imageItems({qrCodes: [
+    {box: [.1, .2, .3, .4], text: payload},
+    {box: [.5, .2, .3, .4], text: null}
+  ]});
+  assert.deepEqual(items.map(({layer, label, score}) => ({layer, label, score})), [
+    {layer: "qr", label: payload, score: null},
+    {layer: "qr", label: "", score: null}
+  ]);
+});
+
 /** Minimal stateful elements for exercising ownership/cancellation; actual rendering is checked in the browser. */
 class Element {
   constructor() { this.children = []; this.attrs = {}; this.checked = true; this.value = "full"; this.hidden = false;
@@ -59,4 +71,37 @@ test("closing an in-flight image fences stale model completion and releases its 
   assert.equal(find("image-analysis").hidden, true);
   assert.deepEqual(revoked, urls);
   assert.equal(busy.at(-1), false);
+});
+
+test("image tabs serialize analysis and restore the correct results without re-running", async t => {
+  const previous = globalThis.document;
+  globalThis.document = {createElement: () => new Element(), createElementNS: () => new Element()};
+  t.after(() => { globalThis.document = previous; });
+  const nodes = new Map();
+  const find = id => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); };
+  const pending = [];
+  const view = mountImageAnalysis(find, (route, source) => new Promise(resolve => pending.push({source, resolve})),
+    {onOpen() { view.clear(); }, setBusy() {}, workbench: new Element()});
+  t.after(() => view.clear());
+  const files = ["first.png", "second.png"].map(name => Object.assign(new Blob(["fixture"]), {name}));
+  assert.equal(view.openFiles(files), true);
+  const tabs = find("image-tabs").children;
+  assert.equal(tabs.length, 2);
+  tabs[1].onclick();
+  assert.equal(pending.length, 1);
+  assert.match(find("image-status").textContent, /Ожидает/);
+  pending[0].resolve({imageSize: [100, 100], qrCodes: [{box: [.1, .1, .2, .2], text: "first"}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(pending[1].source.name, "second.png");
+  assert.equal(view.snapshot(), null);
+  pending[1].resolve({imageSize: [100, 100], qrCodes: [{box: [.1, .1, .2, .2], text: "second"}]});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(view.snapshot().qrCodes[0].text, "second");
+  tabs[0].onclick();
+  assert.equal(view.snapshot().qrCodes[0].text, "first");
+  assert.equal(tabs[0].attrs["aria-selected"], "true");
+  assert.equal(pending.length, 2);
+  find("image-close").onclick();
+  assert.equal(view.snapshot().source.name, "second.png");
+  assert.equal(find("image-tabs").hidden, true);
 });

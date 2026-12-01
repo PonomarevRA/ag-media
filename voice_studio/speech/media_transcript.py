@@ -1,6 +1,7 @@
 """Extract local media audio and return segment timestamps and SRT subtitles."""
 
-from voice_studio.mod_runtime import analysis_run, submit_with_context
+from voice_studio.mod_runtime import analysis_run, current_snapshot, submit_with_context
+from voice_studio.mods import ModError
 
 from array import array
 from copy import deepcopy
@@ -30,6 +31,8 @@ from voice_studio.vision.face_speakers import bind_faces
 from voice_studio.core.media_resources import batch_media_job, pilot_resources, run_batch_stage
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES
 from voice_studio.speech.recognition import SMALL_MODEL, ready, recognize_file, recognize_result, resolve_whisper_language
+from voice_studio.speech.recognition import detect_whisper_language
+from voice_studio.speech.gigaam import GIGAAM_CAPABILITY, GIGAAM_ID, GIGAAM_MODEL, russian_provider
 from voice_studio.vision.scene_transcript import reconcile_names
 from voice_studio.speech.ocr_checks import measure_ocr_checks
 from voice_studio.speech.speaker_diarization import detect_turns, label_phrases, label_words
@@ -55,8 +58,8 @@ def srt_time(milliseconds):
     return f"{hours:02}:{minutes:02}:{seconds:02},{fraction:03}"
 
 
-def segments_from_whisper(raw, duration_ms, audio_start_ms=0):
-    """Keep nonempty Whisper phrases with ordered offsets inside the uploaded media."""
+def segments_from_whisper(raw, duration_ms, audio_start_ms=0, *, with_words=True):
+    """Keep nonempty ASR phrases and optional word offsets inside the uploaded media."""
     segments = []
     previous_end = 0
     for item in raw:
@@ -68,7 +71,10 @@ def segments_from_whisper(raw, duration_ms, audio_start_ms=0):
         start = max(previous_end, start + audio_start_ms)
         end = min(duration_ms, end + audio_start_ms)
         if start < end:
-            segments.append({"startMs": start, "endMs": end, "text": text})
+            segment = {"startMs": start, "endMs": end, "text": text}
+            if with_words and isinstance(item.get("words"), list):
+                segment["words"] = segments_from_whisper(item["words"], end, audio_start_ms, with_words=False)
+            segments.append(segment)
             previous_end = end
     return segments
 
@@ -449,21 +455,52 @@ def diarize_audio(wav, speaker_count, merge_similar, emit):
     return turns, warning
 
 
-def decode_speech(wav, output, language, small, words, emit, threads=None):
-    """Read the original Whisper segmentation and native language result."""
+def decode_russian(snapshot, provider, wav, output, words, threads):
+    """Invoke one Russian batch and require at least one usable source-clock cue."""
+    options = ["-sow", "-ml", "1"] if words else []
+    result, = snapshot.invoke_mod(provider, GIGAAM_CAPABILITY, {
+        "jobs": [[str(wav), str(output)]], "language": "ru", "options": options, "threads": threads or 4,
+    })
+    raw = result["transcription"]
+    with wave.open(str(wav)) as audio:
+        duration = audio.getnframes() * 1000 // audio.getframerate()
+    if not segments_from_whisper(raw, duration):
+        raise ValueError("No timed Russian speech")
+    return raw
+
+
+def decode_speech(wav, output, language, small, words, emit, threads=None, *, routing=None):
+    """Route Russian through its installed mod and keep Whisper as the general-purpose decoder."""
     model_options = {"model": SMALL_MODEL} if small else {}
     if threads is not None:
         model_options["threads"] = threads
     with stage(emit, "whisper") as progress:
+        snapshot = current_snapshot() if routing is not None and language in ("ru", "auto") else None
+        provider = russian_provider(snapshot) if snapshot is not None else None
+        detected = language
+        if provider and language == "auto":
+            detected = detect_whisper_language(wav, output, **model_options) or "auto"
+        if provider and detected == "ru":
+            detail = "GigaAM-v4" if provider == GIGAAM_ID else provider
+            emit({"stage": "whisper", "state": "running", "detail": detail})
+            try:
+                raw = decode_russian(snapshot, provider, wav, output, words, threads)
+                routing["recognitionProvider"] = provider
+                routing["recognitionModel"] = GIGAAM_MODEL if provider == GIGAAM_ID else provider
+                progress["detail"] = detail
+                return raw, "ru"
+            except (ModError, OSError, ValueError, TypeError, KeyError, wave.Error):
+                logging.getLogger(__name__).warning("Russian ASR provider %s failed; using Whisper.", provider)
+                routing["recognitionFallback"] = {"from": provider, "to": "whisper", "reason": "recognition-failed"}
         progress["detail"] = "Whisper Small" if small else "Whisper Base"
-        if language == "auto":
-            response = recognize_result(wav, output, language, words=words, timeout=600, **model_options)
+        if detected == "auto":
+            response = recognize_result(wav, output, detected, words=words, timeout=600, **model_options)
             return response["transcription"], (response.get("result") or {}).get("language")
-        raw = recognize_file(wav, output, language, words=words, timeout=600, **model_options)
-        return raw, language
+        raw = recognize_file(wav, output, detected, words=words, timeout=600, **model_options)
+        return raw, detected
 
 
-def recognize_and_diarize(wav, output, language, small, speakers, speaker_count, merge_similar, emit):
+def recognize_and_diarize(wav, output, language, small, speakers, speaker_count, merge_similar, emit, *, routing=None):
     """Overlap independent phrase ASR and diarization where the host has enough CPU."""
     parallel = small and speakers and (os.cpu_count() or 1) >= 6 and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
     resources = pilot_resources()
@@ -474,12 +511,12 @@ def recognize_and_diarize(wav, output, language, small, speakers, speaker_count,
         notify = serialized_progress(emit)
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="speaker-diarization") as worker:
             pending = submit_with_context(worker, diarize_audio, wav, speaker_count, merge_similar, notify)
-            raw, detected = decode_speech(wav, output, language, small, False, notify, threads)
+            raw, detected = decode_speech(wav, output, language, small, False, notify, threads, routing=routing)
             turns, warning = pending.result()
         return raw, detected, turns, warning
 
     turns, warning = diarize_audio(wav, speaker_count, merge_similar, emit) if speakers else ([], None)
-    raw, detected = decode_speech(wav, output, language, small, bool(turns) and not small, emit, threads)
+    raw, detected = decode_speech(wav, output, language, small, bool(turns) and not small, emit, threads, routing=routing)
     return raw, detected, turns, warning
 
 
@@ -492,6 +529,9 @@ def prepare_media_cues(segments, turns, as_phrases, audio_start_ms, overlaps):
     for original in segments:
         item = {**original, "startMs": original["startMs"] + audio_start_ms,
                 "endMs": original["endMs"] + audio_start_ms}
+        if original.get("words"):
+            item["words"] = [{**word, "startMs": word["startMs"] + audio_start_ms,
+                              "endMs": word["endMs"] + audio_start_ms} for word in original["words"]]
         if window := original.get("speakerAudioWindow"):
             item["speakerAudioWindow"] = {
                 "startMs": window["startMs"] + audio_start_ms,
@@ -527,9 +567,10 @@ def transcribe_wav(wav, work, language, audio_start_ms=0, allow_empty=False, *,
     language = resolve_whisper_language(language, SMALL_MODEL if small else None, clip_languages=clip_languages)
     automatic = language == "auto"
     supported = CLIP_LANGUAGES if clip_languages else STUDIO_LANGUAGES
+    routing = {}
     raw, detected, turns, warning = run_batch_stage(
         recognize_and_diarize, wav, work / "transcript", language, small, speakers, speaker_count,
-        merge_similar, emit, allow_empty=allow_empty)
+        merge_similar, emit, allow_empty=allow_empty, routing=None if allow_empty else routing)
     segments = segments_from_whisper(raw, duration_ms)
     if not segments and not (allow_empty or audio_layers):
         raise ValueError("В файле не найдено разборчивой речи.")
@@ -552,6 +593,7 @@ def transcribe_wav(wav, work, language, audio_start_ms=0, allow_empty=False, *,
         preview = prepare_media_cues(preview, turns, small, audio_start_ms, overlaps)
         draft = transcript_result(preview, duration_ms + audio_start_ms, language)
         draft["recognitionModel"] = "whisper-small" if small else "whisper-base"
+        draft.update(routing)
         draft["recognitionRecovery"] = {
             "state": "running", "coveredEndMs": preview[-1]["endMs"],
             "previewRanges": [{"startMs": cue["startMs"], "endMs": cue["endMs"]} for cue in preview],
@@ -581,6 +623,9 @@ def transcribe_wav(wav, work, language, audio_start_ms=0, allow_empty=False, *,
         result["recognitionModel"] = "whisper-small" if small else "whisper-base"
         if not small:
             result["recognitionWarning"] = "Whisper Small не установлен. Использован Whisper Base."
+    if routing.get("recognitionProvider"):
+        result.pop("recognitionWarning", None)
+    result.update(routing)
     if recovery is not None:
         for window in recovery["retried"] + recovery["unresolved"]:
             window["startMs"] += audio_start_ms

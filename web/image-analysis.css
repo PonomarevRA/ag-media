@@ -10,6 +10,9 @@
 .image-analysis-actions .studio-icon { border: 0; border-radius: 4px; background: transparent; box-shadow: none; }
 .image-analysis-actions .studio-icon:hover:not(:disabled) { background: var(--surface-alt); }
 #image-source { overflow-wrap: anywhere; margin-block: 4px; }
+.media-option-keys.image-tabs { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); margin-block: 8px; }
+.image-tabs[hidden] { display: none; }
+.image-tabs > button { min-inline-size: 0; }
 .image-analysis-settings { display: grid; grid-template-columns: minmax(0, 1fr); margin-block: 12px; gap: 12px; }
 .image-analysis-choices, .image-analysis-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .image-analysis-controls { align-items: flex-end; }
@@ -31,8 +34,10 @@
 .image-box-objects { stroke: #53ccb5; }
 .image-box-ui { stroke: #ffa347; stroke-dasharray: 5 2; }
 .image-box-text { stroke: #7bbcff; }
+.image-box-qr { stroke: #fff; stroke-width: 2; filter: drop-shadow(0 0 2px #000); }
 .image-box.selected { stroke: white; stroke-width: 3; filter: drop-shadow(0 0 2px #000); }
 .image-analysis-layers { margin-block-end: 10px; }
+#image-qr-layer[hidden] { display: none; }
 .image-analysis-list { min-inline-size: 0; max-block-size: min(60vh, 640px); overflow: auto; border-block-start: 1px solid var(--line); }
 .image-detection { display: flex; inline-size: 100%; min-inline-size: 0; justify-content: space-between; text-align: start; gap: 10px; border: 0; border-block-end: 1px solid var(--line); border-radius: 0; background: transparent; }
 .image-detection span { min-inline-size: 0; overflow-wrap: anywhere; }

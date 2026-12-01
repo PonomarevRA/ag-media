@@ -17,6 +17,7 @@ export function mountVideoDub(find, request) {
   const modOption = method.querySelector('[value="model"]');
   const whisperOption = method.querySelector('[value="whisper"]');
   const reduceAccent = find("media-dub-pronunciation");
+  const expandInitialisms = find("media-dub-expand-initialisms");
   const profilePanel = find("media-dub-profiles");
   let source;
   let language;
@@ -43,7 +44,7 @@ export function mountVideoDub(find, request) {
     const message = crossLanguage && method.value !== "whisper" && translationInfo?.message;
     translationStatus.textContent = message ? apiText(message) : "";
     translationStatus.hidden = !message;
-    dubLanguage.disabled = reduceAccent.disabled = method.disabled = working;
+    dubLanguage.disabled = reduceAccent.disabled = expandInitialisms.disabled = method.disabled = working;
     for (const select of profileSelects.values()) select.disabled = active === source;
   }
 
@@ -168,9 +169,12 @@ export function mountVideoDub(find, request) {
 
   /** Keep each language draft when switching dubbing language. */
   dubLanguage.onchange = () => {
-    for (const {cue, input, drafts} of rows) {
+    for (const {cue, input, drafts, speaking, spokenDrafts} of rows) {
       drafts[target] = input.value;
       input.value = drafts[dubLanguage.value] ?? (dubLanguage.value === language ? cue.sourceText : "");
+      spokenDrafts[target] = speaking.input.value;
+      speaking.input.value = spokenDrafts[dubLanguage.value] ?? "";
+      speaking.updateSummary();
     }
     target = dubLanguage.value;
     status.textContent = "";
@@ -251,8 +255,9 @@ export function mountVideoDub(find, request) {
         if (!await fillTranslation(file, outputLanguage, selectedMethod)) return;
       }
       const textKey = outputLanguage === "en" ? "englishText" : "targetText";
-      const cues = rows.map(({cue, input, pace}) => ({
+      const cues = rows.map(({cue, input, pace, speaking}) => ({
         ...cue, [textKey]: input.value.trim(), tempo: pace.value ? pace.valueAsNumber : undefined,
+        spokenText: speaking.input.value.trim() || undefined,
       }));
       const missing = cues.findIndex(cue => !cue[textKey]);
       if (missing >= 0) {
@@ -264,6 +269,7 @@ export function mountVideoDub(find, request) {
       const blob = await request("video-dub", packMedia(file, {
         sourceLanguage: language, dubLanguage: outputLanguage, cues,
         pronunciationMode,
+        expandInitialisms: expandInitialisms.checked,
         speakerProfiles,
       }));
       if (source !== file) return;
@@ -280,8 +286,10 @@ export function mountVideoDub(find, request) {
   return {setData(file, data) {
     const previous = new Map();
     if (source === file) {
-      for (const {cue, input, pace, drafts} of rows) {
-        previous.set(cue.startMs, {drafts: {...drafts, [target]: input.value}, tempo: pace.value});
+      for (const {cue, input, pace, drafts, speaking, spokenDrafts} of rows) {
+        previous.set(cue.startMs, {drafts: {...drafts, [target]: input.value}, tempo: pace.value,
+          sourceText: cue.sourceText, spokenDrafts: {...spokenDrafts, [target]: speaking.input.value},
+          speakingOpen: speaking.details.open});
       }
     } else {
       root.open = false;
@@ -314,6 +322,8 @@ export function mountVideoDub(find, request) {
       const drafts = saved?.drafts ?? {};
       input.value = drafts[target] ?? (language === target ? text : "");
       label.append(input);
+      const spokenDrafts = saved?.sourceText === text ? saved.spokenDrafts : {};
+      const speaking = spokenEditor(rows.length + 1, spokenDrafts[target] ?? "", saved?.speakingOpen);
       const paceLabel = document.createElement("label");
       paceLabel.className = "select-field media-dub-pace";
       paceLabel.textContent = uiText("Темп (×)");
@@ -326,12 +336,34 @@ export function mountVideoDub(find, request) {
       pace.setAttribute("aria-label", uiText`Темп реплики ${rows.length + 1} (×, пустое поле — авто)`);
       pace.value = saved?.tempo ?? "";
       paceLabel.append(pace);
-      row.append(sourceLine, label, paceLabel);
+      row.append(sourceLine, label, speaking.details, paceLabel);
       list.append(row);
-      rows.push({cue: {startMs, endMs, speaker, sourceText: text, overlap: Boolean(segment.overlap)}, input, pace, drafts});
+      rows.push({cue: {startMs, endMs, speaker, sourceText: text, overlap: Boolean(segment.overlap)},
+        input, pace, drafts, speaking, spokenDrafts});
     }
     syncButton();
     void loadProfiles();
     void loadTranslator();
   }};
+}
+
+/** Add an optional pronunciation edit with a visible indicator when it is applied. */
+function spokenEditor(number, value, open) {
+  const details = document.createElement("details");
+  details.className = "media-dub-spoken";
+  details.open = Boolean(open);
+  const summary = document.createElement("summary");
+  const input = document.createElement("textarea");
+  input.rows = 2;
+  input.maxLength = 1000;
+  input.value = value;
+  input.placeholder = uiText("Только для голоса. Субтитры сохраняют текст дубляжа.");
+  input.setAttribute("aria-label", uiText`Как произнести реплику ${number}`);
+  const updateSummary = () => {
+    summary.textContent = uiText(input.value.trim() ? "Произношение изменено" : "Как произнести");
+  };
+  input.addEventListener("input", updateSummary);
+  updateSummary();
+  details.append(summary, input);
+  return {details, input, updateSummary};
 }

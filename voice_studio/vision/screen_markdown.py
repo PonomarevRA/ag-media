@@ -18,10 +18,12 @@ LABELS = {
 ROLES = {
     "ru": {"text_line": "Текст", "button_candidate": "Кнопка?", "field_candidate": "Поле ввода?",
            "icon_candidate": "Иконка?", "block_candidate": "Блок?", "window": "Окно",
-           "list": "Список", "list_row": "Строка списка", "timeline_clip": "Клип", "object": "Предмет"},
+           "list": "Список", "list_row": "Строка списка", "timeline_clip": "Клип", "object": "Предмет",
+           "qr_code": "QR-код"},
     "en": {"text_line": "Text", "button_candidate": "Button?", "field_candidate": "Field?",
            "icon_candidate": "Icon?", "block_candidate": "Block?", "window": "Window",
-           "list": "List", "list_row": "List row", "timeline_clip": "Clip", "object": "Object"},
+           "list": "List", "list_row": "List row", "timeline_clip": "Clip", "object": "Object",
+           "qr_code": "QR code"},
 }
 
 
@@ -126,6 +128,9 @@ def screenshot_markdown(result, language="ru"):
         controls.extend({**row, "role": role} for row in structure.get(field, ()))
     controls.extend({**row, "role": "list_row"} for group in structure.get("lists", ()) for row in group.get("rows", ()))
     controls.extend({**row, "role": "object", "text": row.get("label")} for row in result.get("objects", ()))
+    unreadable_qr = "Код не прочитан" if language == "ru" else "Code unreadable"
+    controls.extend({**row, "role": "qr_code", "text": row.get("text") or unreadable_qr}
+                    for row in result.get("qrCodes", ()))
     items = entries(result.get("ocr", ()), controls)
     return "\n".join([f"# {title}", "", note, "", *screen_section(items, width, height, language, grid.get("grid"))])
 

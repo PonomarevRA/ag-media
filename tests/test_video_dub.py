@@ -25,6 +25,29 @@ def cue(start, end, number):
 
 
 class VideoDubTests(TestCase):
+    def test_spoken_text_takes_precedence_over_optional_initialisms(self):
+        base = {"sourceLanguage": "ru", "dubLanguage": "ru"}
+        row = {**cue(0, 900, 1), "targetText": "(API), OCR. SDK.ru `SRT` GPU-core"}
+
+        def parsed(**options):
+            """Read one validated cue with the requested preparation flags."""
+            return clean_cues({**base, "cues": [row], **options}, 1000)[0][0]
+
+        self.assertNotIn("spokenText", parsed())
+        expanded = parsed(expandInitialisms=True)
+        self.assertEqual(expanded["targetText"], row["targetText"])
+        self.assertEqual(expanded["spokenText"], "(эй пи ай), оу си ар. SDK.ru `SRT` GPU-core")
+        row["spokenText"] = "  Три с  половиной сантиметра.  "
+        self.assertEqual(parsed(expandInitialisms=True)["spokenText"], "Три с половиной сантиметра.")
+        row["spokenText"] = {}
+        with self.assertRaisesRegex(ValueError, "Текст произнесения"):
+            parsed(expandInitialisms=True)
+        row.pop("spokenText")
+        with self.assertRaisesRegex(ValueError, "настройка чтения"):
+            parsed(expandInitialisms="false")
+        row["englishText"] = "Use the SDK and GPU."
+        self.assertEqual(parsed(dubLanguage="en", expandInitialisms=True)["spokenText"], "Use the S D K and G P U.")
+
     @skipUnless(which("ffmpeg"), "FFmpeg is required")
     def test_anime_profile_keeps_reference_conditioning_and_fits_the_slot(self):
         mode = []
@@ -137,7 +160,7 @@ class VideoDubTests(TestCase):
 
         def fake_generate(engine, job, demo):
             """Write discernible fixed PCM so assertions can inspect the timeline."""
-            selected.append((engine, job["language"], job["references"][0]["text"], job["pronunciationMode"]))
+            selected.append((engine, job["language"], job["references"][0]["text"], job["pronunciationMode"], job["text"]))
             with open_pcm(job["output"]) as audio:
                 audio.writeframes(b"\x10\x01" * (RATE // 4))
 
@@ -155,12 +178,13 @@ class VideoDubTests(TestCase):
                     "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
                     "-c:v", "libx264", "-c:a", "aac", str(source)])
             archive = folder / "dub.zip"
-            cues = [cue(250, 1250, 1), {**cue(1500, 2600, 2), "tempo": 1}]
+            cues = [cue(250, 1250, 1), {**cue(1500, 2600, 2), "tempo": 1, "spokenText": "Test line two"}]
             with (patch('voice_studio.synthesis.video_dub.ready', return_value=True),
                   patch('voice_studio.synthesis.video_dub.generate', side_effect=fake_generate),
                   patch('voice_studio.synthesis.video_dub.prepare_background', side_effect=separated_bed)):
                 report = build_video_dub(source, {"sourceLanguage": "ru", "cues": cues}, folder, archive)
-            self.assertEqual(selected, [("qwen", "en", row["sourceText"], "source") for row in cues])
+            self.assertEqual(selected, [("qwen", "en", row["sourceText"], "source", row.get("spokenText", row["englishText"]))
+                                        for row in cues])
             self.assertEqual(report["durationMs"], 3000)
             first, second = report["cues"]
             self.assertEqual((first["tempo"], second["tempo"]), (0.8, 1))
@@ -190,7 +214,9 @@ class VideoDubTests(TestCase):
                 self.assertCountEqual(package.namelist(),
                                       ["original-and-english.mp4", "english.wav", DIALOGUE_WAV,
                                        BACKGROUND_WAV, "english.srt", "dub-report.json"])
-                self.assertIn("00:00:01,500 --> 00:00:01,750", package.read("english.srt").decode())
+                subtitles = package.read("english.srt").decode()
+                self.assertIn("00:00:01,500 --> 00:00:01,750\nTest line 2", subtitles)
+                self.assertNotIn("Test line two", subtitles)
 
             with (patch('voice_studio.synthesis.video_dub.ready', return_value=True),
                   patch('voice_studio.synthesis.video_dub.generate', side_effect=fake_generate),
@@ -199,8 +225,8 @@ class VideoDubTests(TestCase):
                                "profileVersion": 5, "recordedLanguage": "en"}}
                 report = build_video_dub(source, {"sourceLanguage": "ru", "cues": cues},
                                          folder, archive, voice_prompts=prompts)
-            self.assertEqual(selected[-2:], [("qwen", "en", "Chosen reference.", "source"),
-                                              ("qwen", "en", cues[1]["sourceText"], "source")])
+            self.assertEqual(selected[-2:], [("qwen", "en", "Chosen reference.", "source", "Test line 1"),
+                                            ("qwen", "en", cues[1]["sourceText"], "source", "Test line two")])
             self.assertEqual(report["references"][1], {"profileVersion": 5, "recordedLanguage": "en"})
             self.assertEqual(report["references"][2]["startMs"], 1500)
 
@@ -211,7 +237,7 @@ class VideoDubTests(TestCase):
                     "sourceLanguage": "en", "dubLanguage": "ru", "pronunciationMode": "neutral",
                     "cues": [{**cues[0], "targetText": "Русская реплика"}],
                 }, folder, archive)
-            self.assertEqual(selected[-1], ("qwen", "ru", cues[0]["sourceText"], "neutral"))
+            self.assertEqual(selected[-1], ("qwen", "ru", cues[0]["sourceText"], "neutral", "Русская реплика"))
             self.assertEqual(report["pronunciationMode"], "neutral")
             with ZipFile(archive) as package:
                 self.assertCountEqual(package.namelist(),

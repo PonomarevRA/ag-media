@@ -25,6 +25,7 @@ from voice_studio.vision.image_input import (
     MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_PIXELS, IMAGE_SLOT as SLOT, verify_image,
 )
 MAX_SCROLL_CAPTURES = 24
+MAX_BATCH_IMAGES = 16
 MAX_SCROLL_BYTES = 96 * 1024 * 1024
 UI_LANE = AsyncWorkLane("screen-ui", workers=1, capacity=1)
 SESSIONS = ScreenSessions()
@@ -92,7 +93,7 @@ def analyze_image_bytes(data, mode, box, session_dir):
         copy.write_bytes(data)
         verify_image(copy)
         options = {"mode": mode, "region": box, "session_dir": str(session_dir) if session_dir else None,
-                   "work_dir": directory}
+                   "work_dir": directory, "include_qr": True}
         try:
             return run_worker("voice_studio.vision.video_scene", ["--screenshot", copy, json.dumps(options)], [VISION], timeout=110)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -120,6 +121,8 @@ def screen_ids(result):
             assign(row, "row", row.get("text") or "")
     for item in structure.get("timelineClips", []):
         assign(item, "timeline-clip", item.get("text") or "")
+    for item in result.get("qrCodes", []):
+        assign(item, "qr-code", item.get("text") or "")
     return result
 
 
@@ -142,7 +145,8 @@ def analyze_screenshot(file_path, language, *, mode="full", region=None, session
             result = screen_ids(analyze_image_bytes(data, mode, box, session_dir))
             if known is not None:
                 statuses = result["ocrStatuses"]
-                if all(statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
+                if result.get("qrStatus") != "failed" and all(
+                       statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
                        for prefix in ("", "controls-")):
                     retain(known, key, result)
     finally:
@@ -202,6 +206,64 @@ def analyze_scroll_screenshots(file_paths, region=None, timestamps_ms=None, sess
         SLOT.release()
 
 
+def analyze_screenshot_batch(file_paths, language, mode, session_id):
+    """Run the normal still-image pipeline in order and isolate per-file failures."""
+    if not 1 <= len(file_paths) <= MAX_BATCH_IMAGES:
+        raise ValueError(f"Передай от 1 до {MAX_BATCH_IMAGES} файлов PNG или JPEG.")
+    items = []
+    for path in file_paths:
+        try:
+            report = analyze_screenshot(path, language, mode=mode, session_id=session_id)
+            items.append({"path": path, "status": "ok", "report": report})
+        except ValueError as exc:
+            items.append({"path": path, "status": "failed", "error": str(exc)})
+    return {"items": items}
+
+
+def changed_observations(before, after):
+    """Return unmatched occurrences in order, retaining their original source boxes."""
+    def unmatched(source, target):
+        """Consume one exact text match per observation in the other image."""
+        remaining = Counter(row["text"] for row in target if row.get("text"))
+        result = []
+        for row in source:
+            if not (text := row.get("text")):
+                continue
+            if remaining[text]:
+                remaining[text] -= 1
+            else:
+                result.append({"text": text, "box": row["box"]})
+        return result
+
+    return {"removed": unmatched(before, after), "added": unmatched(after, before)}
+
+
+def compare_screenshots(reference_path, candidate_path, mode, session_id):
+    """Compare recognized text/QR and measure pixel changes for an aligned image pair."""
+    before = analyze_screenshot(reference_path, "en", mode=mode, session_id=session_id)
+    after = analyze_screenshot(candidate_path, "en", mode=mode, session_id=session_id)
+    with temporary_directory() as folder:
+        captures = []
+        for report in (before, after):
+            data = screenshot_bytes(Path(report["source"]["path"]))
+            if sha256(data).hexdigest() != report["source"]["sha256"]:
+                raise ValueError("Изображение изменилось во время сравнения. Повтори запрос.")
+            path = Path(folder) / f"image-{len(captures)}"
+            path.write_bytes(data)
+            captures.append(path)
+        try:
+            pixels = run_worker("voice_studio.vision.screen_diff", captures, [VISION], timeout=25)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pixels = {"status": "failed", "regions": []}
+    return {"reference": {"source": before["source"], "imageSize": before["imageSize"],
+                          "uiStatus": before.get("uiStatus"), "qrStatus": before.get("qrStatus")},
+            "candidate": {"source": after["source"], "imageSize": after["imageSize"],
+                          "uiStatus": after.get("uiStatus"), "qrStatus": after.get("qrStatus")},
+            "coordinateSpace": "normalized-oriented-image", "pixels": pixels,
+            "ocr": changed_observations(before["ocr"], after["ocr"]),
+            "qr": changed_observations(before.get("qrCodes", ()), after.get("qrCodes", ()))}
+
+
 def register_screen_tools(mcp):
     """Register the screen-analysis entry point in the local MCP catalog."""
     @mcp.tool()
@@ -209,10 +271,11 @@ def register_screen_tools(mcp):
                              mode: Literal["overview", "full"] = "full",
                              region: list[float] | None = None, session_id: str | None = None,
                              format: Literal["json", "markdown"] = "json") -> dict:
-        """Read a local PNG/JPEG screenshot with offline OCR.
+        """Read a local PNG/JPEG screenshot with offline OCR and QR decoding.
         Use overview for one fast OCR pass and a map of visible windows, lists, and timeline clips.
         Use full for detailed OCR of the whole screenshot or a selected normalized [x,y,width,height] region.
         Set format=markdown for a visual table and role sections with pixel coordinates for screen_crop.
+        QR results include normalized corners, a box, and text when the code can be decoded.
         Reuse one session_id across calls to avoid OCR on unchanged pixels. The draft language does not change OCR.
         Uses an independent bounded UI lane while video analysis runs; a simultaneous UI request returns busy.
         """
@@ -221,6 +284,23 @@ def register_screen_tools(mcp):
         if format == "markdown":
             return {"status": result["status"], "markdown": screenshot_markdown(result, language)}
         return result
+
+    @mcp.tool()
+    async def screen_analyze_batch(file_paths: list[str], mode: Literal["overview", "full"] = "overview",
+                                   language: Literal["ru", "en"] = "ru", session_id: str | None = None) -> dict:
+        """Analyze up to 16 local PNG/JPEG files in order, returning separate OCR, QR and layout reports.
+        Each item reports its own error or result. Use absolute paths and reuse session_id when comparing later.
+        """
+        return await UI_LANE.run(analyze_screenshot_batch, file_paths, language, mode, session_id)
+
+    @mcp.tool()
+    async def screen_compare(reference_path: str, candidate_path: str, mode: Literal["overview", "full"] = "overview",
+                             session_id: str | None = None) -> dict:
+        """Compare two local PNG/JPEG files. Return added/removed OCR and QR observations with source boxes.
+        For equally sized images also return pixel differences without geometric registration.
+        Reuse session_id to reuse recognition from screen_analyze_batch.
+        """
+        return await UI_LANE.run(compare_screenshots, reference_path, candidate_path, mode, session_id)
 
     @mcp.tool()
     async def screen_scroll(file_paths: list[str], region: list[float] | None = None,

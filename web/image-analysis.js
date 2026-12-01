@@ -12,148 +12,289 @@ export function mountImageAnalysis(find, request, {onOpen, setBusy, workbench}) 
   const run = find("image-run"), cancel = find("image-cancel"), download = find("image-json");
   const markdown = find("image-markdown");
   const objects = find("image-objects"), ui = find("image-ui"), mode = find("image-detail");
-  const layers = {objects: find("image-layer-objects"), ui: find("image-layer-ui"), text: find("image-layer-text")};
-  let source = null, url = null, report = null, items = [], selected = null, controller = null, epoch = 0;
+  const qrLayer = find("image-qr-layer");
+  const layers = {objects: find("image-layer-objects"), ui: find("image-layer-ui"), text: find("image-layer-text"),
+    qr: find("image-layer-qr")};
+  const tabs = find("image-tabs"), tabPanel = find("image-tabpanel");
+  const entries = [];
+  let active = null, operation = null, nextTab = 0;
 
-  /** Release only this image's pending UI request and in-memory source when another material is opened. */
+  /** Release previews and fence off completions when switching away from image analysis. */
   function clear() {
-    epoch++;
-    if (controller) { controller.abort(); controller = null; setBusy(false); }
-    if (url) URL.revokeObjectURL(url);
-    source = url = report = null;
-    items = [];
+    const previous = operation;
+    operation = null;
+    previous?.abort.abort();
+    for (const entry of entries) if (entry.url) URL.revokeObjectURL(entry.url);
+    entries.length = 0;
+    active = null;
     image.removeAttribute("src");
     overlay.replaceChildren();
     list.replaceChildren();
+    tabs.replaceChildren();
+    tabs.hidden = qrLayer.hidden = true;
     panel.hidden = true;
     workbench.hidden = false;
+    if (previous) setBusy(false);
   }
 
-  /** Set competing-source and model-setting state while preserving an available cancel action. */
-  function busy(value) {
-    setBusy(value);
-    run.disabled = objects.disabled = ui.disabled = mode.disabled = value;
-    cancel.hidden = !value;
+  /** Build stable tabs for the opened files. Their reports live independently of the shared view. */
+  function renderTabs() {
+    tabs.hidden = entries.length < 2;
+    tabs.replaceChildren();
+    for (const entry of entries) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.id = entry.id;
+      button.textContent = entry.source.name;
+      button.title = entry.source.name;
+      button.setAttribute("role", "tab");
+      button.setAttribute("aria-controls", "image-tabpanel");
+      button.onclick = () => select(entry);
+      entry.tab = button;
+      tabs.append(button);
+    }
   }
+
+  /** Reflect the selected file and restore its own analysis settings and display layers. */
+  function select(entry) {
+    active = entry;
+    if (!entry.url) entry.url = URL.createObjectURL(entry.source);
+    image.src = entry.url;
+    objects.checked = entry.options.objects;
+    ui.checked = entry.options.ui;
+    mode.value = entry.options.mode;
+    for (const [layer, control] of Object.entries(layers)) control.checked = entry.layers[layer];
+    for (const item of entries) {
+      item.tab.setAttribute("aria-selected", String(item === entry));
+      item.tab.tabIndex = item === entry ? 0 : -1;
+    }
+    tabPanel.setAttribute("role", tabs.hidden ? "group" : "tabpanel");
+    tabPanel.setAttribute("aria-labelledby", tabs.hidden ? "image-title" : entry.id);
+    updateActive();
+    render();
+  }
+
+  /** Render status and available actions without disturbing focus or the detection list. */
+  function updateActive() {
+    if (!active) return;
+    const processing = operation?.entry === active;
+    const pending = active.queued || (processing && !operation.cancelled);
+    run.disabled = objects.disabled = ui.disabled = mode.disabled = active.queued || processing;
+    cancel.hidden = !pending;
+    panel.setAttribute("aria-busy", String(pending));
+    status.textContent = active.status;
+    download.disabled = !active.report;
+    markdown.disabled = !active.report?.markdown;
+    const dimensions = active.report?.imageSize?.join(" × ");
+    find("image-source").textContent = dimensions ? `${active.source.name} · ${dimensions}` : active.source.name;
+    const count = layer => active.items.filter(item => item.layer === layer).length;
+    summary.textContent = active.report
+      ? uiText`Предметы: ${count("objects")} · UI: ${count("ui")} · текст: ${count("text")}` : "";
+    const qrCount = count("qr");
+    qrLayer.hidden = qrCount === 0;
+    if (qrCount) summary.textContent += ` · QR: ${qrCount}`;
+  }
+
+  tabs.onkeydown = event => {
+    const index = entries.findIndex(entry => entry.tab === event.target);
+    if (index < 0) return;
+    const target = {ArrowLeft: (index + entries.length - 1) % entries.length,
+      ArrowRight: (index + 1) % entries.length, Home: 0, End: entries.length - 1}[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    select(entries[target]);
+    entries[target].tab.focus();
+  };
 
   /** Render a bounded text-only list and matching outline layer; selection never trusts model text as HTML. */
   function render() {
     overlay.replaceChildren();
     list.replaceChildren();
-    for (const item of items) {
+    if (!active) return;
+    for (const item of active.items) {
       if (!layers[item.layer].checked) continue;
       const [x, y, width, height] = item.box;
       const rect = document.createElementNS(SVG, "rect");
       for (const [key, value] of Object.entries({x: x * 1000, y: y * 1000, width: width * 1000, height: height * 1000}))
         rect.setAttribute(key, value);
-      rect.setAttribute("class", `image-box image-box-${item.layer}${selected === item.id ? " selected" : ""}`);
+      rect.setAttribute("class", `image-box image-box-${item.layer}${active.selected === item.id ? " selected" : ""}`);
       rect.setAttribute("vector-effect", "non-scaling-stroke");
       overlay.append(rect);
       const button = document.createElement("button");
       button.type = "button";
       button.className = "image-detection";
       button.dataset.layer = item.layer;
-      button.setAttribute("aria-pressed", String(selected === item.id));
+      button.setAttribute("aria-pressed", String(active.selected === item.id));
       const label = document.createElement("span");
-      label.textContent = ROLES[item.role] ? `${uiText(ROLES[item.role])}: ${item.label}` : item.label;
+      if (item.layer === "qr") {
+        label.dir = "auto";
+        label.textContent = item.label || uiText("Код не прочитан");
+      } else {
+        label.textContent = ROLES[item.role] ? `${uiText(ROLES[item.role])}: ${item.label}` : item.label;
+      }
       button.append(label);
-      const score = document.createElement("small");
-      score.textContent = item.score === null ? uiText("Кандидат") : `${Math.round(item.score * 1000) / 10}%`;
-      score.title = uiText("Уверенность модели");
-      button.append(score);
+      const detail = document.createElement("small");
+      if (item.layer === "qr") {
+        detail.textContent = "QR";
+      } else {
+        detail.textContent = item.score === null ? uiText("Кандидат") : `${Math.round(item.score * 1000) / 10}%`;
+        detail.title = uiText("Уверенность модели");
+      }
+      button.append(detail);
       button.onclick = () => {
-        selected = item.id;
+        active.selected = item.id;
         // Keep keyboard focus and scroll position instead of rebuilding the list on each selection.
         for (const row of list.children) row.setAttribute("aria-pressed", String(row === button));
         for (const box of overlay.children) box.classList.toggle("selected", box === rect);
       };
       list.append(button);
     }
-    find("image-empty").hidden = list.children.length > 0 || !report;
+    find("image-empty").hidden = list.children.length > 0 || !active.report;
   }
 
-  /** Submit the same source with current independent layer options and ignore every stale completion. */
-  async function analyze() {
-    if (!source || controller) return;
-    if (!objects.checked && !ui.checked) {
-      status.textContent = uiText("Выбери предметы или распознавание интерфейса.");
-      return;
-    }
-    const generation = ++epoch;
-    const abort = controller = new AbortController();
-    let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; abort.abort(); }, 130000);
-    busy(true);
-    panel.setAttribute("aria-busy", "true");
-    status.textContent = uiText("Анализируем картинку локально…");
+  /** Start one queued file at a time while keeping other tabs available for inspection. */
+  function startNext() {
+    if (operation) return;
+    const entry = active?.queued ? active : entries.find(item => item.queued);
+    if (!entry) return;
+    const current = {entry, abort: new AbortController(), cancelled: false};
+    operation = current;
+    entry.queued = false;
+    setBusy(true);
+    analyze(current);
+  }
+
+  /** Bind a streaming request to its image even if the user switches or closes its tab. */
+  async function analyze(current) {
+    const {entry, abort} = current;
+    const timeout = setTimeout(() => abort.abort(), 130000);
+    const isCurrent = () => operation === current && entries.includes(entry) && !current.cancelled;
+    const progress = content => {
+      entry.status = uiText(content);
+      if (entry === active) updateActive();
+    };
+    progress("Анализируем картинку локально…");
     try {
-      const data = await request("analyze-image", source, {mode: mode.value, ui: ui.checked ? "1" : "0", markdown: uiLocale,
-        objects: objects.checked ? "1" : "0", signal: abort.signal, onProgress(event) {
-          if (generation !== epoch) return;
-          if (event.stage === "image_validate") status.textContent = uiText("Проверяем изображение…");
-          if (event.stage === "image_vision") status.textContent = uiText("Ищем предметы, текст и интерфейс…");
+      const {mode, ui, objects} = entry.options;
+      const data = await request("analyze-image", entry.source, {mode, ui: ui ? "1" : "0", markdown: uiLocale,
+        objects: objects ? "1" : "0", signal: abort.signal, onProgress(event) {
+          if (!isCurrent()) return;
+          if (event.stage === "image_validate") progress("Проверяем изображение…");
+          if (event.stage === "image_vision") progress("Ищем предметы, текст и интерфейс…");
         }});
-      if (generation !== epoch || abort.signal.aborted) return;
-      report = {...data, source: {...data.source, name: source.name}};
-      items = imageItems(report);
-      selected = null;
-      const count = layer => items.filter(item => item.layer === layer).length;
-      summary.textContent = uiText`Предметы: ${count("objects")} · UI: ${count("ui")} · текст: ${count("text")}`;
-      const dimensions = Array.isArray(data.imageSize) ? data.imageSize.join(" × ") : "";
-      find("image-source").textContent = `${source.name} · ${dimensions}`;
-      const warnings = [];
-      if (["unavailable", "failed"].includes(data.objectStatus)) warnings.push(uiText("Модель предметов недоступна."));
-      if (data.uiStatus === "unavailable") warnings.push(uiText("OCR недоступен; текст не проверен."));
-      if (data.uiStatus === "partial") warnings.push(uiText("OCR завершён частично. Проверь текст или повтори анализ."));
-      const seconds = ((data.requestElapsedMs ?? data.elapsedMs ?? 0) / 1000).toFixed(1);
-      status.textContent = warnings.length ? warnings.join(" ") : uiText`Готово · ${seconds} с`;
-      download.disabled = false;
-      markdown.disabled = !report.markdown;
-      render();
+      if (!isCurrent() || abort.signal.aborted) return;
+      entry.report = {...data, source: {...data.source, name: entry.source.name}};
+      entry.items = imageItems(entry.report);
+      entry.selected = null;
+      entry.status = resultStatus(data);
+      if (entry === active) render();
     } catch (error) {
-      if (generation === epoch) status.textContent = abort.signal.aborted
-        ? uiText(timedOut ? "Истёк лимит анализа картинки. Попробуй быстрый режим." : "Запрос отменён. Картинку можно проанализировать снова.")
-        : apiText(error.message);
+      if (isCurrent()) entry.status = abort.signal.aborted
+        ? uiText("Истёк лимит анализа картинки. Попробуй быстрый режим.") : apiText(error.message);
     } finally {
       clearTimeout(timeout);
-      if (generation === epoch) {
-        controller = null;
-        panel.setAttribute("aria-busy", "false");
-        busy(false);
+      if (operation === current) {
+        operation = null;
+        startNext();
+        if (!operation) setBusy(false);
+        updateActive();
       }
     }
   }
 
-  /** Validate the selected format first so an accidental unsupported file does not discard other work. */
-  function open(file) {
-    const error = imageFileError(file);
-    if (error) { find("media-status").textContent = uiText(error); return false; }
-    onOpen();
-    source = file;
-    url = URL.createObjectURL(file);
-    image.src = url;
-    find("image-source").textContent = file.name;
-    summary.textContent = status.textContent = "";
-    download.disabled = markdown.disabled = true;
+  /** Start a new comparison or append valid still images to the current one. */
+  function openFiles(files) {
+    if (!files.length) return false;
+    for (const file of files) {
+      const error = imageFileError(file);
+      if (error) { find("media-status").textContent = uiText(error); return false; }
+    }
+    if (!entries.length) onOpen();
+    find("media-status").textContent = "";
+    const settings = readOptions();
+    if (!settings.objects && !settings.ui) settings.ui = true;
+    const added = files.map(source => ({
+      id: `image-file-tab-${++nextTab}`, source, url: null, report: null, items: [], selected: null,
+      options: {...settings},
+      layers: Object.fromEntries(Object.keys(layers).map(layer => [layer, true])),
+      queued: true, status: uiText("Ожидает анализа…"),
+    }));
+    entries.push(...added);
     panel.hidden = false;
     workbench.hidden = true;
-    analyze();
+    renderTabs();
+    select(added[0]);
+    startNext();
     return true;
   }
 
-  run.onclick = analyze;
-  cancel.onclick = () => controller?.abort();
-  find("image-close").onclick = clear;
-  for (const control of Object.values(layers)) control.onchange = render;
+  /** Capture the controls for the active file without changing another tab. */
+  function readOptions() {
+    return {mode: mode.value, objects: objects.checked, ui: ui.checked};
+  }
+
+  run.onclick = () => {
+    if (!active || active.queued || operation?.entry === active) return;
+    if (!objects.checked && !ui.checked) {
+      active.status = uiText("Выбери предметы или распознавание интерфейса.");
+      updateActive();
+      return;
+    }
+    active.options = readOptions();
+    active.queued = true;
+    active.status = uiText("Ожидает анализа…");
+    startNext();
+    updateActive();
+  };
+  for (const control of [mode, objects, ui]) control.onchange = () => {
+    if (active) active.options = readOptions();
+  };
+  cancel.onclick = () => {
+    if (!active) return;
+    active.queued = false;
+    if (operation?.entry === active) {
+      operation.cancelled = true;
+      // The worker may still be releasing its slot after a disconnected client.
+      if (entries.length === 1) operation.abort.abort();
+    }
+    active.status = uiText("Запрос отменён. Картинку можно проанализировать снова.");
+    updateActive();
+  };
+  find("image-close").onclick = () => {
+    if (entries.length === 1) return clear();
+    if (!active) return;
+    if (active.url) URL.revokeObjectURL(active.url);
+    const index = entries.indexOf(active);
+    entries.splice(index, 1);
+    renderTabs();
+    select(entries[Math.min(index, entries.length - 1)]);
+  };
+  for (const [layer, control] of Object.entries(layers)) control.onchange = () => {
+    if (!active) return;
+    active.layers[layer] = control.checked;
+    render();
+  };
   download.onclick = () => {
-    if (!report) return;
-    const {markdown: _document, ...measurements} = report;
+    if (!active?.report) return;
+    const {markdown: _document, ...measurements} = active.report;
     saveImageReport(JSON.stringify(measurements, null, 2), "application/json", "image-analysis.json");
   };
   markdown.onclick = () => {
-    if (report?.markdown) saveImageReport(report.markdown, "text/markdown;charset=utf-8", "image-analysis.md");
+    if (active?.report?.markdown) saveImageReport(active.report.markdown, "text/markdown;charset=utf-8", "image-analysis.md");
   };
-  return {open, clear, snapshot: () => report};
+  return {openFiles, open: file => openFiles([file]), clear, snapshot: () => active?.report ?? null};
+
+}
+
+/** Summarize partial analyses without hiding the available layers. */
+function resultStatus(data) {
+  const warnings = [];
+  if (["unavailable", "failed"].includes(data.objectStatus)) warnings.push(uiText("Модель предметов недоступна."));
+  if (data.uiStatus === "unavailable") warnings.push(uiText("OCR недоступен; текст не проверен."));
+  if (data.uiStatus === "partial") warnings.push(uiText("OCR завершён частично. Проверь текст или повтори анализ."));
+  if (data.qrStatus === "failed") warnings.push(uiText("Не удалось проверить изображение на QR-коды."));
+  const seconds = ((data.requestElapsedMs ?? data.elapsedMs ?? 0) / 1000).toFixed(1);
+  return warnings.length ? warnings.join(" ") : uiText`Готово · ${seconds} с`;
 }
 
 /** Save the requested representation of an already completed image analysis. */

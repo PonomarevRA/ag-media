@@ -393,7 +393,7 @@ body.editor-workspace-focused { overflow: hidden; }
 .editor-object-window[data-screen-open] .editor-object-details >
   :not(#media-object-time, #media-object-back, #media-object-screen-report) { display: none; }
 #media-object-back { margin-block: .35rem; }
-#media-frame-inspection-image {
+#media-frame-inspection-image, .frame-background-preview {
   display: block;
   inline-size: 100%;
   block-size: auto;
@@ -401,6 +401,7 @@ body.editor-workspace-focused { overflow: hidden; }
   object-fit: contain;
   margin-block: .5rem;
 }
+:is(#media-frame-inspection-image, .frame-background-preview)[hidden] { display: none; }
 .media-frame-details .frame-detail-button {
   display: block;
   inline-size: 100%;

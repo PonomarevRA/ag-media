@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 /// Provide native Help actions while preserving the active Studio document.
 final class StudioHelp: NSObject {
@@ -13,7 +14,7 @@ final class StudioHelp: NSObject {
 
     /// Keep the current WebView and its analysis mounted.
     @objc func openDocumentation() {
-        NSWorkspace.shared.open(origin.appendingPathComponent("wiki"))
+        (window?.contentView as? WKWebView)?.evaluateJavaScript("document.getElementById('wiki-link')?.click()")
     }
 
     /// Check through the owned local service, away from the AppKit event loop.

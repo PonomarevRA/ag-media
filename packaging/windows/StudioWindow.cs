@@ -157,10 +157,11 @@ internal sealed class StudioWindow : Form
     private void NavigateHome() { if (backend.Origin is not null && web.CoreWebView2 is not null) web.CoreWebView2.Navigate(backend.Origin + "?desktop=windows"); }
     private void Reload() { if (web.CoreWebView2 is not null) web.Reload(); }
 
-    /// <summary>Open the bundled Wiki beside the retained WebView document.</summary>
+    /// <summary>Open the bundled Wiki inside the retained WebView document.</summary>
     private void OpenDocumentation()
     {
-        if (backend.Origin is { } origin) OpenInBrowser(new Uri(origin, "/wiki").AbsoluteUri);
+        if (!closing && web.CoreWebView2 is { } browser)
+            _ = browser.ExecuteScriptAsync("document.getElementById('wiki-link')?.click()");
     }
 
     /// <summary>Request a bounded update check without blocking window rendering or media playback.</summary>

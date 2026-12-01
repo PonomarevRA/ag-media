@@ -20,7 +20,7 @@ REGISTRY = None
 REGISTRY_LOCK = Lock()
 OPERATIONS = {}
 LAYER_CAPABILITIES = {
-    'speech': ('speech.asr', 'speech.diarization', 'speech.embedding-resource'),
+    'speech': ('speech.asr', 'speech.asr.ru', 'speech.diarization', 'speech.embedding-resource'),
     'voice': ('speech.embedding', 'speech.embedding-resource'),
     'speaker-review': ('speech.embedding', 'speech.embedding-resource', 'speech.diarization'),
     'audio': ('audio.classification',),
@@ -33,6 +33,9 @@ LAYER_CAPABILITIES = {
 
 def _builtin(mod_id, capability, payload, settings):
     """Invoke the exact selected checkpoint, preserving the previous native runner."""
+    if mod_id == 'builtin.gigaam-v4' and capability == 'speech.asr.ru':
+        from voice_studio.speech.gigaam import run_gigaam
+        return run_gigaam(payload)
     if mod_id == 'builtin.apple-translation' and capability == 'translation.text':
         from voice_studio.synthesis.dub_text_translation import translate_apple
         return translate_apple(payload)
@@ -241,7 +244,7 @@ def analysis_run(operation):
                 workspace = bound.arguments.get('root') or bound.arguments.get('studio_root')
                 outputs = additional_stages(snapshot, result, source, selected_stages, workspace, pipeline)
                 provider = snapshot.to_wire()['selections'].get('speech.asr')
-                if provider and 'segments' in result:
+                if provider and 'segments' in result and not result.get('recognitionProvider'):
                     actual = {'builtin.whisper-base': 'whisper-base', 'builtin.whisper-small': 'whisper-small',
                               'builtin.whisper-recovery': 'whisper-large-v3-turbo',
                               'builtin.whisper-live': 'whisper-base-q5_1'}.get(provider, provider)

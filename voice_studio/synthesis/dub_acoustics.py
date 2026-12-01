@@ -138,7 +138,7 @@ def pause_bounds(path, minimum_ms, minimum_side_ms=220):
     return pcm, first, last, spans
 
 
-def transfer_pause(source_path, candidate_path):
+def transfer_pause(source_path, candidate_path, *, min_reference_pause_ms=120):
     """
     Transfer one shared interior pause inside an equal-length dub slot.
 
@@ -147,8 +147,9 @@ def transfer_pause(source_path, candidate_path):
     a plausible matching quiet interval. Place the original silence exactly
     and fit adjacent speech within 0.84–1.20x. Return candidate and None if
     the match is ambiguous, natural bounds fail, or the change is under 40 ms.
+    The caller can select the minimum measured reference gap in milliseconds.
     """
-    source, source_first, source_last, original = pause_bounds(source_path, 120)
+    source, source_first, source_last, original = pause_bounds(source_path, min_reference_pause_ms)
     candidate, _, _, generated = pause_bounds(candidate_path, 80)
     samples = array("h", candidate)
     first = next((index for index, value in enumerate(samples) if value), 0)

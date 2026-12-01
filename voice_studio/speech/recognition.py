@@ -55,6 +55,23 @@ def recognize_result(wav, output, language, words=False, timeout=90, wait=30, ti
     return run_whisper([(wav, output)], language, options, model, threads, timeout, wait)[0]
 
 
+def detect_whisper_language(wav, output, model=None, threads=4):
+    """Identify the language from Whisper's first 30 seconds without decoding text."""
+    model = MODEL if model is None else model
+    if not ready(model) or not LOCK.acquire(timeout=15):
+        return None
+    prefix = output.with_name(output.name + "-language")
+    command = [str(current_cli()), "-m", str(model), "-f", str(wav), "-l", "auto", "-dl",
+               "-d", "30000", "-ng", "-t", str(threads), "-oj", "-of", str(prefix)]
+    try:
+        subprocess.run(command, check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return (read_whisper_output(prefix).get("result") or {}).get("language")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    finally:
+        LOCK.release()
+
+
 def translate_clips(paths, language):
     """Translate independent short files, loading Whisper Small once per bounded batch."""
     # Batching shares the decoder's random state, which can change draft wording.

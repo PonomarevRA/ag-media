@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Condition
 from urllib.parse import parse_qs, urlsplit
 
-from voice_studio.app.static_assets import STATIC, CONTENT_SECURITY_POLICY, ROOT
+from voice_studio.app.static_assets import STATIC, CONTENT_SECURITY_POLICY, ROOT, WIKI_CONTENT_SECURITY_POLICY
 from voice_studio.app.ui_bridge import UIBridge, handle_bridge
 from voice_studio.app.wiki_assets import wiki_asset
 
@@ -66,11 +66,12 @@ class BridgeGatewayHandler(BaseHTTPRequestHandler):
             self.reply(403, {"error": "gateway_origin_required"})
         return allowed
 
-    def end_headers(self):
+    def end_headers(self, *, wiki_document=False):
         """Use the exact same CSP/static response policy as the full Studio."""
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        policy = WIKI_CONTENT_SECURITY_POLICY if wiki_document else CONTENT_SECURITY_POLICY
+        self.send_header("Content-Security-Policy", policy)
         super().end_headers()
 
     def reply(self, status, data):
@@ -115,7 +116,7 @@ class BridgeGatewayHandler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(path.stat().st_size))
-        self.end_headers()
+        self.end_headers(wiki_document=url.path.startswith("/wiki/") and mime.startswith("text/html"))
         if not head:
             with path.open("rb") as source:
                 while chunk := source.read(65_536):

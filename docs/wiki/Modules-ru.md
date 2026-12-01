@@ -17,6 +17,7 @@
 | `voice_studio/app/desktop_runtime.py` | Owned loopback service for the native desktop hosts; never attaches to another instance. |
 | `voice_studio/app/desktop_updates.py` | Read stable native release metadata on demand and report matching packages. |
 | `voice_studio/app/dialogue_audit_service.py` | Validate and serialize source-bound dialogue audits for UI and local agents. |
+| `voice_studio/app/dub_comparison.py` | Resolve the current local blind dubbing comparison without exposing its key. |
 | `voice_studio/app/first_run.py` | Prepare local transcription from a checkout, then open the Studio. |
 | `voice_studio/app/http_transport.py` | HTTP transport for the studio's loopback server. |
 | `voice_studio/app/image_analysis.py` | Adapt a bounded browser image upload to the same local vision worker used by screenshot MCP. |
@@ -30,6 +31,7 @@
 | `voice_studio/app/transcript_editor.py` | Store timed transcript material and revision-checked edits in the local studio. |
 | `voice_studio/app/ui_bridge.py` | Bounded, in-memory rendezvous between local MCP and an explicitly connected page. |
 | `voice_studio/app/ui_bridge_gateway.py` | Serve the updated UI/bridge while relaying domain requests to an untouched local Studio. |
+| `voice_studio/app/voice_library.py` | Archive loose voice material without breaking saved profiles or comparisons. |
 | `voice_studio/app/wiki_assets.py` | Resolve only versioned, generated documentation assets, never workspace data. |
 
 ## Оркестрация и ресурсы
@@ -38,6 +40,7 @@
 
 | Источник | Назначение модуля |
 | --- | --- |
+| `voice_studio/core/analysis_runs.py` | Collect bounded pipeline progress for the local Studio and graph MCP. |
 | `voice_studio/core/analysis_stages.py` | Report real analysis boundaries to optionally subscribed media clients. |
 | `voice_studio/core/mcp_lanes.py` | Bound blocking MCP operations without blocking the server event loop or other media lanes. |
 | `voice_studio/core/media_event_bus.py` | Bounded job-local scheduling for graph publication and object enrichment. |
@@ -46,6 +49,7 @@
 | `voice_studio/core/optional_runtime.py` | Find optional inference wheels installed outside the application bundle. |
 | `voice_studio/core/process_usage.py` | Collect process timings without requiring Unix-only resource counters. |
 | `voice_studio/core/storage_cache.py` | Coordinate regenerable storage with its readers across Studio and MCP processes. |
+| `voice_studio/core/storage_winlock.py` | Windows shared and exclusive leases on byte zero of the storage lock file. |
 | `voice_studio/core/tool_names.py` | The finite page-operation allowlist; no legacy aliases or runtime imports. |
 | `voice_studio/core/voice_registry_lock.py` | Serialize writers to one source's private voice registry without locking UI parsing. |
 | `voice_studio/core/worker_process.py` | Build child commands for modules owned by the installed Studio package. |
@@ -64,8 +68,10 @@
 | `voice_studio/speech/embedding_protocol.py` | Bounded wire values shared by the native embedding parent and child. |
 | `voice_studio/speech/embedding_worker.py` | Own one lazy native speaker process, bounded serial admission and its deadline. |
 | `voice_studio/speech/embedding_worker_server.py` | Native-only JSONL service; model resources are resolved exclusively by its parent. |
+| `voice_studio/speech/local_voice_anchors.py` | Use confirmed speaking intervals to avoid sampling unrelated audio in long cues. |
 | `voice_studio/speech/media_transcript.py` | Extract local media audio and return segment timestamps and SRT subtitles. |
 | `voice_studio/speech/native_turn_bounds.py` | Adapt bounded native EOF rounding for dialogue audits without changing raw facts. |
+| `voice_studio/speech/ocr_checks.py` | Compare utterance tokens against nearby on-screen text without changing the transcript. |
 | `voice_studio/speech/person_mentions.py` | Find text positions with the local ag-privacy model and leave cue text intact. |
 | `voice_studio/speech/recognition.py` | Transcribe a local recording with multilingual Whisper. |
 | `voice_studio/speech/short_reply_review.py` | Recover a missed short speaker turn from independent face and voice evidence. |
@@ -77,6 +83,7 @@
 | `voice_studio/speech/speaker_profiles.py` | Catalog reviewed speaker references for repeated analysis of an exact upload. |
 | `voice_studio/speech/speaker_review.py` | Review provisional Sherpa clusters against local voice and active-face references. |
 | `voice_studio/speech/speech_overlap.py` | Represent simultaneous audio or visual speech without assigning mixed words. |
+| `voice_studio/speech/subtitle_script.py` | Convert the writing system of Chinese subtitle text with bundled OpenCC dictionaries. |
 | `voice_studio/speech/transcription_languages.py` | Keep clip recognition languages separate from studio languages and live capture. |
 | `voice_studio/speech/voice_profile_evidence.py` | Validate speaking evidence separately from face presence and acoustic identity. |
 | `voice_studio/speech/voice_profile_public.py` | Whitelist vector-free profile/evidence facts at every public JSON boundary. |
@@ -94,10 +101,12 @@
 | `voice_studio/audio/audio_processing.py` | Prepare a separate WAV preview with local noise reduction and broad EQ. |
 | `voice_studio/audio/audio_scene.py` | Classify independent music and sound cues on prepared audio and attach pitch evidence. |
 | `voice_studio/audio/dialogue_pauses.py` | Measure edit-review intervals on the same millisecond clock as dialogue cues. |
+| `voice_studio/audio/dub_eq.py` | Classical voice EQ and loudness matching for a controlled listening comparison. |
 | `voice_studio/audio/music_sample.py` | Prepare a short original clip and the signal removed by local denoising. |
 | `voice_studio/audio/pauses.py` | Measure quiet spans and suggest punctuation at recognized boundaries. |
 | `voice_studio/audio/pitch_vdsp.py` | Use Accelerate to compute the same autocorrelation numerators on macOS. |
 | `voice_studio/audio/speech_intonation.py` | Estimate phrase-level pitch contours from the original speech PCM. |
+| `voice_studio/audio/voice_quality.py` | Measure dialogue and render an optional restored copy on its original clock. |
 | `voice_studio/audio/zipformer_audio.py` | Run the local Sherpa-ONNX audio tagger on overlapping PCM windows. |
 
 ## Кадры и визуальные наблюдения
@@ -106,7 +115,8 @@
 
 | Источник | Назначение модуля |
 | --- | --- |
-| `voice_studio/vision/activity_worker_session.py` | Reuse the local Light-ASD model across bounded, synchronous requests. |
+| `voice_studio/vision/active_speaker_changes.py` | Route localized head motion to a bounded second audiovisual model pass. |
+| `voice_studio/vision/activity_worker_session.py` | Reuse local video workers across bounded, synchronous requests. |
 | `voice_studio/vision/adaptive_faces.py` | Reduce YuNet calls at 25 fps by refining unstable six-frame intervals. |
 | `voice_studio/vision/camera_motion.py` | Estimate shot-local apparent camera motion from sparse background matches. |
 | `voice_studio/vision/clothing_match.py` | Use segmented clothing as corroboration for borderline within-video face matches. |
@@ -116,31 +126,58 @@
 | `voice_studio/vision/face_speakers.py` | Bind the numbered face boxes to transcript speakers using aligned evidence. |
 | `voice_studio/vision/facial_expression_model.py` | Classify visible facial expression using the pinned OpenCV Zoo model locally. |
 | `voice_studio/vision/facial_expressions.py` | Project measured expression samples onto source time without inferring mental states. |
+| `voice_studio/vision/frame_change_events.py` | Group shot-local pixel changes and retain useful source-frame witnesses. |
+| `voice_studio/vision/frame_change_motion.py` | Optional exposure and camera-motion compensation for the frame-change raster. |
+| `voice_studio/vision/frame_change_objects.py` | Use measured regions as additional, bounded detector requests. |
+| `voice_studio/vision/frame_change_panels.py` | Use measured change distribution to locate a persistent split-screen panel. |
+| `voice_studio/vision/frame_change_recognition.py` | Read the contents of selected frame-change crops without inventing objects. |
+| `voice_studio/vision/frame_change_reference.py` | Detect local changes relative to adjacent and last stable frame tiles. |
+| `voice_studio/vision/frame_changes.py` | Measure bounded pixel-change candidates before selecting OCR and object frames. |
+| `voice_studio/vision/frame_graphics.py` | Track candidates for screen-fixed graphics from their appearance and persistent pixels. |
 | `voice_studio/vision/head_pose.py` | Estimate screen-relative head orientation from a tracked Face Landmarker crop. |
 | `voice_studio/vision/image_input.py` | Shared bounds and decoder validation for browser image uploads and MCP screenshots. |
 | `voice_studio/vision/image_objects.py` | Use the scene detector for one still image, without creating video tracks or speaker identities. |
 | `voice_studio/vision/image_status.py` | Reduce screenshot OCR coverage without hiding failed crops behind successful control-label reads. |
+| `voice_studio/vision/local_visible_speech.py` | Keep short audiovisual confirmations on the measured part of a speech cue. |
 | `voice_studio/vision/object_appearance.py` | Measure object appearance on the scene worker's decoded frames. |
+| `voice_studio/vision/object_foreground.py` | Optional foreground-only diagnostics from the unmodified source crop. |
 | `voice_studio/vision/object_reconciliation.py` | Run optional local-part crop measurement in the existing vision environment. |
 | `voice_studio/vision/object_reconciliation_parts.py` | Bounded optional local-part measurements on original video object crops. |
+| `voice_studio/vision/object_track_continuation.py` | Continue confirmed tracks with a single nearby weak detector measurement. |
+| `voice_studio/vision/object_tracking_camera.py` | Measure camera displacement outside object boxes for a disputed track continuation. |
+| `voice_studio/vision/object_tracking_contract.py` | Wire contract for detector proposals retained only as existing track evidence. |
 | `voice_studio/vision/person_face_pilot.py` | Sample visible people and retry YuNet on source-resolution head crops. |
 | `voice_studio/vision/person_layers.py` | Select and execute bounded body, gaze or clothing-mask tasks. |
 | `voice_studio/vision/person_motion.py` | Estimate shot-local person motion and relative depth from existing geometry. |
 | `voice_studio/vision/scene_objects.py` | Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime. |
 | `voice_studio/vision/scene_ocr.py` | Run local bilingual OCR and project sector coordinates back onto the video. |
+| `voice_studio/vision/scene_ocr_reuse.py` | Meter OCR within one scene and reuse successful exact crop inputs. |
 | `voice_studio/vision/scene_sampling.py` | Allocate native object and OCR samples on the source playback clock. |
+| `voice_studio/vision/scene_screen_pilots.py` | Attach optional video UI evidence to exact source-frame observations. |
 | `voice_studio/vision/scene_transcript.py` | Reconcile a near-miss surname with repeated title-card OCR during the same cue. |
 | `voice_studio/vision/screen_analysis.py` | Select screen crops and run local OCR without increasing ordinary scene sampling. |
+| `voice_studio/vision/screen_control_grid.py` | Locate compact UI controls in overlapping bands without shrinking a tall image. |
+| `voice_studio/vision/screen_crop.py` | Extract a local screenshot region or timed video region for use as visual evidence. |
 | `voice_studio/vision/screen_layout.py` | Recover visible layout evidence from an already decoded frame and its OCR boxes. |
+| `voice_studio/vision/screen_markdown.py` | Serialize recorded interface evidence as a readable Markdown layout and coordinate index. |
+| `voice_studio/vision/screen_markdown_layout.py` | Project screen boxes onto an HTML table embedded in a Markdown document. |
+| `voice_studio/vision/screen_regions.py` | Select large, persistent visual regions for bounded original-frame OCR. |
 | `voice_studio/vision/screen_scroll.py` | Register vertical screen motion and keep each OCR reading on the source clock. |
 | `voice_studio/vision/screen_session.py` | Bound private screenshot results by both session age and generation count. |
+| `voice_studio/vision/screen_small_controls.py` | Bounded native-pixel detection of small controls in a verified UI region. |
+| `voice_studio/vision/screen_state_ocr.py` | Read independently changing areas of verified panels on their source clock. |
+| `voice_studio/vision/screen_states.py` | Find stable screen changes inside a measured viewport and read each representative once. |
+| `voice_studio/vision/screen_ui.py` | Shared visual UI interpretation for screenshots, video frames and mosaics. |
 | `voice_studio/vision/screenshot_structure.py` | Turn OCR lines into conservative list and title-bar evidence for a still image. |
 | `voice_studio/vision/shot_moodbook.py` | Extract a compact shot palette and visible-person statistics from sampled video pixels. |
 | `voice_studio/vision/small_object_pass.py` | Add detail from production anchor crops without replacing the baseline observations. |
+| `voice_studio/vision/speaker_face_recheck.py` | Confirm a short, isolated speaking-face change from original frames. |
 | `voice_studio/vision/static_face_evidence.py` | Conservative static/frozen face-crop veto for unverified visual inferences. |
 | `voice_studio/vision/tracking.py` | Record experiment metadata in a local MLflow SQLite store. |
 | `voice_studio/vision/ui_activity.py` | Track sampled visual anchors without inferring speech, people, or identity. |
 | `voice_studio/vision/ui_static_regions.py` | Cheap, color-independent geometry proposals from an already decoded BGR frame. |
+| `voice_studio/vision/vehicle_body_color.py` | Measure spatially coherent vehicle color in original source frames. |
+| `voice_studio/vision/vehicle_evidence.py` | Shared contract for optional vehicle evidence from original detector crops. |
 | `voice_studio/vision/video_activity_chunks.py` | Accumulate independent Light-ASD windows on the video playback clock. |
 | `voice_studio/vision/video_colors.py` | Measure representative colors and caption contrast from source video pixels. |
 | `voice_studio/vision/video_export.py` | Bake timed face boxes, shot numbers and captions into a local MP4. |
@@ -155,6 +192,7 @@
 | Источник | Назначение модуля |
 | --- | --- |
 | `voice_studio/graph/dialogue_audit_graph.py` | Publish vector-free voice identities and review-required dialogue issues beside raw evidence. |
+| `voice_studio/graph/frame_change_graph.py` | Expose geometric change witnesses as first-class source-clock graph nodes. |
 | `voice_studio/graph/media_analysis_revolver.py` | Persist successful media-analysis stages so a local graph build can resume. |
 | `voice_studio/graph/media_graph_events.py` | Detach cumulative graph reports before asynchronous immutable publication. |
 | `voice_studio/graph/media_graph_expressions.py` | Keep facial-expression classifier evidence queryable with explicit temporal provenance. |
@@ -180,7 +218,9 @@
 | `voice_studio/graph/object_reconciliation.py` | Optional conservative identity reconciliation from measured source-crop parts. |
 | `voice_studio/graph/object_screens.py` | Infer display context from timed UI evidence without replacing detector observations. |
 | `voice_studio/graph/scene_hierarchy.py` | Build a frame-local containment tree while preserving the identity and timing graphs. |
+| `voice_studio/graph/speech_screen_evidence.py` | Link timed speech to independently observed on-screen text. |
 | `voice_studio/graph/ui_activity_graph.py` | Publish raw sampled UI anchors without turning their changes into speech identity. |
+| `voice_studio/graph/vehicle_reappearance.py` | Conservative cross-shot links for vehicles with measured body color. |
 
 ## Синтез и дубляж
 
@@ -188,23 +228,35 @@
 
 | Источник | Назначение модуля |
 | --- | --- |
+| `voice_studio/synthesis/accent_profiles.py` | Explicit delivery styles and reference metadata for saved dub voices. |
+| `voice_studio/synthesis/apple_translation.py` | Run the macOS Translation framework with installed language assets only. |
 | `voice_studio/synthesis/auto_synthesis.py` | Persist and run bounded synthesis trials with an immutable evaluation recording. |
 | `voice_studio/synthesis/block_assembly.py` | Validate time ranges from approved takes and join their normalized PCM. |
 | `voice_studio/synthesis/commercial_voice.py` | Pinned local MLX checkpoints for reference-based voice synthesis. |
 | `voice_studio/synthesis/corpus.py` | Stable reading prompts and separate evaluation material. |
+| `voice_studio/synthesis/dub_acoustics.py` | Conservative post-fit timing helpers for dubbing with a fixed source clock. |
 | `voice_studio/synthesis/dub_background.py` | Separate a continuous source bed and mix it with an aligned dub. |
+| `voice_studio/synthesis/dub_phrase_prosody.py` | Transfer slow reference contours to synthesized speech on its existing sample clock. |
+| `voice_studio/synthesis/dub_pronunciation.py` | Prepare a narrow technical pronunciation variant for the dub engine. |
+| `voice_studio/synthesis/dub_text_translation.py` | Route transcript text to the selected translation mod and preserve cue order. |
 | `voice_studio/synthesis/dub_timing.py` | Measure conservative speech edges in 16-bit mono PCM. |
 | `voice_studio/synthesis/dub_voice_profiles.py` | Build bounded speaker prompts for cross-language dubbing. |
 | `voice_studio/synthesis/engines.py` | Local engine adapters and audio preparation for Voice Studio. |
+| `voice_studio/synthesis/expressive_dub.py` | Postprocess emphasis and relative pitch in time-aligned dubbing cues. |
 | `voice_studio/synthesis/fragment_similarity.py` | Compare the voice in matching, timed word windows from an original and a take. |
 | `voice_studio/synthesis/prosody_alignment.py` | Acoustic phrase placement and conservative F0 transfer, independent of any TTS model. |
 | `voice_studio/synthesis/prosody_evaluation.py` | Conservative experiment-only promotion rules; scores are proxies, never perceptual truth. |
+| `voice_studio/synthesis/reference_enrollment.py` | Inspect local takes and rank a clean representative for reference-based TTS. |
+| `voice_studio/synthesis/russian_numbers.py` | Convert numeric expressions in Russian speech without modifying display text. |
+| `voice_studio/synthesis/russian_numeric_words.py` | Russian cardinal and ordinal word forms for deterministic speech preparation. |
 | `voice_studio/synthesis/setup_commercial_voices.py` | Install exact checkpoint revisions after creating the MLX audio environment. |
 | `voice_studio/synthesis/setup_dub_background.py` | Install the fixed TorchAudio accompaniment checkpoint for local dubbing. |
 | `voice_studio/synthesis/speaker_metric.py` | Measure the cosine of normalized speaker embeddings using the fixed base XTTS encoder. |
 | `voice_studio/synthesis/speech_metrics.py` | Measure words and speaker similarity independently for a local WAV pair. |
-| `voice_studio/synthesis/video_dub.py` | Render an English dub from a reviewed transcript on the source video's clock. |
+| `voice_studio/synthesis/video_dub.py` | Render a dub from a reviewed transcript on the source video's clock. |
+| `voice_studio/synthesis/voice_catalog.py` | Summarize saved voice evidence without loading audio or running models. |
 | `voice_studio/synthesis/voice_controls.py` | Explicit pronunciation conditioning supported by the pinned local MLX backends. |
+| `voice_studio/synthesis/voice_sequence.py` | Choose a continuous sequence of whole TTS phrases and smooth the PCM joins. |
 
 ## Просодия и контекст
 
@@ -215,6 +267,8 @@
 | `voice_studio/prosody/morpheme_graph.py` | Build a versioned word alignment and optional dictionary morphology layer. |
 | `voice_studio/prosody/prosody.py` | Plan opt-in prosody and separate transcript corrections from canonical text. |
 | `voice_studio/prosody/reading_story.py` | Russian voice recording script. Each part also works as a separate reference. |
+| `voice_studio/prosody/reference_script.py` | Studio-authored reading prompts with instructions separate from spoken text. |
+| `voice_studio/prosody/reference_take_matching.py` | Locate prompt boundaries in Whisper's timed words before saving a voice sample. |
 | `voice_studio/prosody/revolver.py` | Prepare independent synthesis candidates and review the resulting speech. |
 | `voice_studio/prosody/stress.py` | Compact character model and dictionary for Russian lexical stress. |
 | `voice_studio/prosody/stress_char_runtime.py` | Dependency-free inference for the local Russian character stress model. |
@@ -258,6 +312,7 @@
 | Источник | Назначение модуля |
 | --- | --- |
 | `web/analysis-stage-selection.js` | Переключатели и статусы выборочного анализа и повторного запуска. |
+| `web/analysis-step-window.js` | Окно шага анализа показывает состояние, время, ошибки и доступный повтор. |
 | `web/app.js` | Состояние приложения, формы записи/профилей/синтеза, загрузка результатов и маршрутизация рабочих страниц. |
 | `web/auto-synthesis.js` | Граф карточек попыток автосинтеза, время, оценки, прослушивание и отображение выбранного результата. |
 | `web/browser-ml-kernel.js` | Проверяемое ядро нормализации векторов и косинусного сходства с WebNN и эталонным JS-путём. |
@@ -267,7 +322,9 @@
 | `web/capture-worklet.js` | AudioWorklet для передачи аудиосэмплов из realtime audio graph в поток захвата. |
 | `web/deck.js` | Многодорожечный TrackDeck: общая позиция прослушивания, управление дорожками и индикация деки. |
 | `web/dialogue-audit.js` | Независимая проверка границ диалога, переход к кандидатам по времени исходника и черновики ASR без замены исходного текста. |
+| `web/dub-comparison.js` | Слепое прослушивание дорожек дубляжа и оригинальной речи на общей шкале времени. |
 | `web/editor-monitor-actions.js` | Компактные действия монитора: перенос существующих контролов экспорта/разметки, раскрытие масок и восстановление при dispose. |
+| `web/editor-object-window.js` | Открытие, сворачивание, разворачивание и восстановление окон деталей. |
 | `web/editor-panel-resizer.js` | Переиспользуемый AG-adapter изменения размеров панели мышью и клавиатурой. |
 | `web/editor-workspace.js` | Компоновка монитора/инспектора/шкалы, ограничения размеров и сохранение предпочтений рабочей области. |
 | `web/expression-frame-preview.js` | Открытие исходного кадра выражения лица и отрисовка рамки головы с синхронизацией времени video. |
@@ -285,6 +342,7 @@
 | `web/player.js` | Доступный плеер WAV: транспорт, позиция, громкость и жизненный цикл обработчиков. |
 | `web/processing.js` | Управление дорожками обработки, шумоподавлением/EQ, запросом обработанного WAV и скачиванием результата. |
 | `web/profile-moment-timeline.js` | Общая компактная шкала моментов профиля с маркерами, таймкодами и выборкой по времени. |
+| `web/reference-live.js` | Черновое распознавание реплик короткими аудиофрагментами во время записи эталона. |
 | `web/speaker-gaze.js` | Интервалы направления взгляда, их метки/иконки и статистика по спикеру. |
 | `web/speaker-label.js` | Единая эффективная метка спикера с учётом редакторских исправлений и смешанных реплик. |
 | `web/speaker-profile-dialog.js` | Диалог цифрового профиля спикера: свойства, JSON, взгляд, выражения и переходы ко времени. |
@@ -292,6 +350,7 @@
 | `web/spectrum.js` | Расчёт/отрисовка спектральных полос и частотной характеристики эквалайзера. |
 | `web/stress-comparison.js` | A/B UI проверок ударения и пилота просодии, подписи и группировка дублей. |
 | `web/studio-design.js` | Установка дизайн-профиля и темы, палитра сигналов и фабрики поверхностей плееров. |
+| `web/studio-docs.js` | Открывает локальную справку в студии и передаёт ей текущую цветовую схему. |
 | `web/studio-icons.js` | SVG-иконки существующего семейства и подсказки для мыши/клавиатуры. |
 | `web/studio-mod-fields.js` | Поля настроек модели по схеме и проверка типов значений. |
 | `web/studio-model-install.js` | Установка моделей по функциям и вывод прогресса в настройках. |
@@ -302,10 +361,13 @@
 | `web/studio-settings.js` | Страница настроек и действия над сохранёнными материалами через текущие API. |
 | `web/studio-shell.js` | Сворачивание sidebar в icon rail, хранение предпочтения и подсказки скрытых подписей. |
 | `web/studio-storage.js` | Представление инвентаря хранения, кандидатов очистки и явных операций пользователя. |
+| `web/timeline-intervals.js` | Поиск активных интервалов и выборка сегментов в пределах окна монтажной шкалы. |
 | `web/tool-names.js` | Общие актуальные имена инструментов WebMCP и моста открытой страницы. |
 | `web/transcript-chat.js` | Компактные сообщения расшифровки, сохраняющие исходные действия и подробности анализа. |
 | `web/transcript-editor.js` | Редактирование сохранённого транскрипта и отдельных реплик с контролем текущей ревизии. |
 | `web/transcript-inspector.js` | Сворачивание и восстановление правой панели расшифровки без удаления исходного video. |
+| `web/transcript-ocr-checks.js` | Показ расхождений между расшифровкой и текстом на экране с переходом к кадру. |
+| `web/transcript-srt.js` | Подготовка SRT с исходными таймкодами и выбором письма для китайского текста. |
 | `web/ui-measurement-geometry.js` | Рамки экрана, отступы текста и попарное выравнивание в CSS-пикселях. |
 | `web/ui-measurements.js` | Измерение DOM и поиск отображаемых элементов для агентов студии. |
 | `web/video-analysis.js` | Чтение потока прогресса, слияние частичных результатов и восстановление состояния анализа. |
@@ -313,6 +375,7 @@
 | `web/video-dub.js` | UI перевода и сборки английского дубляжа, состояния задания и выдачи результата. |
 | `web/video-evidence.js` | Кандидаты фото лица для реплики, основания Light-ASD и действия прикрепления/удаления подтверждённого фото спикера. |
 | `web/video-frame-details.js` | Компактные сведения текущего кадра: планы, речь, лица, фигуры и предметы. |
+| `web/video-frame-inspection.js` | Интерактивные данные кадра и переходы к деталям обнаруженных элементов. |
 | `web/video-object-appearance-timeline.js` | Мини-шкала повторных появлений предмета с позициями, интервалами и подсказками времени. |
 | `web/video-object-profile.js` | Представление цифрового профиля предмета, исходных меток/уверенности, кадров и склейки прокрутки. |
 | `web/video-overlay.js` | Единый план и canvas-отрисовка технического слоя: спикеры, рамки, предметы, реплики и экспорт. |
@@ -322,4 +385,8 @@
 | `web/video-statistics-view.js` | Нативный диалог статистики с SVG-графиками, точными таблицами и переходом в исходное видео. |
 | `web/video-statistics.js` | Агрегация готового отчёта: уникальные профили, слова и измеренные временные ряды без запуска моделей. |
 | `web/video-timeline.js` | Построение и управление многослойной монтажной шкалой: дорожки, seek, масштаб, fit и плотность. |
+| `web/voice-accent-profiles.js` | Загрузка и прослушивание голосовых образцов для дубляжа с выбором подачи. |
+| `web/voice-catalog.js` | Выбор сохранённой версии голоса и показ измерений эталонных записей. |
+| `web/voice-enrollment.js` | Показ результатов проверки голоса и сравнение образцов перед сохранением профиля. |
+| `web/voice-takes.js` | Прослушивание дублей в общем плеере и выбор нескольких результатов в пределах текущего фильтра. |
 | `web/web-mcp.js` | Регистрация браузерных MCP-инструментов для текущей страницы и UI управления подключением. |

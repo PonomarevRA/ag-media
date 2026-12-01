@@ -63,6 +63,15 @@ def prepare_background(source, duration_ms, folder):
     return output
 
 
+def recover_dialogue_reference(folder, output, sample_rate):
+    """Subtract the aligned HDemucs bed to estimate the source speech without another model run."""
+    original = folder / "background-input.wav"
+    bed = folder / BACKGROUND_WAV
+    ffmpeg(["-i", str(original), "-i", str(bed), "-filter_complex",
+            "[0:a][1:a]amix=inputs=2:weights='1 -1':duration=first:normalize=0",
+            "-ac", "1", "-ar", str(sample_rate), "-c:a", "pcm_s16le", str(output)])
+
+
 def mix_english(dialogue, background, duration_ms, output):
     """Center the dub on a continuous stereo bed without gating or clock shifts."""
     # The limiter's latency compensation keeps both tracks on the source clock.

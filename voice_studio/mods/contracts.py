@@ -16,7 +16,7 @@ RESOURCE_CAPABILITIES = (
     "vision.segmentation", "vision.appearance", "synthesis.accent-resource",
     "synthesis.vocoder-resource", "synthesis.tokenizer-resource", "prosody.context", "prosody.lexical",
 )
-OUTPUT_IDS = {"speech.asr": "studio.asr", "speech.diarization": "studio.diarization",
+OUTPUT_IDS = {"speech.asr": "studio.asr", "speech.asr.ru": "studio.asr", "speech.diarization": "studio.diarization",
               "speech.embedding": "studio.embedding", "audio.classification": "studio.audio-classification",
               "translation.text": "studio.translations",
               "vision.visual-batch": "studio.visual", "vision.scene-batch": "studio.scene"}

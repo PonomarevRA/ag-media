@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 
-from voice_studio.app.static_assets import CONTENT_SECURITY_POLICY
+from voice_studio.app.static_assets import CONTENT_SECURITY_POLICY, WIKI_CONTENT_SECURITY_POLICY
 from voice_studio.app.transcript_editor import RevisionConflict
 from voice_studio.mods import ModError
 
@@ -19,7 +19,8 @@ class LoopbackRequestHandler(BaseHTTPRequestHandler):
         """Restrict pages and media to this local origin."""
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        policy = WIKI_CONTENT_SECURITY_POLICY if getattr(self, "_wiki_document", False) else CONTENT_SECURITY_POLICY
+        self.send_header("Content-Security-Policy", policy)
         origin = getattr(self, "_live_cors_origin", None)
         if origin:
             self.send_header("Access-Control-Allow-Origin", origin)

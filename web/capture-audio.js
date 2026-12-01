@@ -24,17 +24,20 @@ function asWav(samples, rate) {
 }
 
 /** Capture an explicitly chosen screen or audio input and emit independent timestamped chunks. */
-export async function captureAudio(kind, device, onChunk, onStop, {denoise = false, monitor = null, signal} = {}) {
+export async function captureAudio(kind, device, onChunk, onStop, {denoise = false, monitor = null, signal, inputStream} = {}) {
   const devices = navigator.mediaDevices;
-  const stream = kind === "screen"
+  const stream = inputStream ?? (kind === "screen"
     ? await devices.getDisplayMedia({video: true, audio: true, systemAudio: "include"})
     : await devices.getUserMedia({audio: {
       ...(device ? {deviceId: {exact: device}} : {}),
       echoCancellation: false, noiseSuppression: denoise, autoGainControl: false
-    }});
+    }}));
   let context;
   let monitorAudio;
   const tracks = stream.getTracks();
+  const releaseTracks = () => {
+    if (!inputStream) for (const track of tracks) track.stop();
+  };
   /** Stop the monitor track and detach its audio element if it was opened. */
   function releaseMonitor() {
     if (!monitorAudio) return;
@@ -45,7 +48,7 @@ export async function captureAudio(kind, device, onChunk, onStop, {denoise = fal
   }
   /** Release permissions and playback even if an asynchronous device setup is still pending. */
   function releaseInput() {
-    for (const track of tracks) if (track.readyState !== "ended") track.stop();
+    releaseTracks();
     releaseMonitor();
     if (context && context.state !== "closed") context.close().catch(() => {});
   }
@@ -71,6 +74,7 @@ export async function captureAudio(kind, device, onChunk, onStop, {denoise = fal
       if (finished) return;
       finished = true;
       signal?.removeEventListener("abort", stop);
+      for (const track of tracks) track.removeEventListener("ended", stop);
       source.disconnect();
       node?.disconnect();
       releaseMonitor();
@@ -82,7 +86,7 @@ export async function captureAudio(kind, device, onChunk, onStop, {denoise = fal
       if (stopping) return;
       stopping = true;
       releaseMonitor();
-      for (const track of tracks) track.stop();
+      releaseTracks();
       if (!node) {
         cleanup();
         return;

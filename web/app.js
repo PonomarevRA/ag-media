@@ -18,6 +18,10 @@ import {createAutoMap} from "./auto-synthesis.js";
 import {reportMatches, showVoiceReferenceReport} from "./voice-enrollment.js";
 import {mountVoiceCatalog, voiceProfileLabel} from "./voice-catalog.js";
 import {mountAccentProfiles} from "./voice-accent-profiles.js";
+import {startReferencePreview} from "./reference-live.js";
+import {mountStudioDocs} from "./studio-docs.js";
+import {mountVoiceTakes} from "./voice-takes.js";
+import {mountDubComparison} from "./dub-comparison.js";
 
 const byId = id => document.getElementById(id);
 const state = {data: null, language: "ru", refs: new Set(), models: new Set(),
@@ -27,6 +31,7 @@ const state = {data: null, language: "ru", refs: new Set(), models: new Set(),
 installInterfaceLocale(document, () => Boolean(state.audio || byId("media-preview").hasAttribute("src")));
 installStudioDesign(document);
 const navigation = mountStudioNavigation(byId);
+mountStudioDocs(byId);
 const previewPlayer = mountPlayer(byId("preview"), uiText("Прослушивание записи"));
 previewPlayer.root.hidden = true;
 const catalogAudio = byId("voice-catalog-preview");
@@ -36,8 +41,10 @@ const catalogView = mountVoiceCatalog(byId, selectVoiceProfile, profile => {
   catalogPlayer.setSource(`/media/${profile.previewId}.wav`);
   catalogAudio.play().catch(error => notice(error.message, true));
 });
-mountAccentProfiles(byId, request);
+mountAccentProfiles(byId, request, refresh);
 const deck = new TrackDeck(() => processing.syncTracks());
+const takes = mountVoiceTakes(byId, removeTakes, deck.audio);
+mountDubComparison(byId, request, [byId("takes-audio"), deck.audio]);
 document.addEventListener("studio-design-change", () => deck.draw());
 const processing = new ProcessingPanel(deck, () => state.language);
 const jobNames = {queued: uiText("В очереди"), running: uiText("В работе"), done: uiText("Готово"), failed: uiText("Ошибка")};
@@ -131,6 +138,22 @@ function recordingName(item, index) {
   return uiText`${kind} ${index + 1} · ${item.seconds.toFixed(1)} с`;
 }
 
+/** Render a titled icon-only action using the Studio's shared hint and keylines. */
+function iconAction(node, icon, label) {
+  node.classList.add("studio-icon", "studio-quiet-action");
+  node.dataset.icon = icon;
+  node.setAttribute("data-hint", "");
+  node.setAttribute("aria-label", label);
+  attachStudioIcon(node);
+  return node;
+}
+
+/** List the saved versions and the loose-work filter for the active language. */
+function libraryProfileOptions() {
+  return [["all", uiText("Все профили")], ["loose", uiText("Без профиля")],
+    ...state.data.profiles.map(profile => [String(profile.version), voiceProfileLabel(profile)])];
+}
+
 function renderEngines() {
   const cards = [];
   for (const [id, model] of Object.entries(state.data.engines)) {
@@ -169,16 +192,29 @@ function renderHistory() {
   const recordings = state.data.recordings;
   const search = byId("history-search").value.trim().toLocaleLowerCase().replaceAll("ё", "е");
   const kind = byId("history-kind").value;
-  const takes = [];
+  const scope = byId("history-profile").value;
+  const groups = new Map();
+  const memberships = new Map();
+  for (const profile of state.data.profiles) {
+    for (const id of JSON.parse(profile.refs)) {
+      if (!memberships.has(id)) memberships.set(id, []);
+      memberships.get(id).push(String(profile.version));
+    }
+  }
   for (const [index, item] of recordings.entries()) {
     if (kind !== "all" && Boolean(item.evaluation_only) !== (kind === "evaluation")) continue;
     if (!item.text.toLocaleLowerCase().replaceAll("ё", "е").includes(search)) continue;
+    const versions = memberships.get(item.id) || ["loose"];
+    if (scope !== "all" && !versions.includes(scope)) continue;
+    const group = scope === "all" ? versions[0] : scope;
     const row = element("li", "", {className: "take"});
     const name = recordingName(item, index);
     const header = element("div", "", {className: "list-entry-heading"});
     header.dataset.agWidth = "content";
     header.dataset.agWidthMinEm = "7";
     header.append(element("strong", name));
+    const prompt = state.data.referenceScript?.prompts.find(prompt => prompt.id === item.reference_prompt);
+    if (prompt) header.append(element("span", uiText(prompt.label), {className: "muted"}));
     if (item.created) {
       const when = new Date(item.created.replace(" ", "T") + "Z");
       header.append(element("time", when.toLocaleString(uiLocale, {dateStyle: "medium", timeStyle: "short",
@@ -209,7 +245,8 @@ function renderHistory() {
     const actions = element("div", "", {className: "actions entry-actions"});
     actions.dataset.agWidth = "content";
     actions.dataset.agWidthMinEm = "7";
-    const use = element("button", uiText("Использовать для синтеза"), {type: "button", className: "primary history-use"});
+    const use = iconAction(element("button", "", {type: "button", className: "history-use"}),
+      "sparkles", uiText("Использовать для синтеза"));
     use.onclick = () => {
       chooseComparison(item.id);
       showPage("/", "compare-title", true);
@@ -218,19 +255,31 @@ function renderHistory() {
     compare.addEventListener("change", event => {
       if (event.target.checked) showPage("/", "track-title", true);
     });
-    const remove = removeButton("", "recording", item.id);
-    remove.classList.add("studio-icon");
-    remove.dataset.icon = "trash";
-    remove.dataset.hint = uiText("Удалить запись");
-    remove.setAttribute("aria-label", uiText`Удалить запись — ${name}`);
-    attachStudioIcon(remove);
+    const remove = iconAction(removeButton("", "recording", item.id), "trash", uiText`Удалить запись — ${name}`);
+    remove.hidden = versions[0] !== "loose";
     actions.append(use, compare, remove);
     row.append(actions);
-    takes.push(row);
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).unshift(row);
   }
-  byId("recordings").replaceChildren(...takes.reverse());
+  const list = byId("recordings");
+  const openGroups = new Map([...list.querySelectorAll("details[data-profile]")].map(node => [node.dataset.profile, node.open]));
+  list.replaceChildren();
+  for (const [key, name] of [...libraryProfileOptions().slice(2), ["loose", uiText("Без профиля")]]) {
+    const takes = groups.get(key);
+    if (!takes) continue;
+    const newest = String(state.data.profiles[0]?.version ?? "loose");
+    const details = element("details", "", {open: Boolean(search) || scope !== "all" || (openGroups.get(key) ?? key === newest)});
+    details.dataset.profile = key;
+    const entries = element("ul", "", {className: "stack studio-list"});
+    entries.append(...takes);
+    details.append(element("summary", `${name} · ${takes.length}`), entries);
+    const group = element("li", "", {className: "voice-library-group"});
+    group.append(details);
+    list.append(group);
+  }
   const empty = byId("recordings-empty");
-  empty.hidden = Boolean(takes.length);
+  empty.hidden = Boolean(groups.size);
   empty.textContent = recordings.length ? uiText("По этим фильтрам записей нет.") : uiText("Здесь появятся сохранённые записи.");
 }
 
@@ -242,6 +291,12 @@ function updateSampleCount() {
 
 function renderRecordings() {
   updateSampleCount();
+  const profileFilter = byId("history-profile");
+  const resultFilter = byId("jobs-profile-filter");
+  for (const select of [profileFilter, resultFilter]) {
+    const options = libraryProfileOptions();
+    fillSelect(select, options, options.some(([key]) => key === select.value) ? select.value : "all");
+  }
   if (!byId("history-page").hidden) renderHistory();
   catalogView.render(state.data.voiceCatalog || [], state.profile);
   renderReading();
@@ -333,13 +388,14 @@ function renderReading(selectNext = false) {
   byId("story-part-field").hidden = !partsMode && !guided;
   byId("story-hint").hidden = !useStory && !guided && !batch;
   byId("numbered-voice-script").hidden = !batch;
-  byId("next-prompt").hidden = byId("use-prompt").hidden = batch;
+  byId("next-prompt").hidden = batch;
   byId("record-transcript-fields").hidden = batch;
+  if (!batch) byId("reference-live").hidden = true;
   byId("reference-batch-review").hidden = !batch || !state.referenceBatchReview.length;
   if (batch) {
     renderNumberedReference(referenceScript.prompts);
     byId("prompt-progress").textContent = "";
-    byId("story-hint").textContent = uiText("Читай несколько реплик подряд. Перед каждой можно сказать «номер» и её номер. Для микрофона — до 43 с, для файла — до 90 с.");
+    byId("story-hint").textContent = uiText`Читай реплики подряд. Можно произносить «номер» и её номер. Запись и файл — до ${state.data.referenceBatchSeconds} с.`;
   } else if (guided) {
     const recorded = new Set(state.data.recordings.map(row => row.reference_prompt));
     const next = guided.prompts.findIndex(part => !recorded.has(part.id));
@@ -418,6 +474,7 @@ function trackChoice(id, name, caption = uiText("В сравнение")) {
       return;
     }
     deck.select(id, name, input.checked);
+    if (input.checked) byId("voice-comparison").open = true;
   });
   label.className = "track-choice";
   label.dataset.audioId = id;
@@ -438,17 +495,16 @@ function resultKey(control, name, icon) {
   return key;
 }
 
-/** Keep the file actions next to their player and reuse the shared A/B checkbox. */
-function resultActions(job, name) {
+/** Keep file-specific actions in the details of their take. */
+function resultActions(job) {
   const actions = element("div", "", {className: "result-keys"});
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", uiText("Действия с WAV"));
   const download = element("a", "", {className: "download",
     href: `/media/${job.id}.wav`, download: `${job.model}-${job.id.slice(0, 8)}.wav`});
-  const compare = trackChoice(job.id, name + " · " + job.text.slice(0, 42), "");
   const remove = removeButton("", "result", job.id);
   actions.append(resultKey(download, uiText("Скачать WAV"), "download"),
-    resultKey(compare, uiText("В сравнение"), "compare"), resultKey(remove, uiText("Удалить WAV"), "delete"));
+    resultKey(remove, uiText("Удалить WAV"), "delete"));
   return actions;
 }
 
@@ -467,14 +523,7 @@ async function removeItem(kind, id, trigger) {
   await act(async () => {
     await request("delete", {kind, id});
     if (kind === "profile") state.profile = 0;
-    if (kind === "recording" && state.comparison === id) chooseComparison("");
-    state.refs.delete(id);
-    if (state.lastSaved === id) state.lastSaved = "";
-    state.assembly = state.assembly.filter(key => key !== id);
-    state.blocks = state.blocks.filter(part => part.id !== id);
-    renderBlockBin();
-    renderAssemblyOrder();
-    await deck.select(id, "", false);
+    await discardVoiceItems(new Set([id]));
     await refresh();
     notice(uiText("Удалено."));
   });
@@ -485,17 +534,100 @@ async function removeItem(kind, id, trigger) {
   }
 }
 
-function resultCard(job) {
-  const card = element("li", "", {className: "candidate", tabIndex: -1});
+/** Drop deleted items from local comparison, assembly and reference state. */
+async function discardVoiceItems(removed) {
+  if (removed.has(state.comparison)) chooseComparison("");
+  if (removed.has(state.lastSaved)) state.lastSaved = "";
+  for (const id of removed) state.refs.delete(id);
+  state.assembly = state.assembly.filter(id => !removed.has(id));
+  state.blocks = state.blocks.filter(part => !removed.has(part.id));
+  for (const id of deck.rows.keys()) if (removed.has(id)) await deck.select(id, "", false);
+  renderBlockBin();
+  renderAssemblyOrder();
+}
+
+/** Confirm once, reuse server-side deletion checks per item and refresh once after the batch. */
+async function removeTakes(ids) {
+  if (!confirm(uiText`Удалить выбранные дубли (${ids.length})?`)) return;
+  const language = state.language;
+  await act(async () => {
+    takes.report(uiText("Удаляем выбранные дубли…"));
+    const removed = new Set();
+    const errors = [];
+    for (const id of ids) {
+      try {
+        await request("delete", {kind: "result", id}, {language});
+        removed.add(id);
+      } catch (error) {
+        errors.push(error.message);
+      }
+    }
+    await discardVoiceItems(removed);
+    const message = uiText`Удалено дублей: ${removed.size}`;
+    let feedback = errors.length ? message + ". " +
+      uiText`Не удалось подтвердить удаление: ${errors.length}.` + " " + [...new Set(errors)].join(" ") : message;
+    try {
+      await refresh();
+    } catch (error) {
+      state.data.jobs = state.data.jobs.filter(job => !removed.has(job.id));
+      renderJobs();
+      errors.push(error.message);
+      feedback += " " + error.message;
+    }
+    takes.report(feedback, errors.length > 0);
+  });
+  if (document.activeElement === document.body && !byId("jobs-title").closest("[hidden]")) {
+    byId("takes-select-mode").focus({preventScroll: true});
+  }
+}
+
+/** Render a compact track row. Technical evidence and advanced actions open on demand. */
+function resultCard(job, baseline, hasOriginal, detailsOpen) {
+  const row = element("li", "", {className: "take-track", tabIndex: -1});
+  row.dataset.agWidth = "fill";
   const name = stressTakeLabel(job.variant) || state.data.modelNames?.[job.model] || state.data.engines[job.model]?.name || uiText("Готовая дорожка");
   const heading = job.kind === "training" ? uiText`Дообучение · ${name}` : name;
-  const header = element("div", "", {className: "list-entry-heading"});
   const variants = {baseline: "", stress: uiText(" · Ударения"), pauses: uiText(" · Паузы"),
     "voice-sequence": uiText(" · Подбор фраз"),
     "tone-question": uiText(" · Вопрос"), "tone-exclamation": uiText(" · Восклицание"), "word-retry": uiText(" · Пересинтез")};
-  const details = `${jobNames[job.status]}${variants[job.variant] || ""}${job.seconds ? uiText` · ${job.seconds.toFixed(1)} с` : ""}`;
-  header.append(element("h4", heading), element("span", details, {className: "entry-state mono"}));
-  card.append(header, element("p", job.text));
+  const playable = job.status === "done" && job.kind !== "training";
+  const trackName = (job.text || "").trim().replace(/\s+/g, " ") || heading;
+  const shortName = trackName.length > 90 ? trackName.slice(0, 87) + "…" : trackName;
+  const meta = element("div", "", {className: "take-track-meta"});
+  meta.dataset.agWidth = "content";
+  meta.dataset.agWidthMinEm = "4";
+  const subtitle = [heading + (variants[job.variant] || ""), (!playable || !job.seconds) && jobNames[job.status]].filter(Boolean).join(" · ");
+  meta.append(element("h3", trackName, {id: `take-title-${job.id}`}), element("span", subtitle, {className: "muted"}));
+  const transport = playable ? takes.makePlay(job, row, shortName) : element("span", "", {className: "take-play-space"});
+  const checkbox = takes.makeCheckbox(job, heading + " · " + shortName);
+  const timing = job.seconds ? uiText`${job.seconds.toFixed(1)} с` : "";
+  const duration = element("span", timing, {className: "take-track-duration mono muted"});
+  const card = element("div", "", {className: "take-details-body", id: `take-details-${job.id}`, hidden: true});
+  card.dataset.agWidth = "content";
+  card.dataset.agWidthMinEm = "6";
+  const more = iconAction(element("button", "", {type: "button", className: "take-details-toggle"}),
+    "chevron-down", uiText`Детали дубля: ${shortName}`);
+  more.dataset.hint = uiText("Детали дубля");
+  more.setAttribute("aria-controls", card.id);
+  const setDetails = opened => {
+    if (opened && !card.hasChildNodes()) populateTakeDetails(card, row, job, name, baseline, hasOriginal, variants);
+    card.hidden = !opened;
+    more.setAttribute("aria-expanded", String(opened));
+  };
+  more.onclick = () => setDetails(card.hidden);
+  setDetails(detailsOpen);
+  const compare = playable ? resultKey(trackChoice(job.id, heading + " · " + shortName, ""), uiText("В сравнение"), "compare") : null;
+  const actions = element("div", "", {className: "take-track-actions"});
+  if (compare) actions.append(compare);
+  actions.append(more);
+  if (checkbox) row.append(checkbox);
+  row.append(transport, meta, duration, actions, card);
+  return row;
+}
+
+/** Keep ratings, full text, diagnostics and variant comparisons in the disclosure. */
+function populateTakeDetails(card, row, job, name, baseline, hasOriginal, variants) {
+  if (job.text) card.append(element("p", job.text));
   if (job.error) card.append(element("p", apiText(job.error), {className: "muted"}));
   if (job.checkpoint_id) {
     card.append(element("p", `Checkpoint v${job.checkpoint_profile} · ${job.checkpoint_id.slice(0, 8)}`,
@@ -531,35 +663,35 @@ function resultCard(job) {
   if (job.status === "failed" && job.kind !== "training") {
     card.append(removeButton(uiText("Удалить результат"), "result", job.id));
   }
-  if (job.status !== "done" || job.kind === "training") return card;
+  if (job.status !== "done" || job.kind === "training") return;
   if (job.voice_sequence) {
     const {phrases} = JSON.parse(job.voice_sequence);
     const takes = phrases.map(row => row.take).join(" → ");
     card.append(element("p", uiText`Выбранные дубли по порядку: ${takes}`, {className: "muted"}));
   }
-  card.append(audioPlayer(job.id, heading, job.seconds), resultActions(job, name));
-  const baseline = state.data.jobs.find(other => other.id === job.baseline_id && other.status === "done");
+  const actions = resultActions(job);
+  card.append(actions);
   if (baseline) {
     const excerpt = job.variant === "word-retry";
     const baselineName = excerpt ? uiText("Полный дубль") : uiText("Базовый дубль");
     const label = excerpt ? uiText("A/B · фрагмент и полный дубль") : uiText("A/B с базовым дублем");
     const compare = element("button", label, {type: "button"});
     compare.onclick = () => compareTracks(baseline.id, baselineName, job.id, name + (variants[job.variant] || ""));
-    card.append(compare);
+    actions.append(compare);
   }
   if (job.kind === "synthesis") {
-    const graph = element("button", uiText("Посмотреть граф морфем"), {type: "button", className: "graph-trigger"});
+    const graph = iconAction(element("button", "", {type: "button"}), "graph", uiText("Посмотреть граф морфем"));
     graph.onclick = () => openMorphemeGraph(job, request, (part, label) => approveBlock(part, label, name),
       () => refresh(false, true), () => {
         if (graph.isConnected) graph.focus({preventScroll: true});
         else byId("jobs-title").focus();
       }, focusRetryBatch);
-    card.append(graph);
-    if (job.comparison_id && state.data.recordings.some(item => item.id === job.comparison_id)) {
+    actions.append(graph);
+    if (hasOriginal) {
       const label = job.variant === "word-retry" ? uiText("A/B · фрагмент и полная запись") : uiText("A/B с исходником");
       const compare = element("button", label, {type: "button"});
       compare.onclick = () => compareTake(job, name);
-      card.append(compare);
+      actions.append(compare);
     }
     const label = element("label", uiText("Сходство с голосом"), {className: "select-field"});
     const select = element("select", "", {className: "rating", id: `rating-${job.id}`});
@@ -567,7 +699,7 @@ function resultCard(job) {
     fillSelect(select, [["", uiText("Оценить")], ...[1, 2, 3, 4, 5].map(score => [String(score), uiText`${score} из 5`])],
       String(job.score || ""));
     select.options[0].disabled = true;
-    select.onchange = () => saveRating(card, select, job);
+    select.onchange = () => saveRating(row, select, job, baseline, hasOriginal);
     label.append(select);
     const include = choice(uiText("В дорожку"), state.assembly.includes(job.id), false, input => {
       assemblyChanged(job.id, input.checked);
@@ -576,11 +708,10 @@ function resultCard(job) {
     include.className = "include";
     card.append(label, include);
   }
-  return card;
 }
 
 /** Save the audition rating and retain keyboard focus across the polling refresh. */
-async function saveRating(card, select, job) {
+async function saveRating(card, select, job, baseline, hasOriginal) {
   const restoreFocus = document.activeElement === select;
   const previous = String(job.score || "");
   const score = Number(select.value);
@@ -588,7 +719,7 @@ async function saveRating(card, select, job) {
     try {
       await request("rate", {id: job.id, score});
       job.score = score;
-      card.dataset.signature = jobSignature(job);
+      card.dataset.signature = jobSignature(job, baseline, hasOriginal);
       notice(uiText("Оценка сохранена в MLflow."));
     } catch (error) {
       select.value = previous;
@@ -601,10 +732,8 @@ async function saveRating(card, select, job) {
 }
 
 /** Identify meaningful job changes without replacing stable controls between polls. */
-function jobSignature(job) {
-  const originalExists = state.data.recordings.some(item => item.id === job.comparison_id);
-  const baselineReady = state.data.jobs.some(other => other.id === job.baseline_id && other.status === "done");
-  return JSON.stringify([job, originalExists, baselineReady]);
+function jobSignature(job, baseline, hasOriginal) {
+  return JSON.stringify([job, hasOriginal, Boolean(baseline)]);
 }
 
 /** Put a candidate and its source on the shared transport, then move focus there. */
@@ -618,7 +747,7 @@ function compareTracks(left, leftName, right, rightName) {
   deck.select(left, leftName, true);
   deck.select(right, rightName, true);
   syncTrackChoices();
-  byId("track-title").focus();
+  showPage("/", "track-title", location.pathname !== "/" || location.hash !== "#track-title");
 }
 
 /** Keep the checkboxes aligned after replacing the deck selection. */
@@ -630,36 +759,59 @@ function syncTrackChoices() {
 
 /** Jump to this batch without searching through unrelated results. */
 function focusRetryBatch(ids) {
+  const filter = byId("jobs-profile-filter");
+  if (filter.value !== "all") {
+    filter.value = "all";
+    renderJobs();
+  }
   const target = [...byId("jobs").children].find(card => ids.includes(card.dataset.key));
   (target || byId("jobs-title")).focus();
 }
 
+/** Keep rows keyed by job ID, including open details and focus through polling. */
 function renderJobs() {
-  const current = new Map([...byId("jobs").children].map(card => [card.dataset.key, card]));
-  for (const job of state.data.jobs) {
-    const signature = jobSignature(job);
+  const scope = byId("jobs-profile-filter").value;
+  const jobs = state.data.jobs.filter(job => scope === "all" ||
+    (scope === "loose" ? !job.profile : String(job.profile) === scope));
+  const list = byId("jobs");
+  const current = new Map([...list.children].map(card => [card.dataset.key, card]));
+  const baselines = new Map();
+  for (const job of state.data.jobs) if (job.status === "done") baselines.set(job.id, job);
+  const recordings = new Set(state.data.recordings.map(item => item.id));
+  for (const [position, job] of jobs.entries()) {
+    const baseline = baselines.get(job.baseline_id);
+    const hasOriginal = recordings.has(job.comparison_id);
+    const signature = jobSignature(job, baseline, hasOriginal);
     const existing = current.get(job.id);
     if (existing?.dataset.signature === signature) {
       current.delete(job.id);
       continue;
     }
-    const next = resultCard(job);
+    const expanded = existing?.querySelector(".take-details-toggle").getAttribute("aria-expanded") === "true";
+    const next = resultCard(job, baseline, hasOriginal, expanded);
     next.dataset.key = job.id;
     next.dataset.signature = signature;
     if (existing) {
-      const focusedCard = document.activeElement === existing;
+      const focused = existing.contains(document.activeElement) ? document.activeElement : null;
       existing.replaceWith(next);
-      if (focusedCard) next.focus({preventScroll: true});
+      if (focused) {
+        // Preserve an unchanged control when possible. A job state change can remove it.
+        const selector = [".take-select", ".take-play", ".take-details-toggle"].find(value => focused.matches(value));
+        const control = focused.id ? document.getElementById(focused.id) : selector && next.querySelector(selector);
+        (control || next).focus({preventScroll: true});
+      }
       current.delete(job.id);
     } else {
-      const position = state.data.jobs.indexOf(job);
-      byId("jobs").insertBefore(next, byId("jobs").children[position] || null);
+      list.insertBefore(next, list.children[position] || null);
     }
   }
   for (const item of current.values()) item.remove();
-  byId("jobs-empty").hidden = Boolean(state.data.jobs.length);
+  byId("jobs-empty").hidden = Boolean(jobs.length);
+  byId("jobs-empty").textContent = state.data.jobs.length ? uiText("По этому фильтру дублей нет.") :
+    uiText("Здесь появятся сгенерированные дубли.");
+  takes.update(jobs, state.language + " " + scope);
   const counts = {queued: 0, running: 0, done: 0, failed: 0};
-  for (const job of state.data.jobs) counts[job.status]++;
+  for (const job of jobs) counts[job.status]++;
   const waiting = counts.queued + counts.running;
   const summary = [
     waiting && uiText`В работе: ${waiting}`,
@@ -671,6 +823,7 @@ function renderJobs() {
 
 function syncButtons() {
   const working = state.busy || Boolean(state.recorder);
+  takes.setBusy(working);
   const transcript = byId("transcript");
   const length = transcript.value.trim().length;
   const batch = batchReferenceMode();
@@ -687,6 +840,7 @@ function syncButtons() {
   byId("try-pauses").disabled = byId("try-tone").disabled = working || !["f5", "coqui"].some(model => state.models.has(model));
   byId("try-voice-sequence").disabled = working || !state.models.has("qwen") || !state.data?.recognition;
   byId("save-profile").disabled = working || !state.refs.size;
+  byId("new-voice-profile").disabled = working || !state.data;
   const canCheck = Boolean(state.refs.size && state.refs.size <= state.data?.referenceTakeLimit);
   byId("check-voice-profile").disabled = working || !canCheck;
   byId("save-checked-voice-profile").disabled = working || !canCheck ||
@@ -698,11 +852,22 @@ function syncButtons() {
     : !state.models.size ? uiText("Выбери модель для синтеза.")
     : !byId("test-text").value.trim() ? uiText("Введи текст для синтеза.") : "";
   byId("synthesis-hint").textContent = state.data ? missing || uiText`Моделей выбрано: ${state.models.size}` : "";
+  byId("synthesis-profile-link").hidden = !state.data || Boolean(state.refs.size);
   byId("synthesize").disabled = working || Boolean(missing);
   updateAutoControls(working);
+  const voiceRecord = location.pathname !== "/tools";
   const next = byId("use-saved-take");
-  next.hidden = !state.lastSaved || location.pathname === "/tools";
+  const profileNext = byId("continue-voice-profile");
+  next.hidden = !state.lastSaved || !voiceRecord;
   next.disabled = working;
+  profileNext.hidden = !voiceRecord || !state.refs.size || Boolean(state.profile) ||
+    (!state.lastSaved && !state.referenceBatchNumbers.size);
+  byId("record-save-fields").hidden = voiceRecord && !state.audio;
+  byId("record-editor").hidden = voiceRecord && !state.audio && !byId("record-feedback").textContent;
+  byId("synthesize-with-profile").hidden = !state.data?.voiceCatalog?.some(row =>
+    row.version === state.profile && row.synthesisReady);
+  byId("profile-record-link").hidden = !state.data || Boolean(state.refs.size);
+  byId("assembly-actions").hidden = !state.assembly.length;
   byId("assemble").disabled = working || state.assembly.length < 2;
   byId("assemble-blocks").disabled = working || state.blocks.length < 2;
   byId("language").disabled = working;
@@ -710,6 +875,11 @@ function syncButtons() {
   byId("record").disabled = state.busy || !state.data;
   byId("recognize").disabled = working || !state.audio || !state.data?.recognition;
   byId("delete-profile").disabled = working || !state.profile;
+  const archived = state.data?.voiceArchive;
+  byId("archive-voice-library").disabled = working || !state.data;
+  byId("restore-voice-library").disabled = working || !archived || !(archived.recordings + archived.results);
+  byId("voice-archive-status").textContent = archived && archived.recordings + archived.results
+    ? uiText`В архиве · записи: ${archived.recordings}, дубли: ${archived.results}` : "";
   for (const button of document.querySelectorAll(".delete-item")) button.disabled = working;
   for (const select of document.querySelectorAll(".rating")) select.disabled = working;
   byId("upload").disabled = working || !state.data;
@@ -717,6 +887,7 @@ function syncButtons() {
   for (const select of document.querySelectorAll(".weights-field select")) select.disabled = working;
   for (const input of byId("recordings").querySelectorAll("input")) input.disabled = working;
   byId("transcript").readOnly = Boolean(state.recorder || state.recognizing);
+  byId("use-prompt").hidden = batch || !state.audio;
   byId("use-prompt").disabled = working || !state.audio || !activeReading() ||
     byId("evaluation-only").checked && !activeReferencePrompt();
   byId("reading-mode").disabled = byId("story-part").disabled = working;
@@ -760,8 +931,7 @@ function applyState(data, language, reset, polling) {
     state.models = new Set(Object.keys(data.engines).filter(id => data.engines[id].ready));
     const latest = data.profiles[0];
     state.profile = latest?.version || 0;
-    const corpus = data.recordings.filter(item => !item.evaluation_only);
-    state.refs = new Set(latest ? JSON.parse(latest.refs) : corpus.slice(-5).reverse().map(item => item.id));
+    state.refs = new Set(latest ? JSON.parse(latest.refs) : []);
     byId("transcript").value = "";
     byId("mark-prompt").checked = false;
     byId("evaluation-only").checked = false;
@@ -855,8 +1025,15 @@ async function toggleRecording() {
     recorder.ondataavailable = event => chunks.push(event.data);
     recorder.onerror = () => notice(uiText("Запись прервана. Попробуй ещё раз."), true);
     recorder.start();
+    const batch = batchReferenceMode();
+    const limit = batch ? state.data.referenceBatchSeconds : 43;
+    const live = batch && state.data.referenceBatchReady
+      ? startReferencePreview(stream, state.language, request, byId("reference-live"),
+        byId("reference-live-status"), byId("reference-live-text")) : null;
+    if (!live) byId("reference-live").hidden = true;
     const stopTape = monitorTape(stream);
     recorder.onstop = () => {
+      live?.();
       stopTape();
       clearTimeout(state.stopTimer);
       stream.getTracks().forEach(track => track.stop());
@@ -873,7 +1050,7 @@ async function toggleRecording() {
     };
     state.stopTimer = setTimeout(() => {
       if (recorder.state === "recording") recorder.stop();
-    }, 43000);
+    }, limit * 1000);
     byId("record").lastChild.textContent = uiText(" Остановить запись");
   } catch {
     stream?.getTracks().forEach(track => track.stop());
@@ -887,6 +1064,7 @@ byId("record").onclick = () => state.recorder ? toggleRecording() : act(toggleRe
 byId("upload").onchange = event => {
   const file = event.target.files[0];
   if (file) {
+    byId("reference-live").hidden = true;
     setAudio(file);
     byId("transcript").value = "";
     byId("mark-prompt").checked = false;
@@ -987,7 +1165,7 @@ byId("clear-source").onclick = () => {
 };
 byId("use-saved-take").onclick = () => {
   chooseComparison(state.lastSaved);
-  byId("compare-title").focus();
+  showPage("/", "compare-title", true);
 };
 byId("held-out").onclick = () => {
   chooseComparison("");
@@ -1102,6 +1280,12 @@ async function saveReferenceBatch(number) {
   try {
     const {saved, review} = await request("record-reference-batch", state.audio, flags);
     for (const row of saved) state.referenceBatchNumbers.add(row.number);
+    const samples = saved.filter(row => !row.evaluationOnly);
+    if (samples.length) {
+      if (state.profile) state.refs = new Set();
+      state.profile = 0;
+      for (const row of samples) if (state.refs.size < 500) state.refs.add(row.id);
+    }
     state.referenceBatchReview = review.filter(row => !state.referenceBatchNumbers.has(row.number));
     const numbers = [...state.referenceBatchNumbers].sort((left, right) => left - right);
     state.referenceBatchSaved = Boolean(numbers.length || state.referenceBatchReview.length);
@@ -1150,8 +1334,8 @@ byId("save-recording").onclick = () => act(async () => {
   state.lastSaved = tools ? "" : data.id;
   byId("record-feedback").textContent = message;
 }).then(() => {
-  if (!state.lastSaved) return;
-  byId("use-saved-take").focus();
+  const next = byId("continue-voice-profile").hidden ? byId("use-saved-take") : byId("continue-voice-profile");
+  if (!next.closest("[hidden]")) next.focus();
 });
 
 byId("save-profile").onclick = () => act(async () => {
@@ -1160,6 +1344,16 @@ byId("save-profile").onclick = () => act(async () => {
   await refresh();
   notice(uiText`Версия ${data.version} сохранена.`);
 });
+byId("new-voice-profile").onclick = () => {
+  state.refs.clear();
+  state.profile = 0;
+  state.referenceReport = null;
+  state.lastSaved = "";
+  if (!state.audio) byId("record-feedback").textContent = "";
+  byId("voice-catalog-name").value = "";
+  renderRecordings();
+  showPage("/", "record-title", true);
+};
 byId("voice-profile-rename").onclick = () => act(async () => {
   await request("voice-profile-rename", {version: state.profile, name: byId("voice-catalog-name").value});
   await refresh();
@@ -1246,6 +1440,7 @@ byId("auto-form").onsubmit = event => {
 };
 
 byId("synthesize").onclick = () => act(async () => {
+  const route = location.href;
   await request("synthesize", {text: byId("test-text").value, models: [...state.models],
     refs: [...state.refs], profile: state.profile, checkpoints: state.checkpoints,
     comparison: state.comparison || null, prosody: {
@@ -1254,7 +1449,11 @@ byId("synthesize").onclick = () => act(async () => {
       sequence: state.models.has("qwen") && Boolean(state.data?.recognition) && byId("try-voice-sequence").checked
     }, repeats: state.comparison ? Number(byId("repeats").value) : 1});
   await refresh();
-  byId("jobs-title").focus();
+  if (location.href === route) {
+    byId("jobs-profile-filter").value = "all";
+    renderJobs();
+    showPage("/", "jobs-title", true);
+  }
 });
 /** Keep approvals in order while moving between graphs and listening to other takes. */
 function approveBlock(part, label, model) {
@@ -1328,10 +1527,14 @@ function updatePageLinks() {
   byId("storage-link").href = pageUrl("/storage");
   byId("settings-link").href = pageUrl("/settings");
   for (const link of document.querySelectorAll("#history-link, .history-jump")) link.href = pageUrl("/history");
+  for (const link of document.querySelectorAll("[data-studio-link]")) {
+    const url = new URL(link.href);
+    link.href = pageUrl(url.pathname, url.hash.slice(1));
+  }
 }
 
 const studioRoutes = {
-  "/": ["studio", "title"], "/tools": ["tools", "tools-title"],
+  "/": ["studio", "record-title"], "/tools": ["tools", "media-title"],
   "/storage": ["storage", "storage-title"],
   "/history": ["history", "history-title"], "/settings": ["settings", "settings-title"],
 };
@@ -1370,6 +1573,29 @@ async function loadRouteMaterial() {
   await mediaTools.openMaterial(id, language);
 }
 
+/** Show the panel containing the requested anchor, including older deep links. */
+function showVoiceWorkspace(anchor) {
+  const target = byId(anchor);
+  const view = target?.closest("[data-voice-workspace]")?.dataset.voiceWorkspace ?? "record";
+  const studio = byId("studio-page");
+  for (const panel of studio.querySelectorAll("[data-voice-workspace]")) {
+    const hidden = panel.dataset.voiceWorkspace !== view;
+    if (hidden && !panel.hidden) {
+      for (const audio of panel.querySelectorAll("audio")) audio.pause();
+    }
+    panel.hidden = hidden;
+  }
+  let top = !anchor || anchor === "title";
+  for (const link of studio.querySelectorAll("[data-workspace-link]")) {
+    if (link.dataset.workspaceLink === view) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+    if (link.hash === "#" + anchor) top = true;
+  }
+  const disclosure = target?.closest("details");
+  if (disclosure && !disclosure.hidden) disclosure.open = true;
+  return top;
+}
+
 /** Keep the recorder and each workspace mounted while switching pages. */
 function showPage(path, anchor, navigate = false) {
   const [page, title] = studioRoutes[path] ?? studioRoutes["/"];
@@ -1391,6 +1617,18 @@ function showPage(path, anchor, navigate = false) {
     history.pushState(null, "", url);
   }
   moveAudioTools(toolsPage);
+  const topOfWorkspace = page === "studio" ? showVoiceWorkspace(anchor)
+    : toolsPage || !anchor || anchor === title;
+  if (toolsPage) {
+    const transcript = anchor !== "record-title";
+    const section = transcript ? "media-title" : "record-title";
+    byId("tools-recorder").hidden = transcript;
+    byId("tools-transcript").hidden = !transcript;
+    for (const link of byId("tools-page").querySelectorAll(".voice-workspace-nav a")) {
+      if (link.hash === "#" + section) link.setAttribute("aria-current", "location");
+      else link.removeAttribute("aria-current");
+    }
+  }
   for (const [name] of Object.values(studioRoutes)) byId(name + "-page").hidden = name !== page;
   navigation.select(page + "-link");
   document.title = page === "studio" ? "ag-media-studio" : byId("studio-current-page").textContent + " · ag-media-studio";
@@ -1398,7 +1636,11 @@ function showPage(path, anchor, navigate = false) {
   if (page === "settings") settings.open(state.language);
   if (page === "storage") storage.open();
   syncButtons();
-  if (anchor || navigate) (byId(anchor) ?? byId(title)).focus();
+  if (anchor || navigate) {
+    const target = anchor === "title" || anchor === "tools-title" ? title : anchor;
+    (byId(target) ?? byId(title)).focus({preventScroll: topOfWorkspace});
+  }
+  if (topOfWorkspace) window.scrollTo(0, 0);
 }
 
 /** Reuse the recorder and transcript panels so edits survive navigation. */
@@ -1407,9 +1649,9 @@ function moveAudioTools(toolsPage) {
   const media = byId("media-panel");
   if (toolsPage && recorder.parentElement.id !== "tools-recorder") {
     byId("tools-recorder").append(recorder);
-    byId("tools-page").append(media);
+    byId("tools-transcript").append(media);
   } else if (!toolsPage && recorder.parentElement.id === "tools-recorder") {
-    byId("studio-work").prepend(recorder);
+    byId("voice-record-workspace").append(recorder);
     byId("media-home").after(media);
   }
   media.hidden = !toolsPage;
@@ -1418,20 +1660,42 @@ function moveAudioTools(toolsPage) {
   else byId("prompt-check").hidden = toolsPage;
   byId("evaluation-only-field").hidden = toolsPage;
   byId("record-denoise-field").hidden = !toolsPage;
-  byId("record-title").textContent = toolsPage ? uiText("Запись с шумоподавлением") : uiText("Запись образца");
+  byId("record-title").textContent = toolsPage ? uiText("Запись с шумоподавлением") : uiText("Студия голоса");
 }
 
-byId("history-search").oninput = byId("history-kind").onchange = () => {
+byId("history-search").oninput = byId("history-kind").onchange = byId("history-profile").onchange = () => {
   if (state.data) renderHistory();
 };
-for (const link of document.querySelectorAll(".studio-nav a, .brand, .history-jump")) {
+byId("jobs-profile-filter").onchange = () => { if (state.data) renderJobs(); };
+byId("archive-voice-library").onclick = () => changeVoiceArchive("archive");
+byId("restore-voice-library").onclick = () => changeVoiceArchive("restore");
+
+/** Synchronize all local selections with entries moved to the recoverable archive. */
+function changeVoiceArchive(action) {
+  if (action === "archive" && !confirm(uiText("Убрать в архив несвязанные записи и дубли этого языка?"))) return;
+  return act(async () => {
+    const changed = await request("voice-library", {action});
+    if (action === "archive") {
+      await discardVoiceItems(new Set([...changed.recordings, ...changed.results]));
+    }
+    await refresh();
+    notice(action === "archive" ? uiText`В архиве: ${changed.recordings.length} записей и ${changed.results.length} дублей.`
+      : uiText`Восстановлено: ${changed.recordings.length} записей и ${changed.results.length} дублей.`);
+  });
+}
+byId("voice-comparison").addEventListener("toggle", event => {
+  if (event.currentTarget.open) requestAnimationFrame(() => deck.draw());
+  else deck.audio.pause();
+});
+for (const link of document.querySelectorAll(".studio-nav a, .brand, .history-jump, [data-studio-link]")) {
   link.onclick = event => {
     if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const path = new URL(link.href).pathname;
+    const {pathname: path, hash} = new URL(link.href);
     // Documentation has its own document and must keep the active recording mounted.
     if (link.target === "_blank" || !Object.hasOwn(studioRoutes, path)) return;
     event.preventDefault();
-    showPage(path, studioRoutes[path]?.[1], true);
+    if (link.id === "synthesize-with-profile" && state.comparison) chooseComparison("");
+    showPage(path, hash.slice(1) || studioRoutes[path][1], true);
   };
 }
 addEventListener("popstate", () => {
@@ -1447,7 +1711,8 @@ addEventListener("popstate", () => {
 
 const journeySections = {
   studio: ["/", "title"], settings: ["/settings", "settings-title"], record: ["/tools", "record-title"], history: ["/history", "history-title"],
-  storage: ["/storage", "storage-title"], transcript: ["/tools", "media-title"], synthesis: ["/", "compare-title"], results: ["/", "jobs-title"],
+  storage: ["/storage", "storage-title"], transcript: ["/tools", "media-title"], profiles: ["/", "samples-title"],
+  synthesis: ["/", "compare-title"], results: ["/", "jobs-title"],
 };
 
 /** Report user-visible journey state using semantic control names and stable IDs. */

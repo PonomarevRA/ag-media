@@ -102,7 +102,7 @@ export function studioWebTools({ui, request, browserML = new BrowserML()}, lifec
       "Настроить подсчёт людей", {people_count: {type: "boolean"}}, [],
       ({people_count}) => ui.peopleCount(people_count), false),
     make("ui_navigate", "Open an ag-media-studio section using the app router without reloading the tab.",
-      "Открыть раздел", {page: {type: "string", enum: ["studio", "record", "history", "transcript", "synthesis", "results", "settings", "storage"]}},
+      "Открыть раздел", {page: {type: "string", enum: ["studio", "record", "profiles", "history", "transcript", "synthesis", "results", "settings", "storage"]}},
       ["page"], ({page: target}) => ui.navigate(target), false),
     make("ui_transcribe_recording", "Transcribe a recording listed by ui_inspect using the current UI settings. Requires an empty transcription view.",
       "Распознать запись из истории", {id: opaqueId}, ["id"],

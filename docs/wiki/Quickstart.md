@@ -35,7 +35,7 @@ For production work, omit `--demo` and select a separate workspace with `--data`
 
 ## First journey
 
-- Open Recording and transcription and select a local source.
+- Open Analysis and select a local source.
 - Select analysis layers and inspect individual stage status.
 - Check text, speaker and overlay at the same source timestamp.
 - Open a profile or timeline item for details and use the existing export actions.

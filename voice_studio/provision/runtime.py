@@ -15,6 +15,8 @@ from voice_studio.provision.assets import fetch_file
 PIP = "https://files.pythonhosted.org/packages/c9/bc/b7db44f5f39f9d0494071bddae6880eb645970366d0a200022a1a93d57f5/pip-25.0.1-py3-none-any.whl"
 PIP_INTEGRITY = (1841526, "c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f")
 PACKAGES = {
+    "gigaam": (("onnxruntime==1.31.1", "numpy==2.5.5"),
+               "import numpy, onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"),
     "sherpa": (("sherpa-onnx==1.13.8",), "import sherpa_onnx"),
     "vision": (("opencv-python-headless==4.13.0.92",), "import cv2; assert hasattr(cv2, 'FaceDetectorYN')"),
     "mediapipe": (("mediapipe==0.10.32",),

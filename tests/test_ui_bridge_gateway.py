@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from voice_studio.app.ui_bridge_gateway import BridgeGatewayHandler, create_gateway
-from voice_studio.app.static_assets import CONTENT_SECURITY_POLICY, STATIC
+from voice_studio.app.static_assets import CONTENT_SECURITY_POLICY, STATIC, WIKI_CONTENT_SECURITY_POLICY
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,10 +100,12 @@ class GatewayTests(unittest.TestCase):
         """Resolve wiki entry points to a document URL so relative CSS and links remain inside /wiki/."""
         with self.opener.open(self.origin + "/wiki?ui=en") as response:
             self.assertTrue(response.url.endswith("/wiki/Home.html"))
+            self.assertEqual(response.headers["Content-Security-Policy"], WIKI_CONTENT_SECURITY_POLICY)
             self.assertIn(b'href="wiki.css"', response.read())
         with self.opener.open(self.origin + "/wiki/wiki.css") as response:
             self.assertEqual(response.status, 200)
             self.assertIn("text/css", response.headers["Content-Type"])
+            self.assertEqual(response.headers["Content-Security-Policy"], CONTENT_SECURITY_POLICY)
         self.assertEqual(self.seen, [])
 
     def test_range_and_live_progress_are_not_buffered(self):

@@ -181,6 +181,9 @@ def shifted_spans(items, offset, maximum, id_base=0):
                 row[key] = [number + id_base for number in row[key]]
         if row.get("overlaps"):
             row["overlaps"] = shifted_spans(row["overlaps"], offset, maximum, id_base)
+        if isinstance(row.get("words"), list) and row["words"] and all(
+                isinstance(word, dict) and "startMs" in word and "endMs" in word for word in row["words"]):
+            row["words"] = shifted_spans(row["words"], offset, end)
         if window := row.pop("speakerAudioWindow", None):
             audio_start = max(start, window["startMs"] + offset)
             audio_end = min(end, window["endMs"] + offset)
@@ -418,6 +421,8 @@ def speech_coverage(start, end, report, status="ok", offset=0):
     marked = recovery.get("previewRanges" if preview else "unresolved") or ()
     base_status, marked_status = ("pending", "partial") if preview else (status, "unresolved")
     facts = {"recognitionModel": report.get("recognitionModel"), "speakerWarning": report.get("speakerWarning")}
+    if report.get("recognitionFallback"):
+        facts["recognitionFallback"] = report["recognitionFallback"]
     result = []
     cursor = start
     for span in marked:

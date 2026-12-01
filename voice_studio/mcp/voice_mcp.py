@@ -28,6 +28,8 @@ from voice_studio.vision.video_export import MAX_METADATA
 from voice_studio.mcp.voice_catalog import register_catalog
 from voice_studio.mod_api import register_mod_tools
 from voice_studio.mcp.screen_mcp import register_screen_tools
+from voice_studio.mcp.video_sync_mcp import register_video_sync
+from voice_studio.mcp.background_mcp import register_background
 from voice_studio.mcp.dialogue_audit_mcp import register_dialogue_tools
 from voice_studio.mcp.ui_bridge_mcp import register_ui_bridge_tools
 
@@ -189,6 +191,8 @@ def build_server(studio, *, studio_root=None, graph_root=None):
     resources.extend(register_media_graph_tools(mcp, graph_root or studio_root / "media-graphs", studio_root))
     resources.append(register_audio_tools(mcp, studio.output))
     register_screen_tools(mcp)
+    resources.append(register_video_sync(mcp))
+    resources.append(register_background(mcp, studio.output))
     resources.extend(register_dialogue_tools(mcp, studio_root))
     register_catalog(mcp)
     resources.append(register_mod_tools(mcp))

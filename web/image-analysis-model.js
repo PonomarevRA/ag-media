@@ -22,7 +22,7 @@ export function imageBox(value) {
 /** Keep detected objects, inferred UI controls and OCR observations distinct; confidence is never invented. */
 export function imageItems(report) {
   const items = [];
-  const groups = [["objects", report.objects], ["ui", report.interface?.elements], ["text", report.ocr]];
+  const groups = [["qr", report.qrCodes], ["objects", report.objects], ["ui", report.interface?.elements], ["text", report.ocr]];
   for (const [layer, rows] of groups) {
     if (!Array.isArray(rows)) continue;
     for (const row of rows.slice(0, 120)) {
@@ -32,7 +32,8 @@ export function imageItems(report) {
       const score = typeof row.score === "number" && Number.isFinite(row.score) && row.score >= 0 && row.score <= 1
         ? row.score : null;
       items.push({id: `${layer}-${items.length}`, layer, box, score,
-        label: String(row.label || row.text || row.role || "").slice(0, 400), role: row.role || ""});
+        label: layer === "qr" ? String(row.text ?? "") : String(row.label || row.text || row.role || "").slice(0, 400),
+        role: row.role || ""});
     }
   }
   return items;

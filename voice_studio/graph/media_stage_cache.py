@@ -66,6 +66,10 @@ class IncrementalStages:
         started = perf_counter()
         environment = {key: os.environ.get(key) for key in LAYER_ENV[name]}
         environment["mods"] = layer_fingerprint(name)
+        if name == "speech":
+            from voice_studio.speech.gigaam import gigaam_ready
+
+            environment["gigaamReady"] = gigaam_ready()
         if name in {"visual", "people"}:
             # Installing MediaPipe also enables hair and appearance sampling in the face pass.
             marker = runtime_path("mediapipe") / ".studio-ready"
@@ -260,6 +264,12 @@ def replay_progress(name, settings, result, emit, elapsed):
     for stage_name in names:
         state = "done"
         reason = None
+        detail = None
+        if stage_name == "whisper":
+            from voice_studio.speech.gigaam import GIGAAM_MODEL
+
+            if (result.get("local") or result).get("recognitionModel") == GIGAAM_MODEL:
+                detail = "GigaAM-v4"
         if name in ("visual", "speaker-review"):
             measured = (result.get("videoEvidence") or {}).get("stages", {})
             if stage_name == "speaker-review":
@@ -272,4 +282,5 @@ def replay_progress(name, settings, result, emit, elapsed):
             elif measured.get(stage_name) == "partial":
                 state = "partial"
         emit({"stage": stage_name, "state": state, "reused": True, "cacheHit": True,
-              "cacheLayer": name, "elapsedMs": elapsed, **({"reason": reason} if reason else {})})
+              "cacheLayer": name, "elapsedMs": elapsed, **({"reason": reason} if reason else {}),
+              **({"detail": detail} if detail else {})})

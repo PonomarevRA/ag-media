@@ -3,14 +3,15 @@
 import json
 
 STYLES = {"german": "de", "japanese": "ja", "anime": "ja"}
+REFERENCE_METRIC = "reference-signal-quality"
 ANIME_PITCH_RATIO = 2 ** (1.5 / 12)
 
 
 def reference_language(style, language):
-    """Accept a native-language sample or a sample already spoken with the accent."""
-    if not isinstance(style, str) or style not in STYLES:
-        raise ValueError("Выбери немецкий, японский или аниме-профиль.")
-    if language not in ("ru", "en", STYLES[style]):
+    """Validate the sample language for neutral delivery or a selected accent."""
+    if not isinstance(style, str) or (style != "neutral" and style not in STYLES):
+        raise ValueError("Выбери подачу голосового профиля.")
+    if language not in ("ru", "en") and (style == "neutral" or language != STYLES[style]):
         raise ValueError("Выбери фактический язык записи.")
     return language
 

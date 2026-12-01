@@ -84,6 +84,15 @@ DUB_BACKGROUND = (
           "https://download.pytorch.org/torchaudio/models/hdemucs_high_trained.pt",
           334697255, "a004b2790d73ffeaa535db458a1a79b539dfdbafbccc31f275d07e632ebd7816"),
 )
+GIGAAM_SOURCE = "https://huggingface.co/TypeWhisper/gigaam-v4-onnx/resolve/9ae7c36c908bf7386913b447f6d9d6d2e856d3f8"
+GIGAAM = (
+    Asset("gigaam-v4/v4_rnnt_encoder.int8.onnx", f"{GIGAAM_SOURCE}/v4_rnnt_encoder.int8.onnx",
+          241509989, "539acb92a0c5e996d16e30d14317171060a56ddc0005ff1feb1abbe2b32c6ae9"),
+    Asset("gigaam-v4/v4_rnnt_advance.onnx", f"{GIGAAM_SOURCE}/v4_rnnt_advance.onnx",
+          12754722, "2bda88eafc6272315b7d4fb452e60967777c8b2f7f641662b4a9c10c8ede1223"),
+    Asset("gigaam-v4/v4_rnnt_e2e_vocab.txt", f"{GIGAAM_SOURCE}/v4_rnnt_e2e_vocab.txt",
+          9982, "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"),
+)
 VISION = (
     Asset("vision/yunet.onnx", f"{ZOO}/face_detection_yunet/face_detection_yunet_2023mar.onnx",
           232589, "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),

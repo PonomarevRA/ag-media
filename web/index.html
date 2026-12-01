@@ -28,11 +28,11 @@
       </div>
       <nav class="studio-nav" aria-label="Страницы студии">
         <a id="studio-link" href="/" data-icon="studio" aria-label="Студия"><span class="studio-nav-label">Студия</span></a>
-        <a id="tools-link" href="/tools" data-icon="mic" aria-label="Запись и транскрипция"><span class="studio-nav-label">Запись и транскрипция</span></a>
-        <a id="history-link" href="/history" data-icon="history" aria-label="История записей"><span class="studio-nav-label">История записей</span></a>
+        <a id="tools-link" href="/tools" data-icon="chart" aria-label="Анализ"><span class="studio-nav-label">Анализ</span></a>
+        <a id="history-link" href="/history" data-icon="history" aria-label="Библиотека голоса"><span class="studio-nav-label">Библиотека голоса</span></a>
         <a id="storage-link" href="/storage" data-icon="storage" aria-label="Хранилище"><span class="studio-nav-label">Хранилище</span></a>
         <a id="settings-link" href="/settings" data-icon="settings" aria-label="Настройки"><span class="studio-nav-label">Настройки</span></a>
-        <a id="wiki-link" href="/wiki/Home-ru.html" target="_blank" rel="noopener" data-icon="book" aria-label="Документация (новая вкладка)"><span class="studio-nav-label">Документация</span></a>
+        <a id="wiki-link" href="/wiki/Home-ru.html" data-icon="book" aria-label="Документация" aria-haspopup="dialog"><span class="studio-nav-label">Документация</span></a>
       </nav>
     </div>
   </aside>
@@ -54,6 +54,20 @@
     <button id="nav-close" type="button" class="studio-icon" data-icon="close" data-hint aria-label="Закрыть меню"></button>
     <div id="mobile-navigation-slot"></div>
   </dialog>
+  <dialog id="studio-docs" class="studio-docs" aria-labelledby="studio-docs-title">
+    <header class="voice-workspace-heading">
+      <h2 id="studio-docs-title" class="studio-panel-title">Документация</h2>
+      <form method="dialog">
+        <button id="studio-docs-back" type="button" class="studio-icon studio-quiet-action" data-icon="undo" data-hint aria-label="Назад в документации" disabled></button>
+        <button type="submit" class="studio-icon studio-quiet-action" data-icon="close" data-hint aria-label="Закрыть документацию" autofocus></button>
+      </form>
+    </header>
+    <div class="studio-docs-body">
+      <p id="studio-docs-status" role="status"></p>
+      <iframe id="studio-docs-frame" title="Документация" sandbox="allow-same-origin" hidden></iframe>
+      <img id="studio-docs-image" alt="" hidden>
+    </div>
+  </dialog>
   <dialog id="mcp-dialog" class="mcp-dialog" aria-labelledby="mcp-title">
     <header class="mcp-heading">
       <h2 id="mcp-title">Инструменты MCP</h2>
@@ -72,31 +86,32 @@
     <ul id="mcp-tool-list" class="mcp-tool-list" aria-label="Доступные команды"></ul>
   </dialog>
   <main id="studio-page" class="shell" data-ag-select-indicators data-ag-width="fill">
-    <section class="intro" aria-labelledby="title">
-      <h1 id="title" tabindex="-1">Студия голоса</h1>
-      <p>Запиши фразу, сгенерируй дубли и сравни их со своим голосом.</p>
-      <nav class="journey-nav" aria-label="Рабочие разделы">
-        <a href="#record-title">Запись</a>
-        <a href="#next-title">Следующая итерация</a>
-        <a id="stress-jump" href="#stress-title" hidden>Ударение «у лапши́»</a>
-        <a href="#compare-title">Синтез</a>
-        <a href="#auto-title">Автосинтез</a>
-        <a href="#jobs-title">Результаты и A/B</a>
-      </nav>
-    </section>
+    <h1 id="title" class="visually-hidden">Студия</h1>
     <p id="demo" class="notice" hidden>Демонстрация. Вместо речи модели возвращают тестовые тоны.</p>
-    <div class="work" id="studio-work" data-ag-width="content" data-ag-width-min-em="8">
-      <section class="panel recorder" aria-labelledby="record-title" data-ag-width="content" data-ag-width-min-em="7">
-        <h2 id="record-title" tabindex="-1">Запись образца</h2>
+    <div class="voice-workspace-frame">
+      <nav class="journey-nav voice-workspace-nav" aria-label="Рабочие разделы" data-ag-width="content" data-ag-width-min-em="7">
+        <a href="/#record-title" data-workspace-link="record" data-studio-link aria-current="location">Запись</a>
+        <a href="/#samples-title" data-workspace-link="profiles" data-studio-link>Профили</a>
+        <a href="/#compare-title" data-workspace-link="synthesis" data-studio-link>Синтез</a>
+        <a href="/#jobs-title" data-workspace-link="results" data-studio-link>Дубли</a>
+      </nav>
+    <div class="voice-workspace" data-voice-workspace="record" id="voice-record-workspace" data-ag-width="fill">
+      <section class="panel recorder" aria-labelledby="record-title" data-ag-width="fill">
+        <h2 id="record-title" class="studio-panel-title" tabindex="-1">Студия голоса</h2>
         <div class="record-workspace" data-ag-width="fill">
           <div class="record-source" data-ag-width="content" data-ag-width-min-em="7">
             <div class="tape" id="tape" data-design-component="recorder" data-mode="idle">
               <div class="reel" aria-hidden="true"></div>
-              <div class="tape-display">
+              <div class="tape-display" data-ag-width="content" data-ag-width-min-em="4">
                 <div class="tape-status"><span id="tape-mode">ГОТОВ</span><span id="tape-time">00:00</span></div>
                 <canvas id="meter" height="48" aria-hidden="true"></canvas>
               </div>
               <div class="reel" aria-hidden="true"></div>
+            </div>
+            <label id="record-denoise-field" class="inline-check" hidden><input id="record-denoise" type="checkbox" checked> Подавлять фоновый шум</label>
+            <div class="actions">
+              <button id="record" class="primary" disabled><span class="dot" aria-hidden="true"></span> Записать</button>
+              <label class="file">Загрузить аудио<input id="upload" type="file" disabled accept="audio/*,.webm,.m4a" aria-label="Загрузить аудио"></label>
             </div>
             <div class="reading" id="corpus-reading">
               <label id="reading-mode-field" class="select-field" for="reading-mode" hidden>Текст для записи
@@ -113,18 +128,18 @@
               </label>
               <p id="story-hint" class="muted" hidden></p>
               <p id="prompt-progress" class="mono"></p>
+              <section id="reference-live" class="reference-live" aria-label="Черновик живого распознавания" hidden>
+                <p id="reference-live-status" class="muted" role="status"></p>
+                <p id="reference-live-text"></p>
+              </section>
               <blockquote id="next-prompt"></blockquote>
               <ol id="numbered-voice-script" hidden></ol>
               <button id="use-prompt" type="button">Скопировать фразу в расшифровку</button>
             </div>
-            <label id="record-denoise-field" class="inline-check" hidden><input id="record-denoise" type="checkbox" checked> Подавлять фоновый шум</label>
-            <div class="actions">
-              <button id="record" class="primary" disabled><span class="dot" aria-hidden="true"></span> Записать</button>
-              <label class="file">Загрузить аудио<input id="upload" type="file" disabled accept="audio/*,.webm,.m4a" aria-label="Загрузить аудио"></label>
-            </div>
             <audio id="preview" controls preload="metadata" hidden></audio>
           </div>
-          <div class="record-editor" data-ag-width="content" data-ag-width-min-em="7">
+          <div id="record-editor" class="record-editor" data-ag-width="content" data-ag-width-min-em="7" hidden>
+            <div id="record-save-fields">
             <div id="record-transcript-fields">
             <label for="transcript">Что прозвучало в записи</label>
             <textarea id="transcript" rows="2" maxlength="500" placeholder="Расшифровка появится после остановки записи"></textarea>
@@ -145,9 +160,7 @@
             <label id="evaluation-only-field"><input id="evaluation-only" type="checkbox"> Только для проверки</label>
             </div>
             <label class="consent"><input id="consent" type="checkbox"> Я записываю свой голос или имею разрешение владельца.</label>
-            <div class="record-actions">
-              <button id="save-recording" class="primary" disabled>Сохранить запись</button>
-              <button id="use-saved-take" type="button" hidden>Синтез по этой записи</button>
+            <button id="save-recording" class="primary" disabled>Сохранить запись</button>
             </div>
             <p id="record-feedback" class="muted" role="status"></p>
             <section id="reference-batch-review" aria-labelledby="reference-batch-review-title" hidden>
@@ -155,20 +168,58 @@
               <p class="muted">Послушай фрагмент и подтверди, если прозвучал текст сценария.</p>
               <ul id="reference-batch-review-list"></ul>
             </section>
+            <div class="voice-next-actions actions">
+              <a id="continue-voice-profile" class="voice-action-link" href="/#samples-title" data-studio-link hidden>К профилю</a>
+              <button id="use-saved-take" type="button" hidden>Синтез по этой записи</button>
+            </div>
           </div>
         </div>
       </section>
-      <div class="profile-workflow" data-ag-width="content" data-ag-width-min-em="7">
+    </div>
+    <div class="voice-workspace profile-workflow" data-voice-workspace="profiles" data-ag-width="fill" hidden>
         <section class="panel" aria-labelledby="samples-title" data-ag-width="fill">
-          <h2 id="samples-title">Профили голоса</h2>
+          <header class="voice-workspace-heading">
+            <h2 id="samples-title" class="studio-panel-title" tabindex="-1">Профили голоса</h2>
+            <div class="actions">
+              <button id="new-voice-profile" type="button" disabled>Новый профиль</button>
+              <a class="voice-action-link history-jump" href="/history">Библиотека</a>
+            </div>
+          </header>
           <p id="voice-catalog-empty" class="muted" hidden>Сохрани набор записей, чтобы голос появился в каталоге.</p>
           <ul id="voice-catalog-list" class="studio-list" data-ag-width="fill"></ul>
           <audio id="voice-catalog-preview" preload="none"></audio>
+          <div class="voice-profile-editor" data-ag-width="fill">
+            <div class="voice-field" data-ag-width="content">
+              <label for="voice-catalog-name">Имя голосового профиля</label>
+              <input id="voice-catalog-name" type="text" maxlength="80" autocomplete="off" aria-describedby="sample-count">
+              <p class="muted" id="sample-count">Загрузка записей…</p>
+            </div>
+            <div class="actions voice-library-actions" role="group" aria-label="Действия с профилем" data-ag-width="fill">
+              <button id="save-profile" type="button" class="studio-icon studio-quiet-action" data-icon="save" data-hint aria-label="Сохранить версию" disabled></button>
+              <button id="voice-profile-rename" type="button" class="studio-icon studio-quiet-action" data-icon="edit" data-hint aria-label="Переименовать" disabled></button>
+              <button id="export" type="button" class="studio-icon studio-quiet-action" data-icon="download" data-hint aria-label="Скачать корпус ZIP" disabled></button>
+              <button id="select-voice-reference-takes" type="button" class="studio-icon studio-quiet-action" data-icon="history" data-hint aria-label="Выбрать последние дубли эталона" disabled></button>
+              <button id="check-voice-profile" type="button" class="studio-icon studio-quiet-action" data-icon="voices" data-hint aria-label="Сравнить образцы" disabled></button>
+              <button id="save-checked-voice-profile" type="button" class="studio-icon studio-quiet-action" data-icon="verified-save" data-hint aria-label="Сохранить проверенный профиль" disabled></button>
+              <button id="delete-profile" type="button" class="studio-icon studio-quiet-action" data-icon="trash" data-hint aria-label="Удалить версию" disabled></button>
+            </div>
+            <p id="voice-reference-status" class="muted" role="status"></p>
+            <details id="voice-reference-report" hidden>
+              <summary>Качество и сходство записей</summary>
+              <div id="voice-reference-results"></div>
+            </details>
+            <div class="voice-next-actions actions">
+              <a id="profile-record-link" class="voice-action-link" href="/#record-title" data-studio-link hidden>Добавить запись</a>
+              <a id="synthesize-with-profile" class="voice-action-link" href="/#compare-title" data-studio-link hidden>Синтез с профилем</a>
+              <a class="voice-action-link" href="/tools#media-title" data-studio-link>Дубляж видео</a>
+            </div>
+          </div>
           <details id="voice-accent-profiles" class="capture-options" data-ag-width="fill">
             <summary>Акцент для дубляжа</summary>
-            <form id="voice-accent-form" class="capture-fields" data-ag-width="fill">
+            <form id="voice-accent-form" class="capture-fields" data-ag-width="content">
               <label class="select-field">Подача
                 <select id="voice-accent-style">
+                  <option value="neutral" selected>Без акцента</option>
                   <option value="german">Немецкий акцент</option>
                   <option value="japanese">Японский акцент</option>
                   <option value="anime">Аниме · японская подача</option>
@@ -192,58 +243,32 @@
                 <textarea id="voice-accent-text" rows="3" required maxlength="500"></textarea>
               </label>
               <p class="muted">Загрузи до 18 секунд речи. Для выраженного акцента выбери образец, где человек уже говорит с ним на языке дубляжа.</p>
-              <button id="voice-accent-save" type="submit">Сохранить профиль акцента</button>
+              <button id="voice-accent-save" type="submit">Сохранить голосовой профиль</button>
               <p id="voice-accent-status" role="status" class="muted"></p>
             </form>
             <ul id="voice-accent-list" class="studio-list" data-ag-width="fill"></ul>
             <audio id="voice-accent-preview" controls preload="none" hidden></audio>
           </details>
-          <p class="muted" id="sample-count">Загрузка записей…</p>
-          <a class="history-jump" href="/history">Управлять записями</a>
-          <label class="select-field" for="voice-catalog-name" data-ag-width="fill">Имя голосового профиля
-            <input id="voice-catalog-name" type="text" maxlength="80" autocomplete="off">
-          </label>
-          <div class="actions">
-            <button id="save-profile" disabled>Сохранить версию</button>
-            <button id="voice-profile-rename" type="button" disabled>Переименовать</button>
-            <button id="export" disabled>Скачать корпус ZIP</button>
-          </div>
-          <div class="actions">
-            <button id="select-voice-reference-takes" type="button" disabled>Выбрать последние дубли эталона</button>
-            <button id="check-voice-profile" type="button" disabled>Сравнить образцы</button>
-            <button id="save-checked-voice-profile" type="button" disabled>Сохранить проверенный профиль</button>
-          </div>
-          <p id="voice-reference-status" class="muted" role="status"></p>
-          <details id="voice-reference-report" hidden>
-            <summary>Качество и сходство записей</summary>
-            <div id="voice-reference-results"></div>
+          <details class="voice-options">
+            <summary id="next-title" tabindex="-1">Дообучение весов</summary>
+            <div class="training">
+              <p id="train-help" class="muted"></p>
+              <div id="train-actions" class="actions"></div>
+            </div>
           </details>
-          <div class="actions">
-            <button id="delete-profile" type="button" disabled>Удалить версию</button>
-          </div>
         </section>
-        <section class="panel next" aria-labelledby="next-title" data-ag-width="fill">
-          <h2 id="next-title" tabindex="-1">Следующая итерация</h2>
-          <p class="muted">Если дубль пока не похож на твой голос, добавь свои записи, сохрани новую версию профиля и дообучи F5. Затем выбери новые веса на карточке модели и повтори сравнение.</p>
-          <div class="training">
-            <h3>Дообучение весов</h3>
-            <p id="train-help" class="muted"></p>
-            <div id="train-actions" class="actions"></div>
-          </div>
-        </section>
-      </div>
     </div>
     <div id="media-home" hidden></div>
     <section class="panel media-transcript" id="media-panel" aria-labelledby="media-title" data-ag-width="fill" hidden>
       <header class="media-workspace-heading" data-ag-width="fill">
-        <h2 id="media-title" tabindex="-1">Анализ видео, аудио и изображений</h2>
+        <h2 id="media-title" class="studio-panel-title" tabindex="-1">Анализ видео, аудио и изображений</h2>
       </header>
       <section id="media-preparation" class="media-preparation" aria-label="Подготовка материала" data-ag-width="fill">
         <div class="media-import-row" data-ag-width="fill">
-          <label class="file primary media-import" data-ag-width="content" data-ag-width-min-em="6">Открыть файл<input id="media-upload" type="file" accept="video/*,audio/*,image/png,image/jpeg,.png,.jpg,.jpeg" aria-label="Открыть видео, аудио или картинку"></label>
+          <label class="file primary media-import" data-ag-width="content" data-ag-width-min-em="6">Открыть файлы<input id="media-upload" type="file" multiple accept="video/*,audio/*,image/png,image/jpeg,.png,.jpg,.jpeg" aria-label="Открыть видео, аудио или изображения" aria-describedby="media-import-limits"></label>
           <label class="select-field media-import-language" for="media-speech-language" data-ag-width="content" data-ag-width-min-em="7">Язык Whisper
             <select id="media-speech-language">
-              <option value="default">Из настроек Whisper</option>
+              <option value="default">Из настроек</option>
               <option value="auto">Автоопределение</option>
               <option value="ru" lang="ru" data-endonym>Русский</option>
               <option value="en" lang="en" data-endonym>English</option>
@@ -256,20 +281,24 @@
               </optgroup>
             </select>
           </label>
-          <p class="muted">Видео и аудио — до 2 ГиБ и 2 часов. Картинки PNG/JPEG — до 24 МиБ и 24 Мп.</p>
         </div>
-        <div class="media-preparation-options" data-ag-width="fill">
-          <details id="media-history-source" class="capture-options" data-ag-width="content" data-ag-width-min-em="7">
-            <summary>Из истории записей</summary>
+        <p id="media-import-limits" class="muted">Видео и аудио — до 2 ГиБ и 2 часов. Картинки PNG/JPEG — до 24 МиБ и 24 Мп.</p>
+        <section class="media-preparation-options" data-ag-width="fill">
+          <div id="media-source-tabs" class="media-option-keys" role="tablist" aria-label="Источники и настройки анализа">
+            <button id="media-recordings-tab" type="button" role="tab" aria-selected="true" aria-controls="media-history-source">Из записей</button>
+            <button id="media-drafts-tab" type="button" role="tab" aria-selected="false" aria-controls="transcript-materials" tabindex="-1">Черновики</button>
+            <button id="media-stream-tab" type="button" role="tab" aria-selected="false" aria-controls="media-stream-source" tabindex="-1">Поток</button>
+            <button id="media-settings-tab" type="button" role="tab" aria-selected="false" aria-controls="media-analysis-options" tabindex="-1">Настройки анализа</button>
+          </div>
+          <div id="media-history-source" class="media-option-content" role="tabpanel" aria-labelledby="media-recordings-tab">
             <div class="capture-fields">
               <label class="select-field" for="media-recording">Из истории записей
                 <select id="media-recording"><option value="">Выбери запись</option></select>
               </label>
               <button id="media-recording-submit" type="button" disabled>Транскрибировать запись</button>
             </div>
-          </details>
-          <details id="transcript-materials" class="capture-options" data-ag-width="content" data-ag-width-min-em="7">
-            <summary>Редактируемые транскрипции</summary>
+          </div>
+          <div id="transcript-materials" class="media-option-content" role="tabpanel" aria-labelledby="media-drafts-tab" hidden>
             <div class="capture-fields">
               <label class="select-field">Материал <select id="transcript-material-list"></select></label>
               <div class="actions" data-ag-width="fill">
@@ -278,9 +307,8 @@
               </div>
             </div>
             <p id="transcript-material-status" class="muted" role="status"></p>
-          </details>
-          <details class="capture-options" data-ag-width="content" data-ag-width-min-em="7">
-            <summary>Поток и виртуальный аудиовход</summary>
+          </div>
+          <div id="media-stream-source" class="media-option-content" role="tabpanel" aria-labelledby="media-stream-tab" hidden>
             <form id="capture-form" class="capture-form">
               <label class="select-field">Источник
                 <select id="capture-kind">
@@ -310,9 +338,9 @@
               <span id="capture-monitor-status" class="muted" role="status"></span>
               <p id="capture-monitor-help" class="muted">Для передачи звука в другое приложение выбери установленный виртуальный аудиовыход. Для прослушивания микрофона используй наушники.</p>
             </form>
-          </details>
-          <details id="media-analysis-options" class="capture-options" data-ag-width="content" data-ag-width-min-em="7">
-            <summary><span>Настройки анализа</span> <small id="media-layer-count" class="muted"></small></summary>
+          </div>
+          <div id="media-analysis-options" class="media-option-content" role="tabpanel" aria-labelledby="media-settings-tab" hidden>
+            <p id="media-layer-count" class="muted"></p>
             <div class="media-analysis-grid" data-ag-width="fill">
               <fieldset class="media-analysis-group" data-ag-width="content" data-ag-width-min-em="7">
                 <legend>Речь</legend>
@@ -356,8 +384,8 @@
                 </div>
               </fieldset>
             </div>
-          </details>
-        </div>
+          </div>
+        </section>
       </section>
       <details id="media-stage-options" class="capture-options media-stage-options" data-ag-width="fill">
         <summary>Этапы и повтор анализа</summary>
@@ -382,30 +410,34 @@
             <button id="image-close" type="button" class="studio-icon" data-icon="close" data-hint aria-label="Закрыть картинку"><span class="visually-hidden">Закрыть картинку</span></button>
           </div>
         </header>
-        <div class="image-analysis-settings" data-ag-width="fill">
-          <div class="image-analysis-choices" data-ag-width="fill">
-            <label class="inline-check"><input id="image-objects" type="checkbox" checked> Искать предметы</label>
-            <label class="inline-check"><input id="image-ui" type="checkbox" checked> Текст и интерфейс</label>
-          </div>
-          <div class="image-analysis-controls" data-ag-width="fill">
-            <label class="select-field" data-ag-width="content" data-ag-width-min-em="4">Детализация<select id="image-detail"><option value="full">Детально</option><option value="overview">Быстро</option></select></label>
-            <button id="image-run" type="button">Повторить анализ</button><button id="image-cancel" type="button" hidden>Отменить запрос</button>
-          </div>
-        </div>
-        <p id="image-status" role="status" aria-live="polite"></p><p id="image-summary" class="muted"></p>
-        <div class="image-analysis-layout" data-ag-width="fill">
-          <div class="image-analysis-visual" data-ag-width="content" data-ag-width-min-em="4">
-            <div class="image-analysis-layers" role="group" aria-label="Слои изображения" data-ag-width="fill">
-              <label class="inline-check"><input id="image-layer-objects" type="checkbox" checked> Предметы</label>
-              <label class="inline-check"><input id="image-layer-ui" type="checkbox" checked> UI</label>
-              <label class="inline-check"><input id="image-layer-text" type="checkbox" checked> Текст</label>
+        <div id="image-tabs" class="media-option-keys image-tabs" role="tablist" aria-label="Открытые изображения" data-ag-width="fill" hidden></div>
+        <div id="image-tabpanel" data-ag-width="fill">
+          <div class="image-analysis-settings" data-ag-width="fill">
+            <div class="image-analysis-choices" data-ag-width="fill">
+              <label class="inline-check"><input id="image-objects" type="checkbox" checked> Искать предметы</label>
+              <label class="inline-check"><input id="image-ui" type="checkbox" checked> Текст и интерфейс</label>
             </div>
-            <figure class="image-analysis-frame"><img id="image-preview" alt="Загруженная картинка"><svg id="image-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg></figure>
+            <div class="image-analysis-controls" data-ag-width="fill">
+              <label class="select-field" data-ag-width="content" data-ag-width-min-em="4">Детализация<select id="image-detail"><option value="full">Детально</option><option value="overview">Быстро</option></select></label>
+              <button id="image-run" type="button">Повторить анализ</button><button id="image-cancel" type="button" hidden>Отменить запрос</button>
+            </div>
           </div>
-          <div class="image-analysis-results" data-ag-width="content" data-ag-width-min-em="4">
-            <p class="image-analysis-note">Нажми на результат, чтобы выделить рамку. Элементы UI — кандидаты по изображению, а не проверенные действия.</p>
-            <div id="image-detections" class="image-analysis-list" aria-label="Найденные предметы и элементы"></div>
-            <p id="image-empty" class="muted" hidden>В выбранных слоях ничего не найдено.</p>
+          <p id="image-status" role="status" aria-live="polite"></p><p id="image-summary" class="muted"></p>
+          <div class="image-analysis-layout" data-ag-width="fill">
+            <div class="image-analysis-visual" data-ag-width="content" data-ag-width-min-em="4">
+              <div class="image-analysis-layers" role="group" aria-label="Слои изображения" data-ag-width="fill">
+                <label class="inline-check"><input id="image-layer-objects" type="checkbox" checked> Предметы</label>
+                <label class="inline-check"><input id="image-layer-ui" type="checkbox" checked> UI</label>
+                <label class="inline-check"><input id="image-layer-text" type="checkbox" checked> Текст</label>
+                <label id="image-qr-layer" class="inline-check" hidden><input id="image-layer-qr" type="checkbox" checked> QR-коды</label>
+              </div>
+              <figure class="image-analysis-frame"><img id="image-preview" alt="Загруженная картинка"><svg id="image-overlay" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg></figure>
+            </div>
+            <div class="image-analysis-results" data-ag-width="content" data-ag-width-min-em="4">
+              <p class="image-analysis-note">Нажми на результат, чтобы выделить рамку. Элементы UI — кандидаты по изображению, а не проверенные действия.</p>
+              <div id="image-detections" class="image-analysis-list" aria-label="Найденные предметы и элементы"></div>
+              <p id="image-empty" class="muted" hidden>В выбранных слоях ничего не найдено.</p>
+            </div>
           </div>
         </div>
       </section>
@@ -575,6 +607,10 @@
             <input id="media-dub-pronunciation" type="checkbox" aria-describedby="media-dub-pronunciation-help">
             Уменьшить акцент
           </label>
+          <label class="inline-check">
+            <input id="media-dub-expand-initialisms" type="checkbox">
+            Раскрывать технические сокращения
+          </label>
         </div>
         <p id="media-dub-pronunciation-help" class="muted">Экспериментальный режим уменьшает влияние исходного произношения. Выбранные профили акцента сохраняют режим произношения образца.</p>
         <p id="media-dub-translation-status" class="muted" aria-live="polite" hidden></p>
@@ -708,6 +744,11 @@
         <div class="editor-detail-body">
           <p id="media-frame-inspection-time" class="muted"></p>
           <canvas id="media-frame-inspection-image" aria-label="Кадр с разметкой" role="img"></canvas>
+          <img id="media-frame-inspection-background" class="frame-background-preview" alt="Очищенный фон плана" hidden>
+          <div id="media-frame-inspection-background-actions" class="actions" hidden>
+            <button id="media-frame-inspection-background-toggle" type="button" aria-pressed="false">Очищенный фон</button>
+            <span id="media-frame-inspection-background-note" class="muted" role="status"></span>
+          </div>
           <div id="media-frame-inspection-items" class="editor-screen-list"></div>
         </div>
       </section>
@@ -755,40 +796,42 @@
         </div>
       </div>
     </section>
-    <section class="panel" id="prosody-pilot" aria-labelledby="prosody-pilot-title" hidden>
-      <h2 id="prosody-pilot-title" tabindex="-1">Пилот ударения · A/B</h2>
-      <p class="muted">Прослушай обе дорожки и отметь, где слышно «у лапши́». Оценка сохраняется в MLflow.</p>
-      <div id="prosody-pilot-pairs" class="stress-rounds"></div>
-    </section>
-    <section class="panel" id="stress-panel" aria-labelledby="stress-title" hidden>
-      <h2 id="stress-title" tabindex="-1">Проверка «у лапши́» на слух</h2>
-      <p class="muted">Для каждого seed послушай исходник и три дубля. Отметь дорожку, в которой ударение звучит правильно.</p>
-      <button id="stress-run" type="button" hidden>Сгенерировать три серии</button>
-      <p id="stress-status" role="status"></p>
-      <div id="stress-rounds" class="stress-rounds"></div>
-    </section>
+    <div class="voice-workspace" data-voice-workspace="synthesis" data-ag-width="fill" hidden>
     <section class="panel compare" data-ag-width="fill" aria-labelledby="compare-title">
-      <h2 id="compare-title" tabindex="-1">Синтез дублей</h2>
-      <label class="select-field" for="synthesis-voice-profile" data-ag-width="fill">Голос для синтеза
-        <select id="synthesis-voice-profile" aria-describedby="synthesis-voice-summary" disabled></select>
-      </label>
-      <p id="synthesis-voice-summary" class="muted"></p>
-      <div id="engines" class="engines" role="group" aria-label="Модели для синтеза"></div>
-      <label for="test-text">Текст для синтеза</label>
-      <textarea id="test-text" rows="2" maxlength="500"></textarea>
-      <div class="comparison-choices" data-ag-width="fill">
-        <div class="comparison-source" data-ag-width="content" data-ag-width-min-em="6">
-          <span id="comparison-source">Свободный текст</span>
-          <a class="history-jump" href="/history">Выбрать исходник</a>
-          <button id="clear-source" class="studio-icon studio-quiet-action" type="button" data-icon="close" data-hint aria-label="Сбросить исходник" hidden></button>
+      <h2 id="compare-title" class="studio-panel-title" tabindex="-1">Синтез дублей</h2>
+      <div class="voice-synthesis-fields" data-ag-width="fill">
+        <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
+          <label for="synthesis-voice-profile">Голос для синтеза</label>
+          <select id="synthesis-voice-profile" aria-describedby="synthesis-voice-summary" disabled></select>
+          <p id="synthesis-voice-summary" class="muted"></p>
         </div>
-        <label class="select-field" for="repeats">Дублей на модель
-          <select id="repeats" disabled><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
-        </label>
-        <button id="held-out" type="button">Следующая тестовая фраза</button>
+        <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
+          <label for="test-text">Текст для синтеза</label>
+          <textarea id="test-text" rows="2" maxlength="500"></textarea>
+        </div>
       </div>
-      <p id="comparison-help" class="muted" hidden>Whisper считает ошибки слов. Энкодер сравнивает голос по косинусной близости от −1 до +1, без калибровки. Оцени сходство также на слух и проверь новую фразу.</p>
-      <details class="prosody-panel">
+      <div class="synthesis-actions" data-ag-width="fill">
+        <button id="synthesize" class="primary" aria-describedby="synthesis-hint" disabled>Сгенерировать дубли</button>
+        <p id="synthesis-hint" class="muted"></p>
+        <a id="synthesis-profile-link" class="voice-action-link" href="/#samples-title" data-studio-link hidden>К профилю</a>
+      </div>
+      <details id="voice-model-options" class="voice-options">
+        <summary>Модели и исходная запись</summary>
+        <div id="engines" class="engines" role="group" aria-label="Модели для синтеза"></div>
+        <div class="comparison-choices" data-ag-width="fill">
+          <div class="comparison-source" data-ag-width="content" data-ag-width-min-em="6">
+            <span id="comparison-source">Свободный текст</span>
+            <a class="history-jump" href="/history">Выбрать исходник</a>
+            <button id="clear-source" class="studio-icon studio-quiet-action" type="button" data-icon="close" data-hint aria-label="Сбросить исходник" hidden></button>
+          </div>
+          <label class="select-field" for="repeats">Дублей на модель
+            <select id="repeats" disabled><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+          </label>
+          <button id="held-out" type="button">Следующая тестовая фраза</button>
+        </div>
+        <p id="comparison-help" class="muted" hidden>Whisper считает ошибки слов. Энкодер сравнивает голос по косинусной близости от −1 до +1, без калибровки. Оцени сходство также на слух и проверь новую фразу.</p>
+      </details>
+      <details class="prosody-panel voice-options">
         <summary>Проверка произношения</summary>
         <div class="actions">
           <button id="review-prosody" type="button">Проверить текст</button>
@@ -806,13 +849,22 @@
         <p id="prosody-shadow" class="muted" hidden></p>
         <p id="prosody-notes" class="muted" role="status"></p>
       </details>
-      <div class="synthesis-actions" data-ag-width="fill">
-        <p id="synthesis-hint" class="muted"></p>
-        <button id="synthesize" class="primary" aria-describedby="synthesis-hint" disabled>Сгенерировать дубли</button>
-      </div>
+      <a id="stress-jump" class="voice-action-link" href="/#stress-title" data-studio-link hidden>Ударение «у лапши́»</a>
     </section>
-    <section class="panel auto-synthesis" data-ag-width="fill" aria-labelledby="auto-title">
-      <h2 id="auto-title" tabindex="-1">Автосинтез</h2>
+    <section class="panel" id="prosody-pilot" aria-labelledby="prosody-pilot-title" hidden>
+      <h2 id="prosody-pilot-title" tabindex="-1">Пилот ударения · A/B</h2>
+      <p class="muted">Прослушай обе дорожки и отметь, где слышно «у лапши́». Оценка сохраняется в MLflow.</p>
+      <div id="prosody-pilot-pairs" class="stress-rounds"></div>
+    </section>
+    <section class="panel" id="stress-panel" aria-labelledby="stress-title" hidden>
+      <h2 id="stress-title" tabindex="-1">Проверка «у лапши́» на слух</h2>
+      <p class="muted">Для каждого seed послушай исходник и три дубля. Отметь дорожку, в которой ударение звучит правильно.</p>
+      <button id="stress-run" type="button" hidden>Сгенерировать три серии</button>
+      <p id="stress-status" role="status"></p>
+      <div id="stress-rounds" class="stress-rounds"></div>
+    </section>
+    <details class="panel auto-synthesis voice-options" data-ag-width="fill">
+      <summary id="auto-title" tabindex="-1">Автосинтез</summary>
       <p>Выбери исходник из истории и не меньше двух других образцов. Студия сохранит лучший дубль.</p>
       <form id="auto-form" class="auto-form">
         <label class="select-field">Целевой балл <input id="auto-target" type="number" min="50" max="100" value="85" required></label>
@@ -836,16 +888,48 @@
         <button id="auto-stop" type="button" hidden>Остановить после дубля</button>
         <ol id="auto-graph" aria-label="Попытки в порядке запуска"></ol>
       </section>
-    </section>
+    </details>
+    </div>
+    <div class="voice-workspace" data-voice-workspace="results" data-ag-width="fill" hidden>
     <section class="panel outcomes" data-ag-width="fill" aria-labelledby="jobs-title">
         <div class="results-heading">
-          <h2 id="jobs-title" tabindex="-1">Результаты и A/B</h2>
+          <h2 id="jobs-title" class="studio-panel-title" tabindex="-1">Дубли</h2>
           <p id="jobs-summary" class="muted" role="status" aria-label="Статусы всех операций"></p>
+          <a class="voice-action-link" href="/#compare-title" data-studio-link>Новый дубль</a>
         </div>
+        <div class="takes-toolbar" data-ag-width="fill">
+          <label class="select-field voice-library-filter" data-ag-width="content" data-ag-width-min-em="5">Профиль дубля
+            <select id="jobs-profile-filter"><option value="all">Все профили</option></select>
+          </label>
+          <button id="takes-select-mode" type="button" aria-controls="takes-batch" aria-expanded="false" disabled>Выбрать дубли</button>
+        </div>
+        <div id="takes-batch" class="takes-toolbar takes-batch" data-ag-width="fill" role="group" aria-label="Действия с выбранными дублями" hidden>
+          <label class="inline-check"><input id="takes-select-all" type="checkbox"> Выбрать видимые</label>
+          <span id="takes-selected" class="muted" role="status"></span>
+          <button id="takes-delete" type="button" disabled>Удалить выбранные</button>
+        </div>
+        <p id="takes-feedback" class="muted" role="status" hidden></p>
+        <details id="dub-comparison" class="voice-options" data-ag-width="fill" hidden>
+          <summary id="dub-comparison-title" tabindex="-1">Слепое сравнение дубляжа</summary>
+          <div class="dub-comparison-card" data-ag-width="content" data-ag-width-min-em="6">
+            <p id="dub-comparison-source" class="muted"></p>
+            <label id="dub-comparison-picker" class="select-field" data-ag-width="fill" hidden>
+              Эксперимент
+              <select id="dub-comparison-experiment"></select>
+            </label>
+            <div id="dub-comparison-tracks" class="dub-comparison-tracks" data-ag-width="content" data-ag-width-min-em="6" role="group" aria-label="Дорожки сравнения"></div>
+            <audio id="dub-comparison-audio" preload="none"></audio>
+            <div id="dub-comparison-markers" class="actions" data-ag-width="fill" role="group" aria-label="Метки прослушивания" hidden></div>
+            <button id="dub-comparison-reveal" type="button">Показать версии</button>
+            <ul id="dub-comparison-labels" class="studio-list" aria-live="polite" hidden></ul>
+            <p id="dub-comparison-status" role="status"></p>
+          </div>
+        </details>
+      <details id="voice-comparison" class="voice-options" data-ag-width="fill">
+        <summary id="track-title" tabindex="-1">Сравнение дорожек</summary>
       <section class="multitrack" data-ag-width="fill" data-design-component="deck" aria-labelledby="track-title">
         <div class="deck-module" data-ag-width="content" data-ag-width-min-em="9">
           <header class="deck-faceplate">
-            <h3 id="track-title" tabindex="-1">Сравнение дорожек</h3>
             <span class="deck-format" aria-hidden="true">A/B</span>
           </header>
           <div class="deck-player">
@@ -854,7 +938,7 @@
               <input id="track-seek" type="range" min="0" max="1" step="0.01" value="0">
               <p id="track-status" role="status"></p>
             </div>
-            <p id="track-empty" class="deck-empty">В карточке дубля нажми A/B. Исходную запись можно добавить из списка записей.</p>
+            <p id="track-empty" class="deck-empty">Нажми A/B в строке дубля. Исходную запись можно добавить из списка записей.</p>
           </div>
           <section class="deck-playlist" data-ag-width="fill" aria-labelledby="playlist-title" hidden>
             <h4 id="playlist-title" class="deck-faceplate">Дорожки A/B</h4>
@@ -910,11 +994,16 @@
           </div>
         </section>
       </section>
+      </details>
       <div class="results-list" data-ag-width="fill">
+        <section id="takes-player" class="takes-player" data-ag-width="content" data-ag-width-min-em="6" aria-label="Плеер дублей" hidden>
+          <p id="takes-playing-title"></p>
+          <audio id="takes-audio" preload="none"></audio>
+        </section>
         <p id="jobs-empty" class="list-empty" hidden>Здесь появятся сгенерированные дубли.</p>
-        <ul id="jobs" class="jobs studio-list" role="list" aria-labelledby="jobs-title"></ul>
+        <ul id="jobs" class="takes-list studio-list" data-ag-width="fill" role="list" aria-labelledby="jobs-title"></ul>
       </div>
-      <div class="actions">
+      <div id="assembly-actions" class="actions" hidden>
         <button id="assemble" disabled>Собрать дорожку</button>
         <span id="assembly-order" class="muted"></span>
       </div>
@@ -924,35 +1013,45 @@
         <button id="assemble-blocks" type="button" disabled>Собрать WAV из фрагментов</button>
       </section>
     </section>
+    </div>
+    </div>
   </main>
   <main id="tools-page" class="shell" data-ag-select-indicators hidden data-ag-width="fill">
-    <section class="intro">
-      <h1 id="tools-title" tabindex="-1">Запись и транскрипция</h1>
-      <nav class="journey-nav" aria-label="Аудиоинструменты">
-        <a href="#record-title">Запись с шумоподавлением</a>
-        <a href="#media-title">Файл, запись или поток</a>
+    <h1 id="tools-title" class="visually-hidden">Анализ и запись</h1>
+    <div class="voice-workspace-frame">
+      <nav class="journey-nav voice-workspace-nav" aria-label="Аудиоинструменты">
+        <a class="media-analysis-key" href="/tools#media-title" data-studio-link aria-current="location"><span class="dot" aria-hidden="true"></span> Анализ</a>
+        <a href="/tools#record-title" data-studio-link>Запись</a>
       </nav>
-    </section>
-    <div id="tools-recorder"></div>
+      <div id="tools-recorder" hidden></div>
+      <div id="tools-transcript"></div>
+    </div>
   </main>
   <main id="history-page" class="shell history-page" data-ag-select-indicators hidden data-ag-width="fill">
-    <section class="intro">
-      <h1 id="history-title" tabindex="-1">История записей</h1>
-    </section>
-    <section class="panel" aria-label="Сохранённые записи" data-ag-width="fill">
+    <section class="panel" aria-labelledby="history-title" data-ag-width="fill">
+      <header class="voice-workspace-heading">
+        <h1 id="history-title" class="studio-panel-title" tabindex="-1">Библиотека голоса</h1>
+        <a class="voice-action-link" href="/#samples-title" data-studio-link>К профилю</a>
+      </header>
       <div class="history-filters" data-ag-width="fill">
         <label for="history-search">Поиск по расшифровке<input id="history-search" type="search"></label>
         <label for="history-kind">Тип записи<select id="history-kind">
           <option value="all">Все записи</option><option value="corpus">Для профиля</option><option value="evaluation">Для проверки</option>
         </select></label>
+        <label for="history-profile">Профиль записи<select id="history-profile"><option value="all">Все профили</option></select></label>
+      </div>
+      <div class="actions voice-library-actions" role="group" aria-label="Действия с библиотекой" data-ag-width="fill">
+        <button id="archive-voice-library" type="button" class="studio-icon studio-quiet-action" data-icon="archive" data-hint aria-label="Убрать несвязанные записи и дубли в архив" disabled></button>
+        <button id="restore-voice-library" type="button" class="studio-icon studio-quiet-action" data-icon="undo" data-hint aria-label="Восстановить архив голосовой библиотеки" disabled></button>
+        <p id="voice-archive-status" class="muted" role="status"></p>
       </div>
       <p id="recordings-empty" class="list-empty" hidden></p>
       <ul id="recordings" class="stack studio-list" role="list" aria-label="Записи"></ul>
     </section>
   </main>
   <main id="storage-page" class="shell storage-page" hidden data-ag-width="fill">
-    <section class="intro"><h1 id="storage-title" tabindex="-1">Хранилище</h1></section>
-    <section class="panel" aria-labelledby="storage-usage-title" data-ag-width="fill">
+    <section class="panel" aria-labelledby="storage-title" data-ag-width="fill">
+      <h1 id="storage-title" class="studio-panel-title" tabindex="-1">Хранилище</h1>
       <div class="storage-toolbar" data-ag-width="fill">
         <h2 id="storage-usage-title">Место на диске</h2>
         <button type="button" id="storage-refresh" class="studio-icon studio-quiet-action" data-icon="refresh" data-hint aria-label="Обновить список"></button>
@@ -988,7 +1087,7 @@
   </main>
 
   <main id="settings-page" class="shell settings-page" data-ag-select-indicators hidden>
-    <section class="intro"><h1 id="settings-title" tabindex="-1">Настройки</h1></section>
+    <h1 id="settings-title" class="studio-panel-title" tabindex="-1">Настройки</h1>
     <div class="settings-grid" data-ag-width="fill">
       <section class="panel settings-appearance" aria-labelledby="appearance-title" data-ag-width="content" data-ag-width-min-em="8">
         <h2 id="appearance-title">Внешний вид</h2>

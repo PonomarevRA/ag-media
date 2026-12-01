@@ -14,6 +14,42 @@ recognition in still images, use Studio's image analysis with **Objects** enable
 [local-first skill workflow](../skills/ag-media-ui-review/SKILL.md#local-image-recognition-first)
 for scrolling captures and when to ask a vision model to interpret remaining details.
 
+Both OCR modes also read QR codes. In JSON, `qrCodes` contains each normalized
+`box`, four `polygon` corners, and decoded `text` when available. A detected code
+with unreadable content has `text: null`. Coordinates refer to the oriented
+source image, including when the request uses a crop. Markdown lists QR codes
+with their pixel boxes.
+
+`screen_analyze_batch` accepts up to 16 local PNG/JPEG paths and returns an
+ordered report or error per file. `screen_compare` compares a reference and a
+candidate. It returns added and removed OCR lines and QR payloads with source
+boxes. Aligned images of the same dimensions also return changed pixel regions.
+Pass the same `session_id` and mode to reuse the batch recognition in a comparison.
+
+`video_sync_estimate` compares the common audio from two local camera
+recordings. Add its `candidateOffsetMs` to a candidate timecode to obtain the
+corresponding reference timecode. A status of `ambiguous`, `no-match` or
+`audio-unavailable` means the tool could not estimate a reliable shift. Use
+representative overlapping windows when the recordings start far apart.
+
+## Background plates and environment references
+
+`video_background_prepare` takes an absolute local video path, one half-open
+shot interval in source milliseconds, and its target frame. Pass foreground
+boxes as normalized `[x, y, width, height]` or a full-frame PNG mask with white
+foreground. Supply up to 12 donor frames with their own masks. Use `clear: true`
+for a donor you have checked. Pass `expected_sha256` when reusing an existing
+analysis. The original frame, plate, removal mask, refinement mask and donor maps
+share the output geometry. The manifest records native PTS and map legends.
+
+Use `environment` to pass up to four observations across cuts. Each observation
+has a stable `surface_id` such as `road-by-the-gate`, a `label`, the donor
+`frame`, and `source_polygon` and `target_polygon` in normalized coordinates.
+The tool verifies geometry and photometric agreement before transfer. It
+exports the donor crop and its visibility mask even when registration fails.
+Use the resulting plate, `refinementMask`, and relevant surface references as
+inputs to an additional inpainting pass.
+
 ## Speech and screen evidence
 
 `media_graph_interval` returns `screenEvidence` on timed speech when visible text

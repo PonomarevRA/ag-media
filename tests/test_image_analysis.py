@@ -1,6 +1,7 @@
 """Protect the still-image upload contract without loading production models in unit tests."""
 
 from hashlib import sha256
+from importlib.util import find_spec
 import http.client
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Thread
 from types import SimpleNamespace
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from voice_studio.app.image_analysis import analyze_image, image_options
@@ -60,6 +61,7 @@ class ImageAnalysisTests(TestCase):
             settings = json.loads(args[1][2])
             self.assertTrue(settings["include_objects"])
             self.assertTrue(settings["include_ui"])
+            self.assertTrue(settings["include_qr"])
 
     def test_invalid_input_and_worker_failure_release_shared_admission(self):
         """Decoder and worker errors must not permanently block later browser or MCP screenshots."""
@@ -104,6 +106,37 @@ class ImageAnalysisTests(TestCase):
             with self.assertRaisesRegex(ValueError, "PNG"):
                 verify_image(image)
             self.assertEqual(decoder.call_count, 1)
+
+
+@skipUnless(find_spec("cv2") is not None and find_spec("numpy") is not None, "OpenCV vision runtime required")
+class ImageQRTests(TestCase):
+    """Use synthetic codes to verify local decoding and crop coordinate projection."""
+
+    def test_multiple_codes_and_region_use_original_coordinates(self):
+        """Both codes decode at full scope, and the right-hand crop retains its source position."""
+        import cv2
+        import numpy as np
+        from voice_studio.vision.image_qr import scan_qr_codes
+        from voice_studio.vision.scene_ocr import pixel_view
+        from voice_studio.vision.screen_markdown import screenshot_markdown
+
+        scene = np.full((420, 900), 255, dtype=np.uint8)
+        for x, payload in ((55, "left value"), (590, "https://example.invalid/test")):
+            code = cv2.QRCodeEncoder_create().encode(payload)
+            scene[80:310, x:x + 230] = cv2.resize(code, (230, 230), interpolation=cv2.INTER_NEAREST)
+        layout = scan_qr_codes(scene, (0, 0, 1, 1))
+        self.assertEqual(layout["qrStatus"], "ok")
+        by_text = {row["text"]: row for row in layout["qrCodes"]}
+        self.assertEqual(set(by_text), {"left value", "https://example.invalid/test"})
+        crop, bounds = pixel_view(scene, (.6, 0, .4, 1))
+        right, = scan_qr_codes(crop, bounds)["qrCodes"]
+        for actual, expected in zip(right["box"], by_text[right["text"]]["box"], strict=True):
+            self.assertAlmostEqual(actual, expected, delta=.015)
+        self.assertEqual(len(right["polygon"]), 4)
+        self.assertEqual(scan_qr_codes(np.full((100, 100), 255, dtype=np.uint8), (0, 0, 1, 1))["qrCodes"], [])
+        document = screenshot_markdown({**layout, "imageSize": [900, 420]}, "en")
+        self.assertIn("#### QR code", document)
+        self.assertNotIn("https://", document)
 
 
 class ImageHTTPTests(TestCase):

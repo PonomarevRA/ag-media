@@ -11,6 +11,7 @@ import sys
 
 from voice_paths import PROJECT_ROOT, model_path, dependency_path
 from voice_studio.speech.transcription_languages import WHISPER_LANGUAGES
+from voice_studio.speech.gigaam import GIGAAM_CAPABILITY, GIGAAM_ID, gigaam_ready
 
 # Keep each checkpoint a separate mod even when several share a runtime.
 MODELS = (
@@ -18,6 +19,8 @@ MODELS = (
     ('whisper-base', 'Whisper Base', 'speech.asr', 'whisper/ggml-base.bin', 'MIT', 'speech/recognition.py:run_whisper'),
     ('whisper-small', 'Whisper Small Q5_1', 'speech.asr', 'whisper/ggml-small-q5_1.bin', 'MIT', 'speech/recognition.py:run_whisper'),
     ('whisper-recovery', 'Whisper Large V3 Turbo Q5_0', 'speech.asr', 'whisper/ggml-large-v3-turbo-q5_0.bin', 'MIT', 'speech/recognition.py:run_whisper'),
+    ('gigaam-v4', 'GigaAM-v4 RNN-T INT8', GIGAAM_CAPABILITY, 'gigaam-v4/v4_rnnt_encoder.int8.onnx',
+     'MIT', 'speech/gigaam.py:run_gigaam'),
     ('pyannote-segmentation', 'Pyannote Segmentation ONNX', 'speech.diarization', 'diarization/segmentation.onnx', 'MIT upstream; exact ONNX redistribution unconfirmed', 'speech/speaker_diarization.py:detect_turns'),
     ('sherpa-embedding', '3D Speaker ERes2Net ONNX', 'speech.embedding', 'diarization/embedding.onnx', 'Apache-2.0 upstream; exact ONNX redistribution unconfirmed', 'speech/speaker_review.py:extract_embeddings'),
     ('apple-sound', 'Apple SoundAnalysis', 'audio.classification', None, 'Apple system framework', 'audio/audio_scene.py:classify'),
@@ -90,6 +93,8 @@ def manifests():
             ready = adapter_available()
         if key == 'fish':
             ready = False  # Discovery must never contact the local server.
+        if 'builtin.' + key == GIGAAM_ID:
+            ready = gigaam_ready()
         adapter_file = PROJECT_ROOT / 'voice_studio' / entry.split(':', 1)[0]
         adapter_hash = sha256(adapter_file.read_bytes()).hexdigest() if adapter_file.is_file() else None
         result.append({'apiVersion': 1, 'id': 'builtin.' + key, 'name': name, 'version': '1.0.0',
@@ -105,6 +110,13 @@ def manifests():
                                       'protocol': 'local-model-resource-v1' if resource_protocol(capability) else 'named-batch-result-v1'}})
     for item in result:
         key = item['id']
+        if key == GIGAAM_ID:
+            from voice_studio.core.optional_runtime import runtime_path
+            from voice_studio.provision.assets import GIGAAM
+
+            item['description'] = 'Локальное распознавание русского. В режиме Авто язык сначала определяет Whisper.'
+            item['availability']['files'] = [*(str(asset.path) for asset in GIGAAM),
+                                             str(runtime_path("gigaam") / ".studio-ready")]
         if key == 'builtin.apple-translation':
             item['description'] = 'On-device text translation using language packs installed in macOS 26 or later.'
         if key == 'builtin.frame-changes':

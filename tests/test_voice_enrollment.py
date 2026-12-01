@@ -24,6 +24,26 @@ def synthetic_take(path, hz=153, amplitude=4200, pause_ms=300):
 
 
 class VoiceEnrollmentTests(TestCase):
+    def test_neutral_reference_defaults_to_an_ordinary_dubbing_profile(self):
+        with TemporaryDirectory() as raw:
+            root = Path(raw)
+            studio = Studio(root / "workspace", demo=True)
+            source = root / "input.wav"
+            synthetic_take(source)
+            sample = {"referenceLanguage": "ru", "text": "Тестовая фраза.", "name": "Тест"}
+            try:
+                version = studio.import_accent_profile(source, sample)["version"]
+                profile, = studio.list_voice_catalog("ru", dubbing=True)
+                self.assertNotIn("accentStyle", profile)
+                self.assertTrue(profile["dubbingReady"])
+                self.assertTrue(studio.accent_preview(version).is_file())
+                copied = studio.copy_dub_prompts("ru", {"1": version}, root)
+                self.assertEqual(reference_report(copied)[1], {"profileVersion": version, "recordedLanguage": "ru"})
+                with self.assertRaisesRegex(ValueError, "фактический язык"):
+                    studio.import_accent_profile(source, {**sample, "style": "neutral", "referenceLanguage": "ja"})
+            finally:
+                studio.worker.shutdown()
+
     def test_accent_reference_keeps_its_recorded_language_across_dub_targets(self):
         with TemporaryDirectory() as raw:
             root = Path(raw)

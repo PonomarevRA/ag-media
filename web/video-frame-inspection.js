@@ -3,20 +3,71 @@ import {mountEditorWindow} from "./editor-object-window.js";
 import {effectiveSpeaker} from "./speaker-label.js";
 
 /** Resolve multiple visible marks into explicit choices, with a pinned annotated frame. */
-export function mountFrameInspection(find, video, {paint, openObject, openProfile}) {
+export function mountFrameInspection(find, video, {paint, openObject, openProfile, getSourceDigest = () => null}) {
   const prefix = "media-frame-inspection";
   const panel = find(prefix);
   const heading = find(prefix + "-title");
   const time = find(prefix + "-time");
   const canvas = find(prefix + "-image");
   const items = find(prefix + "-items");
+  const background = find(prefix + "-background");
+  const backgroundActions = find(prefix + "-background-actions");
+  const backgroundToggle = find(prefix + "-background-toggle");
+  const backgroundNote = find(prefix + "-background-note");
   const detail = mountEditorWindow(find, {prefix, panel, heading, onClose: () => close(true)});
   let opener;
   let pending;
+  let backgroundRequest;
+
+  /** Cancel stale source lookups before another plan or source is opened. */
+  function clearBackground() {
+    backgroundRequest?.abort();
+    backgroundRequest = undefined;
+    background.hidden = backgroundActions.hidden = true;
+    background.removeAttribute("src");
+    backgroundToggle.setAttribute("aria-pressed", "false");
+    backgroundToggle.onclick = null;
+    backgroundNote.textContent = "";
+  }
+
+  /** Offer the stored plate when its exact source and timecode match this plan. */
+  async function loadBackground(timeMs) {
+    const source = getSourceDigest();
+    if (!/^[a-f0-9]{64}$/.test(source ?? "")) return;
+    const controller = backgroundRequest = new AbortController();
+    try {
+      const query = new URLSearchParams({source, at_ms: Math.round(timeMs)});
+      const response = await fetch("/api/shot-background?" + query, {signal: controller.signal});
+      if (!response.ok) return;
+      const result = (await response.json()).background;
+      if (!result || controller.signal.aborted || getSourceDigest() !== source) return;
+      backgroundActions.hidden = false;
+      backgroundNote.textContent = result.kind === "approximate" ? uiText("Приблизительно восстановленный фон")
+        : result.kind === "source-frame" ? uiText("Кадр из исходника") : "";
+      backgroundToggle.onclick = () => {
+        const show = background.hidden;
+        if (show && !background.getAttribute("src")) background.src = result.imageUrl;
+        background.hidden = !show;
+        canvas.hidden = show || canvas.width <= 1;
+        backgroundToggle.setAttribute("aria-pressed", String(show));
+      };
+      background.onerror = () => {
+        if (controller.signal.aborted) return;
+        background.hidden = true;
+        canvas.hidden = canvas.width <= 1;
+        backgroundToggle.setAttribute("aria-pressed", "false");
+        background.removeAttribute("src");
+        backgroundNote.textContent = uiText("Очищенный фон недоступен.");
+      };
+    } catch (error) {
+      if (!controller.signal.aborted) backgroundActions.hidden = true;
+    }
+  }
 
   /** Release the sampled image and return to the originating frame row. */
   function close(restoreFocus = false) {
     detail.clear();
+    clearBackground();
     pending = undefined;
     canvas.width = canvas.height = 1;
     if (restoreFocus && opener?.isConnected) opener.focus({preventScroll: true});
@@ -33,7 +84,7 @@ export function mountFrameInspection(find, video, {paint, openObject, openProfil
     const context = canvas.getContext("2d");
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     paint(context, canvas.width, canvas.height, pending.timeMs);
-    canvas.hidden = false;
+    canvas.hidden = !background.hidden;
     pending = undefined;
   }
 
@@ -45,6 +96,7 @@ export function mountFrameInspection(find, video, {paint, openObject, openProfil
       return;
     }
     opener = trigger;
+    clearBackground();
     heading.textContent = label;
     detail.setLabel(label);
     const seconds = frame.timeMs / 1000;
@@ -61,11 +113,13 @@ export function mountFrameInspection(find, video, {paint, openObject, openProfil
     });
     items.replaceChildren(...rows);
     canvas.hidden = true;
+    canvas.width = canvas.height = 1;
     pending = frame;
     video.pause();
     if (Math.abs(video.currentTime - seconds) >= .008) video.currentTime = seconds;
     capture();
     detail.show();
+    if (kind === "shot") loadBackground(frame.timeMs);
   }
 
   for (const event of ["seeked", "loadeddata"]) video.addEventListener(event, capture);

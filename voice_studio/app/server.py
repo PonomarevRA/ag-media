@@ -19,12 +19,14 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from voice_studio.core.analysis_stages import ignore_progress, serialized_progress, stage
 from voice_studio.core.analysis_runs import AnalysisRuns
 from voice_studio.synthesis.engines import MAX_AUDIO, ROOT
+from voice_studio.prosody.reference_take_matching import transcribe_reference_window
 from voice_studio.audio.audio_processing import process_wave
 from voice_studio.speech.asr_context_graph import VERSION as ASR_CONTEXT_VERSION, corrections
 from voice_studio.speech.recognition import recognize
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES, WHISPER_LANGUAGES
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_BYTES, compatibility_preview, transcribe_media, transcribe_stream
 from voice_studio.app.http_transport import LoopbackRequestHandler
+from voice_studio.app.dub_comparison import AUDIO_ROUTE, comparison_audio, comparison_labels, public_comparisons
 from voice_studio.app.media_pipeline import transcribe_uploaded_media
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES
 from voice_studio.vision.video_export import MAX_METADATA, export_video
@@ -121,12 +123,19 @@ class Handler(LoopbackRequestHandler):
                 locale = parse_qs(url.query).get("ui", ["ru"])[0]
                 asset = wiki_asset(url.path, locale)
                 if asset:
-                    self.file(*asset)
+                    self._wiki_document = asset[1].startswith("text/html")
+                    try:
+                        self.file(*asset)
+                    finally:
+                        self._wiki_document = False
                 else:
                     self.reply(404, {"error": "Страница документации не найдена."})
             elif url.path in STATIC:
                 name, mime = STATIC[url.path]
                 self.file(ROOT / "web" / name, mime)
+            elif url.path == "/api/shot-background" or url.path.startswith("/api/shot-background-image/"):
+                from voice_studio.app.shot_backgrounds import serve_background
+                serve_background(self, url)
             elif markdown := MARKDOWN_PATH.fullmatch(url.path):
                 path = self.server.scroll_previews.path(markdown[1], int(markdown[2]), markdown=True)
                 if path is None:
@@ -162,6 +171,21 @@ class Handler(LoopbackRequestHandler):
                 self.reply(200, {"languages": WHISPER_LANGUAGES})
             elif url.path == "/api/state":
                 self.reply(200, self.server.studio.state(self.language(parse_qs(url.query))))
+            elif url.path == "/api/dub-comparison":
+                comparisons = public_comparisons(self.server.studio.root)
+                self.reply(200, {"comparison": next(iter(comparisons), None), "comparisons": comparisons})
+            elif url.path == "/api/dub-comparison/reveal":
+                key = parse_qs(url.query).get("id", [None])[0]
+                if labels := comparison_labels(self.server.studio.root, key):
+                    self.reply(200, {"labels": labels})
+                else:
+                    self.reply(404, {"error": "Сравнение дубляжа недоступно."})
+            elif track := AUDIO_ROUTE.fullmatch(url.path):
+                path = comparison_audio(self.server.studio.root, *track.groups())
+                if path:
+                    self.file(path, "audio/wav", seekable=True)
+                else:
+                    self.reply(404, {"error": "Дорожка сравнения недоступна."})
             elif url.path == "/api/analysis-status":
                 run_id = parse_qs(url.query).get("id", [None])[0]
                 self.reply(200, self.server.analysis_runs.status(run_id))
@@ -580,6 +604,9 @@ class Handler(LoopbackRequestHandler):
                 result["contextVersion"] = ASR_CONTEXT_VERSION
                 self.reply(200, result)
                 return
+            if url.path == "/api/reference-live":
+                self.reply(200, {"text": transcribe_reference_window(language, self.body(512 * 1024))})
+                return
             if url.path == "/api/record":
                 if query.get("consent") != ["1"]:
                     raise ValueError("Подтвердите право использовать записанный голос.")
@@ -668,6 +695,8 @@ class Handler(LoopbackRequestHandler):
                                                            save=data.get("save", False), name=data.get("name")))
             elif url.path == "/api/voice-profile-rename":
                 self.reply(200, {"name": studio.rename_voice_profile(language, data.get("version"), data.get("name"))})
+            elif url.path == "/api/voice-library":
+                self.reply(200, studio.archive_voice_library(language, data.get("action")))
             elif url.path == "/api/rate":
                 studio.rate(language, data.get("id"), data.get("score"))
                 self.reply(200, {"ok": True})

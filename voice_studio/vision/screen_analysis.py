@@ -482,8 +482,8 @@ def read_screenshot(image, region, mode, work_dir=None):
 
 
 def screenshot_layout(source, mode="full", region=None, session_dir=None, work_dir=None,
-                      include_ui=True, include_objects=False):
-    """Analyze one oriented image with the shared OCR/layout path and optional existing object detector."""
+                      include_ui=True, include_objects=False, include_qr=False):
+    """Analyze an oriented image with optional OCR, object detection and QR reading."""
     from voice_studio.vision.screenshot_structure import describe_structure
     from voice_studio.vision.screen_session import cached_layout, save_layout
 
@@ -493,11 +493,13 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
         raise ValueError("Не удалось декодировать скриншот.")
     height, width = image.shape[:2]
     scope = {"box": list(FULL if region is None else region), "basis": "screenshot"}
-    pixels, _ = pixel_view(image, scope["box"])
+    pixels, pixel_bounds = pixel_view(image, scope["box"])
     cache_path = None
     if session_dir:
         fingerprint = sha256(pixels.tobytes())
-        fingerprint.update(json.dumps([mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, 8]).encode())
+        fingerprint.update(json.dumps(
+            [mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, include_qr, 9],
+        ).encode())
         cache_path = Path(session_dir) / (fingerprint.hexdigest() + ".json")
         if result := cached_layout(cache_path):
             return {**result, "reuse": "unchanged-pixels", "ocrJobs": 0,
@@ -516,11 +518,14 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
     if include_objects:
         from voice_studio.vision.image_objects import detect_image_objects
         result.update(detect_image_objects(image, mode))
+    if include_qr:
+        from voice_studio.vision.image_qr import scan_qr_codes
+        result.update(scan_qr_codes(pixels, pixel_bounds))
     result["uiStatus"] = "skipped"
     if include_ui:
         from voice_studio.vision.image_status import ocr_coverage
         result["uiStatus"] = ocr_coverage(statuses, has_lines=bool(lines))
-    if cache_path and result.get("objectStatus", "ok") == "ok" and all(
+    if cache_path and result.get("objectStatus", "ok") == result.get("qrStatus", "ok") == "ok" and all(
         statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
         for prefix in ("", "controls-")
     ):

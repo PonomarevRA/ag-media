@@ -2,6 +2,7 @@ import {apiText, uiText} from "./i18n.js";
 
 const MODELS = {
   transcription: ["Транскрипция", "Whisper Base · субтитры. На поддерживаемом Mac также устанавливается HDemucs для дубляжа."],
+  gigaam: ["Распознавание русского (GigaAM-v4)", "Локальная модель · 254 МБ весов. После установки выбирается для русского языка."],
   speakers: ["Разделение говорящих", "Sherpa · определение голосов и границ реплик"],
   sounds: ["Музыка и фоновые звуки", "Zipformer Small INT8 · разметка музыки и шумов"],
   vision: ["Лица, предметы и выражения", "YuNet, SFace, NanoDet и OpenCV"],
@@ -54,7 +55,7 @@ export function mountModelInstall(find, request, onComplete) {
     if (item.error) return apiText(item.error);
     if (!item.supported) {
       if (item.id === "mediapipe") return uiText("Нужен Mac с Apple Silicon либо Windows или Linux x64");
-      if (item.id === "light-asd") {
+      if (item.id === "light-asd" || item.id === "gigaam") {
         return uiText("Нужны Python 3.12–3.13 и Windows или Linux x64 либо Mac с Apple Silicon и macOS 14+");
       }
       return uiText("Нужен Mac с Apple Silicon и macOS 26+");

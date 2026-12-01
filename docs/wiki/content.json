@@ -61,7 +61,7 @@
         },
         {
           "type": "p",
-          "text": "HTML доступен по `/wiki`. Страница не запускает модели и не читает записи; документация открывается в новой вкладке и сохраняет рабочую страницу студии."
+          "text": "Открой «Документация» в меню студии. Справка использует текущую цветовую схему. После закрытия можно продолжить работу на том же экране."
         }
       ]
     },
@@ -125,7 +125,7 @@
         },
         {
           "type": "p",
-          "text": "Open `/wiki?ui=en`. The wiki does not execute models or read recordings. Its navigation link opens a separate tab, keeping the active studio workspace mounted."
+          "text": "Open Documentation from the Studio menu. Help uses the current color scheme. Close it to resume work on the same screen."
         }
       ]
     },
@@ -204,7 +204,7 @@
         {
           "type": "list",
           "items": [
-            "Открой «Запись и транскрипция», выбери видео или аудио.",
+            "Открой «Анализ», выбери видео или аудио.",
             "Выбери нужные слои анализа. Следи за статусами этапов, а не только общим временем.",
             "Проверь реплики, спикеров и рамки на одном и том же таймкоде.",
             "Открой профиль или элемент дорожки для деталей. Скачивай результат через существующие действия экспорта."
@@ -300,7 +300,7 @@
         {
           "type": "list",
           "items": [
-            "Open Recording and transcription and select a local source.",
+            "Open Analysis and select a local source.",
             "Select analysis layers and inspect individual stage status.",
             "Check text, speaker and overlay at the same source timestamp.",
             "Open a profile or timeline item for details and use the existing export actions."
@@ -1454,6 +1454,58 @@
     }
   ],
   "webModules": {
+    "studio-docs.js": {
+      "ru": "Открывает локальную справку в студии и передаёт ей текущую цветовую схему.",
+      "en": "Opens the local help within Studio and applies the current color scheme."
+    },
+    "analysis-step-window.js": {
+      "ru": "Окно шага анализа показывает состояние, время, ошибки и доступный повтор.",
+      "en": "Analysis step window with status, timing, errors and retry actions."
+    },
+    "editor-object-window.js": {
+      "ru": "Открытие, сворачивание, разворачивание и восстановление окон деталей.",
+      "en": "Opening, minimizing, expanding and restoring floating detail windows."
+    },
+    "reference-live.js": {
+      "ru": "Черновое распознавание реплик короткими аудиофрагментами во время записи эталона.",
+      "en": "Draft recognition from short audio windows during guided voice recording."
+    },
+    "timeline-intervals.js": {
+      "ru": "Поиск активных интервалов и выборка сегментов в пределах окна монтажной шкалы.",
+      "en": "Active-interval lookup and segment selection within the timeline viewport."
+    },
+    "transcript-ocr-checks.js": {
+      "ru": "Показ расхождений между расшифровкой и текстом на экране с переходом к кадру.",
+      "en": "Transcript and on-screen text discrepancies with navigation to the evidence frame."
+    },
+    "transcript-srt.js": {
+      "ru": "Подготовка SRT с исходными таймкодами и выбором письма для китайского текста.",
+      "en": "SRT export with source timing and a writing-system choice for Chinese text."
+    },
+    "video-frame-inspection.js": {
+      "ru": "Интерактивные данные кадра и переходы к деталям обнаруженных элементов.",
+      "en": "Interactive frame evidence and navigation to details of detected items."
+    },
+    "voice-accent-profiles.js": {
+      "ru": "Загрузка и прослушивание голосовых образцов для дубляжа с выбором подачи.",
+      "en": "Dubbing voice reference enrollment and preview with a selectable delivery style."
+    },
+    "voice-catalog.js": {
+      "ru": "Выбор сохранённой версии голоса и показ измерений эталонных записей.",
+      "en": "Saved voice profile selection and reporting of reference measurements."
+    },
+    "voice-takes.js": {
+      "ru": "Прослушивание дублей в общем плеере и выбор нескольких результатов в пределах текущего фильтра.",
+      "en": "Shared take playback and multi-selection within the current filter."
+    },
+    "dub-comparison.js": {
+      "ru": "Слепое прослушивание дорожек дубляжа и оригинальной речи на общей шкале времени.",
+      "en": "Blind playback of dubbing tracks and original speech on one timeline."
+    },
+    "voice-enrollment.js": {
+      "ru": "Показ результатов проверки голоса и сравнение образцов перед сохранением профиля.",
+      "en": "Enrollment evidence and reference comparison before saving a profile."
+    },
     "analysis-stage-selection.js": {
       "en": "Checkboxes and statuses for partial media analyses and reruns.",
       "ru": "Переключатели и статусы выборочного анализа и повторного запуска."

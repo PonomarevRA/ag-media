@@ -32,9 +32,12 @@ function fixture(source = null) {
     if (route === "transcript-materials") return Promise.resolve({items: []});
     return new Promise((resolve, reject) => { complete = resolve; fail = reject; });
   };
+  const drafts = find("transcript-materials");
+  drafts.hidden = true;
   const editor = mountTranscriptEditor(find, request, {
     current: () => current, title: () => "Synthetic material",
     apply: data => { applies.push(data); current = data; },
+    showDrafts: () => { drafts.hidden = false; },
   });
   return {editor, find, applies, calls, current: () => current,
     replace: value => { current = value; },
@@ -100,6 +103,7 @@ test("late successful save persists once without applying to a replacement uploa
   assert.equal(f.applies.length, 0);
   assert.equal(f.current(), replacement);
   assert.equal(f.find("transcript-material-status").textContent, "New source active");
+  assert.equal(f.find("transcript-materials").hidden, true);
 });
 
 test("late patch persists once without applying to a replacement source", async () => {
@@ -147,6 +151,7 @@ test("same-source save and patch apply their durable results and return their re
   const saved = {id: "saved-A", revision: 1, language: "ru", segments: [{text: "Synthetic"}]};
   f.complete(saved);
   assert.equal(await saving, saved);
+  assert.equal(f.find("transcript-materials").hidden, false);
   assert.equal(f.current(), saved);
   assert.equal(f.applies.length, 1);
   const patching = f.editor.patch(0, {text: "Synthetic correction"});

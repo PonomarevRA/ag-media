@@ -12,7 +12,7 @@ from voice_studio.app.first_run import missing_tools, prepare_tools
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready, sherpa_ready
 from voice_studio.core.worker_process import worker_command
 from voice_studio.core.workspace_lock import workspace_lock
-from voice_studio.provision.assets import DUB_BACKGROUND, LIGHT_ASD, MEDIAPIPE, SOUNDS, SPEAKERS, VISION, install_assets
+from voice_studio.provision.assets import DUB_BACKGROUND, GIGAAM, LIGHT_ASD, MEDIAPIPE, SOUNDS, SPEAKERS, VISION, install_assets
 from voice_studio.provision.runtime import install_runtime
 from voice_studio.speech.whisper_assets import install_base, whisper_base_model
 
@@ -28,6 +28,7 @@ class ModelGroup:
 
 GROUPS = {
     "transcription": ModelGroup(),
+    "gigaam": ModelGroup(GIGAAM, "gigaam"),
     "speakers": ModelGroup(SPEAKERS, "sherpa"),
     "sounds": ModelGroup(SOUNDS, "sherpa"),
     "vision": ModelGroup(VISION, "vision"),
@@ -44,7 +45,7 @@ def supported(group):
     machine = platform.machine().lower()
     major = platform.mac_ver()[0].split(".")[0]
     apple_silicon = sys.platform == "darwin" and machine == "arm64" and major.isdecimal()
-    if group.runtime == "light-asd":
+    if group.runtime in {"light-asd", "gigaam"}:
         if sys.version_info[:2] not in {(3, 12), (3, 13)}:
             return False
         return ((apple_silicon and int(major) >= 14)

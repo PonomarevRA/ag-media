@@ -66,7 +66,7 @@ export function mountTranscriptEditor(find, request, view) {
     } catch (error) {
       if (ownsSource(source, generation)) {
         status.textContent = error.message;
-        root.open = true;
+        view.showDrafts();
       }
     } finally {
       pending = false;
@@ -90,14 +90,14 @@ export function mountTranscriptEditor(find, request, view) {
       // Persistence completes even when a new source owns the visible workbench.
       if (ownsSource(draft, generation)) {
         view.apply(data, true);
-        root.open = true;
+        view.showDrafts();
         refreshList = true;
       }
       return data;
     } catch (error) {
       if (ownsSource(draft, generation)) {
         status.textContent = error.message;
-        root.open = true;
+        view.showDrafts();
       }
     } finally {
       pending = false;
@@ -108,7 +108,7 @@ export function mountTranscriptEditor(find, request, view) {
   openButton.addEventListener("click", () => open(list.value));
   refreshButton.addEventListener("click", refresh);
   list.addEventListener("change", update);
-  root.addEventListener("toggle", () => { if (root.open) refresh(); });
+  root.addEventListener("media-tab-shown", refresh);
 
   return {
     open,

@@ -4,6 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTENT_SECURITY_POLICY = "default-src 'self'; media-src 'self' blob:; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
+WIKI_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY.replace("frame-ancestors 'none'", "frame-ancestors 'self'") + "; script-src 'none'; form-action 'none'; frame-src 'none'"
 
 STATIC = {
     "/ui-measurements.js": ("ui-measurements.js", "text/javascript; charset=utf-8"),
@@ -38,12 +39,14 @@ STATIC = {
     "/studio-settings.js": ("studio-settings.js", "text/javascript; charset=utf-8"),
     "/studio-icons.js": ("studio-icons.js", "text/javascript; charset=utf-8"),
     "/studio-navigation.js": ("studio-navigation.js", "text/javascript; charset=utf-8"),
+    "/studio-docs.js": ("studio-docs.js", "text/javascript; charset=utf-8"),
     "/studio-design.js": ("studio-design.js", "text/javascript; charset=utf-8"),
     "/studio-design.css": ("studio-design.css", "text/css; charset=utf-8"),
     "/tools": ("index.html", "text/html; charset=utf-8"),
     "/stress-comparison.js": ("stress-comparison.js", "text/javascript; charset=utf-8"),
     "/auto-synthesis.js": ("auto-synthesis.js", "text/javascript; charset=utf-8"),
     "/voice-enrollment.js": ("voice-enrollment.js", "text/javascript; charset=utf-8"),
+    "/reference-live.js": ("reference-live.js", "text/javascript; charset=utf-8"),
     "/voice-catalog.js": ("voice-catalog.js", "text/javascript; charset=utf-8"),
     "/voice-accent-profiles.js": ("voice-accent-profiles.js", "text/javascript; charset=utf-8"),
     "/morpheme-graph.js": ("morpheme-graph.js", "text/javascript; charset=utf-8"),
@@ -95,6 +98,8 @@ STATIC = {
     "/spectrum.js": ("spectrum.js", "text/javascript; charset=utf-8"),
     "/processing.js": ("processing.js", "text/javascript; charset=utf-8"),
     "/player.js": ("player.js", "text/javascript; charset=utf-8"),
+    "/voice-takes.js": ("voice-takes.js", "text/javascript; charset=utf-8"),
+    "/dub-comparison.js": ("dub-comparison.js", "text/javascript; charset=utf-8"),
     "/deck.js": ("deck.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }

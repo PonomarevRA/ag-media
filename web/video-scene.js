@@ -2,7 +2,7 @@ import {uiLocale, uiText} from "./i18n.js";
 import {colorPalette} from "./video-color-palette.js";
 
 /** Render the measured regions and keep their percentages attached to a named denominator. */
-function renderMoodbook(region, container, shots, video) {
+function renderMoodbook(region, container, shots, video, openShot) {
   const rows = Array.isArray(shots) ? shots.filter(row => Number.isInteger(row?.startMs)) : [];
   const percent = new Intl.NumberFormat(uiLocale, {style: "percent", maximumFractionDigits: 1});
   container.replaceChildren();
@@ -13,10 +13,13 @@ function renderMoodbook(region, container, shots, video) {
     const seek = document.createElement("button");
     seek.type = "button";
     seek.textContent = `${uiText`План ${index + 1}`} · ${(row.startMs / 1000).toFixed(2)} ${uiText("с")}`;
+    if (openShot) seek.setAttribute("aria-haspopup", "dialog");
     seek.addEventListener("click", () => {
       if (!video.videoWidth) return;
+      const time = row.representativeMs ?? row.startMs;
+      if (openShot) return openShot(index + 1, time, seek);
       video.pause();
-      video.currentTime = (row.representativeMs ?? row.startMs) / 1000;
+      video.currentTime = time / 1000;
     });
     card.append(seek);
     for (const [title, samples] of [["Палитра плана", row.palette], ["Фон", row.backgroundPalette]]) {
@@ -37,7 +40,7 @@ function renderMoodbook(region, container, shots, video) {
   }
 }
 /** Show text and objects for the selected sampled frame and seek the player on demand. */
-export function mountVideoScene(find, video, overlay) {
+export function mountVideoScene(find, video, overlay, openShot) {
   const region = find("media-scene-result");
   const status = find("media-scene-status");
   const controls = find("media-scene-controls");
@@ -83,7 +86,7 @@ export function mountVideoScene(find, video, overlay) {
       overlay.setSceneFrame(null);
       overlay.setSceneData(evidence);
       region.hidden = !evidence || evidence.status === "no-video";
-      renderMoodbook(moodbook, moodbookShots, evidence?.moodbook, video);
+      renderMoodbook(moodbook, moodbookShots, evidence?.moodbook, video, openShot);
       frames = (evidence?.frames ?? []).filter(frame => frame.text.length || frame.objects.length ||
         frame.interfaces?.some(panel => panel?.panelType));
       select.replaceChildren();
