@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from voice_studio.core.analysis_stages import ignore_progress, serialized_progress, stage
 from voice_studio.core.analysis_runs import AnalysisRuns
+from voice_studio.core.analysis_cancel import AnalysisCancelled, analysis_cancellation, check_cancelled
 from voice_studio.synthesis.engines import MAX_AUDIO, ROOT
 from voice_studio.prosody.reference_take_matching import transcribe_reference_window
 from voice_studio.audio.audio_processing import process_wave
@@ -39,7 +40,7 @@ from voice_studio.app.studio import Studio, require_text
 from voice_studio.core.storage_cache import cache_lock, mark_cache_used
 from voice_studio.app.studio_storage import StudioStorage
 from voice_studio.vision.scene_sampling import DEFAULT_OBJECT_SAMPLING, OBJECT_SAMPLING
-from voice_studio.app.transcript_editor import MAX_DOCUMENT_BYTES
+from voice_studio.app.transcript_editor import MAX_DOCUMENT_BYTES, MAX_REVIEW_BODY_BYTES
 from voice_studio.prosody.revolver import review_prosody
 from voice_studio.mcp.web_graph import read_graph
 from voice_studio.app.wiki_assets import wiki_asset
@@ -313,6 +314,7 @@ class Handler(LoopbackRequestHandler):
 
                 def record_progress(event):
                     """Record stage state before forwarding the original progressive event."""
+                    check_cancelled()
                     run.observe(event)
                     emit(event)
 
@@ -340,6 +342,7 @@ class Handler(LoopbackRequestHandler):
                     result = transcribe_uploaded_media(studio.root, language, path, allow_empty=allow_empty, emit=notify,
                                               publish=publish if progress else None, publish_mosaic=publish_mosaic,
                                               **settings)
+                    check_cancelled()
                     if context:
                         with stage(notify, "speaker-context") as progress_stage:
                             digest = source_digest()
@@ -355,13 +358,15 @@ class Handler(LoopbackRequestHandler):
                         run.finish(layers=result.get("analysisStages"))
                         result = {**result, "pipeline": run.snapshot()}
                     return result
-            if progress:
-                if run is None:
-                    self.stream_analysis(analyze)
+            cancel_event = run.cancel_event if run is not None and progress else None
+            with analysis_cancellation(cancel_event, connection=getattr(self, "connection", None)):
+                if progress:
+                    if run is None:
+                        self.stream_analysis(analyze)
+                    else:
+                        self.stream_analysis(analyze, run)
                 else:
-                    self.stream_analysis(analyze, run)
-            else:
-                self.reply(200, analyze())
+                    self.reply(200, analyze())
 
     @contextmanager
     def media_analysis_upload(self, limit, run):
@@ -383,8 +388,13 @@ class Handler(LoopbackRequestHandler):
         def write_record(event):
             """Flush one complete NDJSON record from any analysis stage."""
             payload = json.dumps(event, ensure_ascii=False).encode()
-            self.wfile.write(payload + b"\n")
-            self.wfile.flush()
+            try:
+                self.wfile.write(payload + b"\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                if run is not None:
+                    run.request_cancel()
+                raise
 
         notify = serialized_progress(write_record)
         if run is None:
@@ -403,6 +413,11 @@ class Handler(LoopbackRequestHandler):
 
         try:
             result = analyze(emit=notify)
+            check_cancelled()
+        except AnalysisCancelled:
+            if run is not None:
+                run.finish()
+                notify({"cancelled": True, "pipeline": run.snapshot()})
         except (BrokenPipeError, ConnectionResetError):
             raise
         except (ValueError, ModError) as exc:
@@ -476,6 +491,13 @@ class Handler(LoopbackRequestHandler):
             query = parse_qs(url.query, keep_blank_values=True)
             language = self.language(query, transcript=url.path in TRANSCRIPT_ROUTES)
             studio = self.server.studio
+            if url.path == "/api/analysis-cancel":
+                payload = json.loads(self.body(1024))
+                run_id = payload.get("id") if isinstance(payload, dict) else None
+                if not isinstance(run_id, str) or not re.fullmatch(r"[a-f0-9]{32}", run_id):
+                    raise ValueError("Некорректный идентификатор анализа.")
+                self.reply(200, self.server.analysis_runs.cancel(run_id))
+                return
             if url.path == "/api/analyze-image":
                 from voice_studio.app.image_analysis import analyze_image, image_options
                 from voice_studio.vision.image_input import MAX_SCREENSHOT_BYTES
@@ -537,6 +559,9 @@ class Handler(LoopbackRequestHandler):
                                    quality=query.get("quality") == ["1"], visual=query.get("visual") == ["1"],
                                    body=query.get("body") == ["1"], gaze=query.get("gaze") == ["1"],
                                    scene=query.get("scene") == ["1"], object_sampling=object_sampling,
+                                   geometry=clip and query.get("geometry") == ["1"],
+                                   rhythm=clip and query.get("rhythm") == ["1"],
+                                   backtrack=clip and query.get("backtrack") == ["1"],
                                    people_count=None if people_count is None else people_count == ["1"],
                                    audio_classifier=query.get("audio_classifier", ["auto"])[0],
                                    progress=query.get("progress") == ["1"], context=True)
@@ -626,7 +651,10 @@ class Handler(LoopbackRequestHandler):
                 confirmed = {int(value) for value in numbers.split(",")} if numbers is not None else None
                 self.reply(201, studio.record_reference_batch(language, self.body(MAX_AUDIO), confirmed=confirmed))
                 return
-            limit = MAX_DOCUMENT_BYTES if url.path == "/api/transcript-material" else 64 * 1024
+            limit = {
+                "/api/transcript-material": MAX_DOCUMENT_BYTES,
+                "/api/transcript-cue": MAX_REVIEW_BODY_BYTES,
+            }.get(url.path, 64 * 1024)
             data = json.loads(self.body(limit))
             if not isinstance(data, dict):
                 raise ValueError("Ожидался JSON-объект.")

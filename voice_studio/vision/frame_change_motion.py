@@ -27,9 +27,10 @@ def adaptive_quiet_pixels(previous, current, base):
     return quiet_pixels(previous, current, threshold)
 
 
-def quiet_pixels(previous, current, threshold):
-    """Mark pixels whose three color channels all stay below the threshold."""
-    return cv2.inRange(cv2.absdiff(previous, current), (0, 0, 0), (threshold - 1,) * 3)
+def quiet_pixels(previous, current, threshold, *, difference=None, output=None):
+    """Mark channels below the threshold, optionally using scan-owned destinations."""
+    difference = cv2.absdiff(previous, current, dst=difference)
+    return cv2.inRange(difference, (0, 0, 0), (threshold - 1,) * 3, dst=output)
 
 
 class CameraCompensator:

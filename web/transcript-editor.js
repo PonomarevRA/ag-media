@@ -1,4 +1,5 @@
 import {uiText} from "./i18n.js";
+import {changeDraftCues, reviewEdits} from "./analysis-review-model.js";
 /** Open and save the shared local materials used by the browser and MCP. */
 export function mountTranscriptEditor(find, request, view) {
   const root = find("transcript-materials");
@@ -117,6 +118,31 @@ export function mountTranscriptEditor(find, request, view) {
       if (value && !sourceBusy) sourceGeneration++;
       sourceBusy = Boolean(value);
       update();
+    },
+    /** Approve or undo one review batch under the same source and write fence as single edits. */
+    async patchTextBatch(edits, originals) {
+      if (sourceBusy || pending) throw new Error(uiText("Дождись завершения текущей операции."));
+      const source = view.current(), generation = sourceGeneration;
+      const changes = source && reviewEdits(source.segments, edits);
+      if (!changes) throw new Error(uiText("Текст расшифровки изменился. Проверь текущую версию."));
+      const {id, revision, language} = source;
+      if (!id) {
+        const segments = changeDraftCues(source.segments, changes, originals);
+        view.applyDraftText({...source, segments, text: segments.map(cue => cue.text).join(" ")});
+        return true;
+      }
+      const batch = changes.map(({startMs, before, text}) => ({startMs, before, text}));
+      pending = true;
+      update();
+      try {
+        const data = await request("transcript-cue", {id, revision, edits: batch}, {language});
+        if (!ownsSource(source, generation)) return false;
+        view.apply(data, true);
+        return true;
+      } finally {
+        pending = false;
+        update();
+      }
     },
     /** Persist a revision-checked cue edit, applying its result only to the source that submitted it. */
     async patch(startMs, changes) {

@@ -9,7 +9,9 @@ HAS_VISION = importlib.util.find_spec("cv2") is not None and importlib.util.find
 if HAS_VISION:
     import cv2
     import numpy as np
-    from voice_studio.vision.scene_objects import MEAN, PIXEL_LUT, STD, ObjectDetector, calibrate_tiles, refine_drinkware
+    from voice_studio.vision.scene_objects import (
+        MEAN, PIXEL_LUT, STD, ObjectDetector, calibrate_tiles, refine_drinkware, unique_proposals,
+    )
     from voice_studio.vision.small_object_pass import SmallObjectPass
 
 
@@ -33,6 +35,13 @@ class ObjectViewCacheTests(TestCase):
         pixels = np.arange(256, dtype=np.uint8).reshape(1, 256, 1).repeat(3, axis=2)
         expected = np.asarray((pixels.astype(np.float32) - MEAN) / STD, dtype=np.float32)
         self.assertTrue(np.array_equal(cv2.LUT(pixels, PIXEL_LUT), expected))
+
+    def test_corrected_view_cannot_replace_an_original_box(self):
+        raw = {"label": "cup", "box": [.3, .3, .15, .2], "score": .44}
+        adaptive = {**raw, "score": .86, "recognitionInput": "adaptive"}
+        alternate_class = {**adaptive, "label": "bottle"}
+        independent = {**adaptive, "box": [.65, .35, .15, .2]}
+        self.assertEqual(unique_proposals([adaptive, alternate_class, independent, raw]), [raw, independent])
 
     def test_cache_does_not_reuse_changed_pixels_or_mutated_boxes(self):
         with patch('voice_studio.vision.scene_objects.cv2.dnn.readNet'):

@@ -1454,61 +1454,25 @@
     }
   ],
   "webModules": {
-    "studio-docs.js": {
-      "ru": "Открывает локальную справку в студии и передаёт ей текущую цветовую схему.",
-      "en": "Opens the local help within Studio and applies the current color scheme."
+    "analysis-inspector.js": {
+      "ru": "Закрепляет выбранный элемент и синхронизирует кадр, расшифровку и шкалу.",
+      "en": "Pins the selected item and synchronizes the monitor, transcript and timeline."
     },
-    "analysis-step-window.js": {
-      "ru": "Окно шага анализа показывает состояние, время, ошибки и доступный повтор.",
-      "en": "Analysis step window with status, timing, errors and retry actions."
+    "analysis-review-model.js": {
+      "ru": "Индексирует наблюдения с таймкодами и сверяет предложенные правки с исходным текстом.",
+      "en": "Indexes timed observations and checks proposed edits against the current transcript."
     },
-    "editor-object-window.js": {
-      "ru": "Открытие, сворачивание, разворачивание и восстановление окон деталей.",
-      "en": "Opening, minimizing, expanding and restoring floating detail windows."
-    },
-    "reference-live.js": {
-      "ru": "Черновое распознавание реплик короткими аудиофрагментами во время записи эталона.",
-      "en": "Draft recognition from short audio windows during guided voice recording."
-    },
-    "timeline-intervals.js": {
-      "ru": "Поиск активных интервалов и выборка сегментов в пределах окна монтажной шкалы.",
-      "en": "Active-interval lookup and segment selection within the timeline viewport."
-    },
-    "transcript-ocr-checks.js": {
-      "ru": "Показ расхождений между расшифровкой и текстом на экране с переходом к кадру.",
-      "en": "Transcript and on-screen text discrepancies with navigation to the evidence frame."
-    },
-    "transcript-srt.js": {
-      "ru": "Подготовка SRT с исходными таймкодами и выбором письма для китайского текста.",
-      "en": "SRT export with source timing and a writing-system choice for Chinese text."
-    },
-    "video-frame-inspection.js": {
-      "ru": "Интерактивные данные кадра и переходы к деталям обнаруженных элементов.",
-      "en": "Interactive frame evidence and navigation to details of detected items."
-    },
-    "voice-accent-profiles.js": {
-      "ru": "Загрузка и прослушивание голосовых образцов для дубляжа с выбором подачи.",
-      "en": "Dubbing voice reference enrollment and preview with a selectable delivery style."
-    },
-    "voice-catalog.js": {
-      "ru": "Выбор сохранённой версии голоса и показ измерений эталонных записей.",
-      "en": "Saved voice profile selection and reporting of reference measurements."
-    },
-    "voice-takes.js": {
-      "ru": "Прослушивание дублей в общем плеере и выбор нескольких результатов в пределах текущего фильтра.",
-      "en": "Shared take playback and multi-selection within the current filter."
-    },
-    "dub-comparison.js": {
-      "ru": "Слепое прослушивание дорожек дубляжа и оригинальной речи на общей шкале времени.",
-      "en": "Blind playback of dubbing tracks and original speech on one timeline."
-    },
-    "voice-enrollment.js": {
-      "ru": "Показ результатов проверки голоса и сравнение образцов перед сохранением профиля.",
-      "en": "Enrollment evidence and reference comparison before saving a profile."
+    "analysis-review.js": {
+      "ru": "Поиск по анализу, заметки с таймкодами, предпросмотр, подтверждение и отмена правок к расшифровке.",
+      "en": "Analysis search, timed notes, and transcript edit preview, approval and undo."
     },
     "analysis-stage-selection.js": {
       "en": "Checkboxes and statuses for partial media analyses and reruns.",
       "ru": "Переключатели и статусы выборочного анализа и повторного запуска."
+    },
+    "analysis-step-window.js": {
+      "ru": "Окно шага анализа показывает состояние, время, ошибки и доступный повтор.",
+      "en": "Analysis step window with status, timing, errors and retry actions."
     },
     "app.js": {
       "ru": "Состояние приложения, формы записи/профилей/синтеза, загрузка результатов и маршрутизация рабочих страниц.",
@@ -1546,9 +1510,17 @@
       "en": "Independent dialogue boundary review, source-clock candidate navigation and non-destructive ASR drafts.",
       "ru": "Независимая проверка границ диалога, переход к кандидатам по времени исходника и черновики ASR без замены исходного текста."
     },
+    "dub-comparison.js": {
+      "ru": "Слепое прослушивание дорожек дубляжа и оригинальной речи на общей шкале времени.",
+      "en": "Blind playback of dubbing tracks and original speech on one timeline."
+    },
     "editor-monitor-actions.js": {
       "ru": "Компактные действия монитора: перенос существующих контролов экспорта/разметки, раскрытие масок и восстановление при dispose.",
       "en": "Compact monitor actions: reuse export/overlay controls, mirror clothing disclosure state and restore owned nodes on dispose."
+    },
+    "editor-object-window.js": {
+      "ru": "Открытие, сворачивание, разворачивание и восстановление окон деталей.",
+      "en": "Opening, minimizing, expanding and restoring floating detail windows."
     },
     "editor-panel-resizer.js": {
       "ru": "Переиспользуемый AG-adapter изменения размеров панели мышью и клавиатурой.",
@@ -1618,6 +1590,14 @@
       "ru": "Общая компактная шкала моментов профиля с маркерами, таймкодами и выборкой по времени.",
       "en": "Shared compact profile-moment timeline with markers, timestamps and time paging."
     },
+    "reference-live.js": {
+      "ru": "Черновое распознавание реплик короткими аудиофрагментами во время записи эталона.",
+      "en": "Draft recognition from short audio windows during guided voice recording."
+    },
+    "scene-geometry-tool.js": {
+      "ru": "Показывает грани, перспективу и ритмы текущего кадра в инструментах анализа.",
+      "en": "Exposes frame edges, perspective and visual rhythm to analysis tools."
+    },
     "speaker-gaze.js": {
       "ru": "Интервалы направления взгляда, их метки/иконки и статистика по спикеру.",
       "en": "Speaker gaze intervals, labels/icons and direction statistics."
@@ -1645,6 +1625,10 @@
     "studio-design.js": {
       "ru": "Установка дизайн-профиля и темы, палитра сигналов и фабрики поверхностей плееров.",
       "en": "Design-profile/theme installation, signal palette and player surface factories."
+    },
+    "studio-docs.js": {
+      "ru": "Открывает локальную справку в студии и передаёт ей текущую цветовую схему.",
+      "en": "Opens the local help within Studio and applies the current color scheme."
     },
     "studio-icons.js": {
       "ru": "SVG-иконки существующего семейства и подсказки для мыши/клавиатуры.",
@@ -1686,6 +1670,14 @@
       "ru": "Представление инвентаря хранения, кандидатов очистки и явных операций пользователя.",
       "en": "Storage inventory, cleanup candidates and explicit user operations."
     },
+    "timeline-intervals.js": {
+      "ru": "Поиск активных интервалов и выборка сегментов в пределах окна монтажной шкалы.",
+      "en": "Active-interval lookup and segment selection within the timeline viewport."
+    },
+    "timeline-waveform.js": {
+      "ru": "Показывает на шкале измеренные пики звука и оставляет пропуски без данных.",
+      "en": "Draws measured sound peaks on the timeline and preserves gaps without evidence."
+    },
     "tool-names.js": {
       "en": "Canonical registrations shared by WebMCP and the live page bridge.",
       "ru": "Общие актуальные имена инструментов WebMCP и моста открытой страницы."
@@ -1701,6 +1693,14 @@
     "transcript-inspector.js": {
       "ru": "Сворачивание и восстановление правой панели расшифровки без удаления исходного video.",
       "en": "Right transcript-inspector collapse/restore without removing the source video."
+    },
+    "transcript-ocr-checks.js": {
+      "ru": "Показ расхождений между расшифровкой и текстом на экране с переходом к кадру.",
+      "en": "Transcript and on-screen text discrepancies with navigation to the evidence frame."
+    },
+    "transcript-srt.js": {
+      "ru": "Подготовка SRT с исходными таймкодами и выбором письма для китайского текста.",
+      "en": "SRT export with source timing and a writing-system choice for Chinese text."
     },
     "ui-measurement-geometry.js": {
       "en": "Viewport rectangles, text insets and pairwise alignment in CSS pixels.",
@@ -1730,6 +1730,10 @@
       "ru": "Компактные сведения текущего кадра: планы, речь, лица, фигуры и предметы.",
       "en": "Compact current-frame details for shots, speech, faces, bodies and objects."
     },
+    "video-frame-inspection.js": {
+      "ru": "Интерактивные данные кадра и переходы к деталям обнаруженных элементов.",
+      "en": "Interactive frame evidence and navigation to details of detected items."
+    },
     "video-object-appearance-timeline.js": {
       "ru": "Мини-шкала повторных появлений предмета с позициями, интервалами и подсказками времени.",
       "en": "Compact object-reappearance timeline with positions, intervals and time hints."
@@ -1741,6 +1745,10 @@
     "video-overlay.js": {
       "ru": "Единый план и canvas-отрисовка технического слоя: спикеры, рамки, предметы, реплики и экспорт.",
       "en": "Shared technical-layer plan and canvas rendering for speakers, boxes, objects, captions and export."
+    },
+    "video-reference-comparison.js": {
+      "ru": "Сравнивает выбранные опорные кадры и формирует наблюдение для анализа.",
+      "en": "Compares selected reference frames and drafts an observation for analysis."
     },
     "video-scene.js": {
       "ru": "Просмотр визуального отчёта сцены, OCR/предметов, профилей и переходов к соответствующим кадрам.",
@@ -1765,6 +1773,22 @@
     "video-timeline.js": {
       "ru": "Построение и управление многослойной монтажной шкалой: дорожки, seek, масштаб, fit и плотность.",
       "en": "Layered timeline construction and control: tracks, seek, zoom, fit and density."
+    },
+    "voice-accent-profiles.js": {
+      "ru": "Загрузка и прослушивание голосовых образцов для дубляжа с выбором подачи.",
+      "en": "Dubbing voice reference enrollment and preview with a selectable delivery style."
+    },
+    "voice-catalog.js": {
+      "ru": "Выбор сохранённой версии голоса и показ измерений эталонных записей.",
+      "en": "Saved voice profile selection and reporting of reference measurements."
+    },
+    "voice-enrollment.js": {
+      "ru": "Показ результатов проверки голоса и сравнение образцов перед сохранением профиля.",
+      "en": "Enrollment evidence and reference comparison before saving a profile."
+    },
+    "voice-takes.js": {
+      "ru": "Прослушивание дублей в общем плеере и выбор нескольких результатов в пределах текущего фильтра.",
+      "en": "Shared take playback and multi-selection within the current filter."
     },
     "web-mcp.js": {
       "ru": "Регистрация браузерных MCP-инструментов для текущей страницы и UI управления подключением.",

@@ -103,20 +103,22 @@ def read_control_labels(candidates, limit=MAX_CONTROL_CROPS):
 
 
 def merge_readings(*groups):
-    """Keep one reading per location, preferring OCR from the tightest crop."""
+    """Prefer original OCR before applying the existing crop order."""
     kept = []
-    for rows in groups:
-        for row in rows:
-            normalized = " ".join(row["text"].casefold().split())
-            duplicate = False
-            for existing in kept:
-                overlap = iou(row["box"], existing["box"])
-                prior = " ".join(existing["text"].casefold().split())
-                if overlap >= .72 or (overlap >= .35 and normalized == prior):
-                    duplicate = True
-                    break
-            if not duplicate:
-                kept.append(row)
+    readings = [row for rows in groups for row in rows]
+    readings.sort(key=lambda row: row.get("recognitionInput") == "adaptive")
+    for row in readings:
+        adjusted = row.get("recognitionInput") == "adaptive"
+        normalized = " ".join(row["text"].casefold().split())
+        duplicate = False
+        for existing in kept:
+            overlap = iou(row["box"], existing["box"])
+            prior = " ".join(existing["text"].casefold().split())
+            if overlap >= .72 or (overlap >= .35 and (adjusted or normalized == prior)):
+                duplicate = True
+                break
+        if not duplicate:
+            kept.append(row)
     return sorted(kept, key=lambda row: (row["box"][1], row["box"][0]))
 
 
@@ -486,6 +488,9 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
     """Analyze an oriented image with optional OCR, object detection and QR reading."""
     from voice_studio.vision.screenshot_structure import describe_structure
     from voice_studio.vision.screen_session import cached_layout, save_layout
+    from voice_studio.vision.recognition_input_policy import (
+        RECOGNITION_INPUT_REVISION, adaptive_inputs_enabled, recognition_input_run,
+    )
 
     started = perf_counter()
     image = cv2.imread(str(source))
@@ -498,7 +503,8 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
     if session_dir:
         fingerprint = sha256(pixels.tobytes())
         fingerprint.update(json.dumps(
-            [mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, include_qr, 9],
+            [mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, include_qr, 9,
+             RECOGNITION_INPUT_REVISION, adaptive_inputs_enabled()],
         ).encode())
         cache_path = Path(session_dir) / (fingerprint.hexdigest() + ".json")
         if result := cached_layout(cache_path):
@@ -506,18 +512,22 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
                     "elapsedMs": round(1000 * (perf_counter() - started), 1)}
     lines, statuses, count = [], {}, 0
     layout, structure = None, {"windows": [], "lists": [], "timelineClips": []}
-    if include_ui:
-        lines, statuses, count = read_screenshot(image, scope, mode, work_dir)
-        layout = analyze_interface(image, scope, lines, detailed=mode == "full")
-        structure = describe_structure(image, lines, region=scope["box"])
+    with recognition_input_run() as recognition:
+        if include_ui:
+            lines, statuses, count = read_screenshot(image, scope, mode, work_dir)
+            layout = analyze_interface(image, scope, lines, detailed=mode == "full")
+            structure = describe_structure(image, lines, region=scope["box"])
+        detected = {}
+        if include_objects:
+            from voice_studio.vision.image_objects import detect_image_objects
+
+            detected = detect_image_objects(image, mode)
     result = {"imageSize": [width, height], "ocr": lines, "interface": layout, "ocrStatuses": statuses,
-              "mode": mode, "scopeBox": scope["box"], "structure": structure, "ocrJobs": count}
+              "mode": mode, "scopeBox": scope["box"], "structure": structure, "ocrJobs": count,
+              **detected, "recognitionPreprocessing": recognition.summary()}
     if include_ui and mode == "full" and pixels.shape[0] > 1.5 * pixels.shape[1]:
         from voice_studio.vision.screen_control_grid import control_grid
         result["controlGrid"] = control_grid(image, lines, scope["box"])
-    if include_objects:
-        from voice_studio.vision.image_objects import detect_image_objects
-        result.update(detect_image_objects(image, mode))
     if include_qr:
         from voice_studio.vision.image_qr import scan_qr_codes
         result.update(scan_qr_codes(pixels, pixel_bounds))

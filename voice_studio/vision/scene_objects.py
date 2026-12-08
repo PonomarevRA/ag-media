@@ -8,9 +8,14 @@ from copy import deepcopy
 import cv2
 import numpy as np
 
+from voice_studio.vision.recognition_input_policy import (
+    MEASUREMENT_LIMITS, RETRY_LIMITS, adaptive_inputs_enabled, current_recognition_inputs,
+)
+
 SIDE = 416
 PROPOSAL_SCORE = .32
 STRONG_SCORE = .5
+ADAPTIVE_OBJECT_SCORE = .58
 LABELS = (
     "person|bicycle|car|motorcycle|airplane|bus|train|truck|boat|traffic light|fire hydrant|"
     "stop sign|parking meter|bench|bird|cat|dog|horse|sheep|cow|elephant|bear|zebra|giraffe|"
@@ -37,6 +42,8 @@ class ObjectDetector:
         self.previous_view = None
         self.cache_hits = 0
         self.model_runs = 0
+        self.adaptive_runs = 0
+        self.adaptive_measured = 0
         self.net = cv2.dnn.readNet(str(weights))
         self.outputs = self.net.getUnconnectedOutLayersNames()
 
@@ -63,13 +70,15 @@ class ObjectDetector:
         weak = [item for item in proposals if item.get("trackingProposalOnly")]
         return ordinary, weak
 
-    def detect_region(self, image, bounds, *, minimum_score=None):
+    def detect_region(self, image, bounds, *, people=False, minimum_score=None):
         """Project detections from one crop back to source coordinates, excluding clipped edges."""
         height, width = image.shape[:2]
         left, top, right, bottom = bounds
         span_x, span_y = right - left, bottom - top
         candidates = []
         options = {} if minimum_score is None else {"minimum_score": minimum_score}
+        if people:
+            options["people"] = True
         for item in self.detect_view(image[top:bottom, left:right], **options):
             x, y, w, h = item["box"]
             if ((left and x <= .01) or (right < width and x + w >= .99)
@@ -88,7 +97,7 @@ class ObjectDetector:
         resized = cv2.resize(image, (scaled_w, scaled_h))
         options = {} if minimum_score is None else {"minimum_score": minimum_score}
         if not self.reuse_views:
-            return self.detect_resized_view(resized, people, **options)
+            return self.detect_recognition_view(resized, people, options)
         previous = self.previous_view
         if previous is not None:
             previous_image, previous_people, previous_options, previous_objects = previous
@@ -97,10 +106,45 @@ class ObjectDetector:
                     and cv2.norm(resized, previous_image, cv2.NORM_INF) == 0):
                 self.cache_hits += 1
                 return deepcopy(previous_objects)
-        objects = self.detect_resized_view(resized, people, **options)
+        objects = self.detect_recognition_view(resized, people, options)
         # Sector projection mutates returned boxes, so retain independent coordinates.
         self.previous_view = resized, people, options, deepcopy(objects)
         return objects
+
+    def detect_recognition_view(self, resized, people, options):
+        """Keep primary evidence and admit only strong, compatible fallback proposals."""
+        objects = self.detect_resized_view(resized, people, **options)
+        if (not adaptive_inputs_enabled() or self.adaptive_runs >= RETRY_LIMITS["detector"]
+                or self.adaptive_measured >= MEASUREMENT_LIMITS["detector"]
+                or any(item["score"] >= STRONG_SCORE for item in objects)):
+            return objects
+        diagnostics = current_recognition_inputs()
+        if diagnostics is not None and not diagnostics.remaining("detector"):
+            return objects
+        from voice_studio.vision.recognition_photometry import prepare_recognition_input
+
+        self.adaptive_measured += 1
+        try:
+            corrected, facts = prepare_recognition_input(resized, purpose="detector")
+        except (ValueError, cv2.error):
+            return objects
+        if diagnostics is not None and not diagnostics.measured("detector", facts, retry=facts["applied"]):
+            return objects
+        if not facts["applied"]:
+            return objects
+        self.adaptive_runs += 1
+        threshold = max(ADAPTIVE_OBJECT_SCORE, options.get("minimum_score", PROPOSAL_SCORE))
+        try:
+            recovered = self.detect_resized_view(corrected, people, minimum_score=threshold)
+        except cv2.error:
+            return objects
+        compatible = [item for item in recovered if item["score"] >= threshold and
+                      all(iou(prior["box"], item["box"]) < .38 for prior in objects)]
+        if diagnostics is not None:
+            diagnostics.recovered("detector", len(compatible))
+        if not compatible:
+            return objects
+        return unique_proposals([*objects, *[{**item, "recognitionInput": "adaptive"} for item in compatible]])
 
     def detect_resized_view(self, resized, people, *, minimum_score=PROPOSAL_SCORE):
         """Letterbox a resized BGR image and decode one inference in its normalized coordinates."""
@@ -147,11 +191,16 @@ def iou(left, right):
 
 
 def unique_proposals(candidates):
-    """Keep the existing score-ordered same-class deduplication for an ordinary frame."""
+    """Keep primary proposals ahead of recovered proposals across overlapping views."""
     kept = []
-    for item in sorted(candidates, key=lambda hit: (not hit.get("trackingProposalOnly"), hit["score"]), reverse=True):
-        if not any(item["label"] == existing["label"] and iou(item["box"], existing["box"]) >= .4
-                   for existing in kept):
+    def priority(hit):
+        """Retain the existing strong/weak score order within each input type."""
+        return hit.get("recognitionInput") != "adaptive", not hit.get("trackingProposalOnly"), hit["score"]
+
+    for item in sorted(candidates, key=priority, reverse=True):
+        adjusted = item.get("recognitionInput") == "adaptive"
+        if not any((adjusted or item["label"] == existing["label"]) and
+                   iou(item["box"], existing["box"]) >= .4 for existing in kept):
             kept.append(item)
     return kept[:20]
 

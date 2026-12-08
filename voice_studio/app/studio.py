@@ -834,7 +834,7 @@ class Studio:
                 work = Path(folder)
                 if variant == "voice-sequence":
                     output, report = render_voice_sequence(
-                        phrases, Path(refs[0]["path"]), work, render_candidate, recognize_candidate)
+                        phrases, Path(refs[0]["path"]), work, render_candidate, recognize_candidate, language=language)
                     seconds = normalize(output, work / "final.wav", deadline=deadline)
                     publish_file(work / "final.wav", self.media / f"{key}.wav")
                     self.write("UPDATE jobs SET voice_sequence=? WHERE id=?", (json.dumps(report), key))

@@ -11,6 +11,7 @@ from voice_studio.graph.media_graph_frame import pixel_box
 from voice_studio.graph.media_graph_interval_frames import assign_frames, selected_frames
 from voice_studio.vision.background_repair import repair_background
 from voice_studio.vision.background_surfaces import surface_mask
+from voice_studio.vision.depth_anything import DepthPass
 
 
 def read_mask(spec, width, height):
@@ -109,16 +110,24 @@ def prepare_scene(source, scratch, output, options):
         if image.shape != reference.shape:
             raise ValueError("Размер кадра поверхности отличается от основного.")
         surfaces.append((index, image, matte, surface, clocks[0]))
+    texture = options["mode"] == "texture"
+    depth_pass = DepthPass(enabled=texture and options.get("depthAssist", True))
+    depth = depth_pass.estimate(reference)
     result, hole, refine, seen, donor_map, accepted, environment = repair_background(
-        reference, mask, donors, options["marginPx"], options["mode"] == "texture", surfaces)
+        reference, mask, donors, options["marginPx"], texture, surfaces, relative_depth=depth)
     artifacts = write_maps(output, reference, result, hole, refine, seen, donor_map)
+    if depth is not None:
+        name = "relative-depth.png"
+        if not cv2.imwrite(str(output / name), np.rint(depth * 65535).astype(np.uint16)):
+            raise OSError(f"Не удалось записать {name}.")
+        artifacts["relativeDepth"] = name
     write_surface_references(output, surfaces, environment, artifacts)
     x, y, w, h = cv2.boundingRect(refine.astype(np.uint8))
     return {"reference": times[0], "donors": [{**time, "index": i} for i, time in enumerate(times[1:], 1)],
             "acceptedDonors": accepted, "width": reference.shape[1], "height": reference.shape[0],
             "removalPixels": int(hole.sum()), "refinementPixels": int(refine.sum()),
             "observedPercent": round(100 * np.count_nonzero(donor_map) / int(hole.sum()), 2),
-            "refinementBox": [x, y, w, h] if w else None, "artifacts": artifacts,
+            "refinementBox": [x, y, w, h] if w else None, "artifacts": artifacts, "depthAssist": depth_pass.report(),
             "environmentProfile": {"surfaces": environment,
                                    "transferredPixels": sum(item["transferredPixels"] for item in environment)}}
 

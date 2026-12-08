@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildTimeline, timelineIntervalLookup, timelineMarkerCenter} from "../web/video-timeline.js";
+import {buildTimeline, countDepthSamplesInPlan, timelineIntervalLookup, timelineMarkerCenter} from "../web/video-timeline.js";
 import {editorFaceBindings} from "../web/speaker-profiles.js";
 import {objectLabelSummary} from "../web/video-object-profile.js";
 import {layoutObjectAppearances} from "../web/video-object-appearance-timeline.js";
@@ -238,4 +238,34 @@ test("a named speaker owns only the motion lanes bound to that speaker", () => {
   ]);
   assert.equal(lanes[1].label, "Максим");
   assert.match(lanes[2].label, /Максим/);
+});
+
+test("the enabled depth lane follows plans and keeps samples as exact points", () => {
+  const pairs = [{front: {kind: "face", depth: .85}, behind: {label: "boat", depth: .25}}];
+  const frames = [{timeMs: 250}, {timeMs: 1000, depthPairs: pairs}, {timeMs: 2400, depthMeasured: true}];
+  const sceneEvidence = {depthAssist: {windows: [{status: "ok", enabled: true}]}, frames};
+  const data = {segments: [], durationMs: 4000, sceneEvidence, shotColors: [
+    {startMs: 0, average: "#883322"}, {startMs: 1800, average: "#223388"},
+  ]};
+  const {lanes} = buildTimeline(data);
+  assert.deepEqual(lanes.map(({kind}) => kind), ["shots", "depth"]);
+  assert.deepEqual(lanes[1].clips.map(({startMs, endMs}) => [startMs, endMs]), [[1000, 1001], [2400, 2401]]);
+  assert.match(lanes[1].clips[0].details, /0\.85 \/ 0\.25/);
+  assert.equal(countDepthSamplesInPlan(data, 0), 1);
+  assert.equal(countDepthSamplesInPlan(data, 1800), 1);
+  assert.equal(countDepthSamplesInPlan(data, 4000), null);
+  assert.equal(lanes[1].clips[1].text, "Замер глубины");
+
+  sceneEvidence.depthAssist = {status: "not-needed"};
+  sceneEvidence.frames = [];
+  assert.equal(buildTimeline(data).lanes[1].kind, "depth");
+  assert.equal(countDepthSamplesInPlan(data, 1000), 0);
+  sceneEvidence.depthAssist = {status: "disabled", enabled: false};
+  sceneEvidence.frames = frames;
+  assert.deepEqual(buildTimeline(data).lanes.map(({kind}) => kind), ["shots"]);
+  sceneEvidence.depthAssist = {status: "unavailable"};
+  assert.equal(countDepthSamplesInPlan(data, 1000), null);
+  assert.deepEqual(buildTimeline(data).lanes.map(({kind}) => kind), ["shots"]);
+  delete sceneEvidence.depthAssist;
+  assert.equal(buildTimeline(data).lanes[1].kind, "depth");
 });

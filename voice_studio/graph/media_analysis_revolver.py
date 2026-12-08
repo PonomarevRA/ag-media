@@ -15,6 +15,7 @@ from voice_studio.synthesis.engines import ROOT
 from voice_studio.speech.person_mentions import BRIDGE
 from voice_studio.speech.recognition import MODEL, RECOVERY_MODEL, SMALL_MODEL, current_cli
 from voice_studio.vision.video_revolver import ASD_WEIGHTS
+from voice_studio.vision.recognition_input_policy import RECOGNITION_INPUT_ENV
 from voice_paths import LEGACY_MODELS_DIR, MODELS_DIR
 
 LOGGER = logging.getLogger(__name__)
@@ -38,7 +39,7 @@ def analysis_fingerprint(source_digest, settings, *, environment_names=None):
         "VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_RESOURCE_PROFILE", "VOICE_CPU_BUDGET",
         "VOICE_MEMORY_MIB", "VOICE_PITCH_BACKEND", "VOICE_SOUND_STREAM_CHUNK_MS",
         "VOICE_ASR_PARALLEL", "VOICE_VIDEO_PARALLEL", "VOICE_YUNET_SAMPLING",
-        "VOICE_CLOTHING_PROFILE", "VOICE_AUDIO_CLASSIFIER",
+        "VOICE_CLOTHING_PROFILE", "VOICE_AUDIO_CLASSIFIER", RECOGNITION_INPUT_ENV,
     )}
     environment["VOICE_PERSON_FACE_PILOT"] = os.environ.get("VOICE_PERSON_FACE_PILOT", "1") == "1"
     if environment_names is not None:

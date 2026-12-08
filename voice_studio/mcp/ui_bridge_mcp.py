@@ -5,7 +5,7 @@ import json
 import urllib.error
 import urllib.request
 from uuid import uuid4
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from mcp.types import ToolAnnotations
@@ -89,3 +89,24 @@ def register_ui_bridge_tools(mcp, studio):
                      "tolerance_px": tolerance_px, "include_text": include_text, "offset": offset, "limit": limit}
         return await asyncio.to_thread(request, "call", {"windowId": window_id, "revision": revision,
                                                        "name": "ui_measure", "arguments": arguments})
+
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ui_frame_geometry(
+        window_id: str, revision: str,
+        kind: Literal["geometry", "rhythm", "interface", "camera", "cuts"] = "geometry",
+        start_ms: Annotated[int, Field(ge=0, le=7_200_000)] = 0,
+        end_ms: Annotated[int, Field(ge=1, le=7_200_000)] | None = None,
+        offset: Annotated[int, Field(ge=0, le=9_007_199_254_740_991)] = 0,
+        limit: Annotated[int, Field(ge=1, le=5)] = 5,
+    ) -> dict:
+        """Read sampled frame geometry, interface blocks, rhythm, camera roll or cuts from a live Studio report.
+
+        Times are source milliseconds. The tool does not start analysis, open files, or change playback.
+        Use ui_inspect to refresh the revision after a context change. Saved graphs are a separate data source.
+        """
+        arguments = {"kind": kind, "start_ms": start_ms, "offset": offset, "limit": limit}
+        if end_ms is not None:
+            arguments["end_ms"] = end_ms
+        return await asyncio.to_thread(request, "call", {"windowId": window_id, "revision": revision,
+                                                       "name": "ui_frame_geometry", "arguments": arguments})

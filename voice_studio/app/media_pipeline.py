@@ -1,5 +1,6 @@
 """Reuse the graph's bounded source pipeline for long uploads instead of truncating audio."""
 
+from contextlib import ExitStack
 from pathlib import Path
 
 from voice_paths import ensure_temporary_root, workspace_temp
@@ -13,16 +14,76 @@ from voice_studio.speech.recognition import SMALL_MODEL, ready, resolve_whisper_
 
 
 def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit=ignore_progress,
-                               publish=None, publish_mosaic=None, **settings):
+                               publish=None, publish_mosaic=None, geometry=False, rhythm=False, backtrack=False, **settings):
     """Keep short/live behavior; long files use the same window engine and cache as MCP."""
     source = Path(source)
     if allow_empty:
         return transcribe_media(root, language, source, allow_empty=True, emit=emit, publish=publish, **settings)
     with stage(emit, "source-probe"):
         metadata = probe_source(source)
-    if metadata['durationMs'] <= MAX_MEDIA_SECONDS * 1000:
-        return transcribe_media(root, language, source, emit=emit, publish=publish,
-                                publish_mosaic=publish_mosaic, **settings)
+    is_video = metadata.get('kind') == 'video'
+    with_geometry = (geometry or rhythm) and is_video
+    with_backtrack = backtrack and is_video
+    if metadata['durationMs'] <= MAX_MEDIA_SECONDS * 1000 and (
+        not (with_geometry or with_backtrack) or metadata['hasAudio']
+    ):
+        report = transcribe_media(root, language, source, emit=emit, publish=publish,
+                                  publish_mosaic=publish_mosaic, **settings)
+    else:
+        report = transcribe_bounded_media(root, language, source, metadata, emit, publish, settings)
+    if with_geometry:
+        add_geometry_layers(source, metadata, report, geometry=geometry, rhythm=rhythm,
+                            emit=emit, publish=publish)
+    if with_backtrack:
+        from voice_studio.speech.media_transcript import FORMATS
+        from voice_studio.vision.track_clarity import refine_video_tracks
+
+        with stage(emit, "track-refinement") as outcome:
+            refinement = refine_video_tracks(source, FORMATS, metadata['durationMs'], report, emit=emit)
+            if refinement["status"] == "no-anchors":
+                outcome.update(state="skipped", reason="Нет опорных наблюдений в выбранных слоях.")
+            elif refinement["status"] == "unavailable":
+                outcome.update(state="failed", reason="Не удалось проверить ранние кадры.")
+            elif refinement["status"] == "partial":
+                outcome.update(state="partial", reason="Часть интервалов не удалось проверить.")
+            report["trackRefinement"] = refinement
+            if publish is not None:
+                publish("track-refinement", {"trackRefinement": refinement})
+    return report
+
+
+def add_geometry_layers(source, metadata, report, *, geometry, rhythm, emit, publish):
+    """Run the requested visual measurements once and attach their separate reports."""
+    from voice_studio.speech.media_transcript import FORMATS
+    from voice_studio.vision.geometry_track import measure_video_geometry
+    from voice_studio.vision.scene_object_motion import add_scene_object_motion
+
+    enabled = []
+    if geometry:
+        enabled.append(('geometry', 'frameGeometry'))
+    if rhythm:
+        enabled.append(('rhythm', 'visualRhythm'))
+    with ExitStack() as stack:
+        statuses = {name: stack.enter_context(stage(emit, name)) for name, _ in enabled}
+        video = next((stream for stream in metadata.get('streams', ()) if stream['kind'] == 'video'), {})
+        source_size = video.get('width'), video.get('height')
+        layers = measure_video_geometry(source, FORMATS, metadata['durationMs'], report,
+                                        geometry=geometry, rhythm=rhythm, emit=emit, source_size=source_size)
+        if geometry:
+            add_scene_object_motion(layers["frameGeometry"], report, source_size)
+        for name, field in enabled:
+            result = layers[field]
+            if result['status'] == 'unavailable':
+                statuses[name].update(state='failed', reason='Не удалось обработать кадры для этого слоя.')
+            elif result['status'] == 'partial':
+                statuses[name].update(state='partial', reason='Часть кадров не удалось обработать.')
+            if publish is not None:
+                publish(name, {field: result})
+    report.update(layers)
+
+
+def transcribe_bounded_media(root, language, source, metadata, emit, publish, settings):
+    """Use the window engine for long files and optional analysis of silent video."""
     if language is None:
         small_model = SMALL_MODEL if settings.get('quality') and ready(SMALL_MODEL) else None
         language = resolve_whisper_language(None, small_model, clip_languages=settings.get('clip_languages', False))

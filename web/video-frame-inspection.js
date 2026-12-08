@@ -1,15 +1,32 @@
 import {uiText} from "./i18n.js";
 import {mountEditorWindow} from "./editor-object-window.js";
 import {effectiveSpeaker} from "./speaker-label.js";
+import {rhythmLabel, sceneMotionLabel} from "./video-frame-details.js";
+import {paintRhythmDetails} from "./video-overlay.js";
+
+/** Outline the people that contributed to the count on the measured source frame. */
+function drawCountedPeople(context, width, height, people) {
+  context.save();
+  context.strokeStyle = "#69e0d9";
+  context.lineWidth = 1.5;
+  for (const person of people ?? []) {
+    if (!Array.isArray(person?.box) || person.box.length !== 4 || !person.box.every(Number.isFinite)) continue;
+    const [x, y, w, h] = person.box;
+    context.strokeRect(x * width, y * height, w * width, h * height);
+  }
+  context.restore();
+}
 
 /** Resolve multiple visible marks into explicit choices, with a pinned annotated frame. */
-export function mountFrameInspection(find, video, {paint, openObject, openProfile, getSourceDigest = () => null}) {
+export function mountFrameInspection(find, video, {paint, openObject, openProfile, getSourceDigest = () => null, countDepthSamples = () => null}) {
   const prefix = "media-frame-inspection";
   const panel = find(prefix);
   const heading = find(prefix + "-title");
   const time = find(prefix + "-time");
   const canvas = find(prefix + "-image");
   const items = find(prefix + "-items");
+  const depth = find(prefix + "-depth");
+  const depthStatus = find(prefix + "-depth-status");
   const background = find(prefix + "-background");
   const backgroundActions = find(prefix + "-background-actions");
   const backgroundToggle = find(prefix + "-background-toggle");
@@ -84,12 +101,22 @@ export function mountFrameInspection(find, video, {paint, openObject, openProfil
     const context = canvas.getContext("2d");
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
     paint(context, canvas.width, canvas.height, pending.timeMs);
+    if (pending.people) drawCountedPeople(context, canvas.width, canvas.height, pending.people);
+    if (pending.rhythms) paintRhythmDetails(context, pending.rhythms, canvas.width, canvas.height);
     canvas.hidden = !background.hidden;
     pending = undefined;
   }
 
   /** Display one measured entity directly, or open the frame window with all choices. */
   function open(kind, label, frame, trigger) {
+    // Count outlines belong to the actual sample, even when the live cursor is on a nearby frame.
+    const measuredPeople = kind === "body-count" ? frame.personSample : undefined;
+    if (measuredPeople && measuredPeople.timeMs !== frame.timeMs) {
+      frame = {...frame, timeMs: measuredPeople.timeMs, faces: []};
+    }
+    const measurementMs = kind === "rhythm" ? frame.rhythmTimeMs
+      : kind === "object-motion" ? frame.geometryTimeMs : undefined;
+    if (Number.isFinite(measurementMs)) frame = {...frame, timeMs: measurementMs};
     const choices = frameChoices(kind, frame, openObject, openProfile);
     if (choices.length === 1 && choices[0].action && kind !== "speech") {
       choices[0].action(trigger);
@@ -112,9 +139,16 @@ export function mountFrameInspection(find, video, {paint, openObject, openProfil
       return node;
     });
     items.replaceChildren(...rows);
+    depth.hidden = kind !== "shot";
+    if (!depth.hidden) {
+      const count = countDepthSamples(Math.round(frame.timeMs));
+      depthStatus.textContent = count === null
+        ? uiText("Замеры глубины недоступны") : uiText`Замеры глубины · ${count}`;
+    }
     canvas.hidden = true;
     canvas.width = canvas.height = 1;
-    pending = frame;
+    pending = {timeMs: frame.timeMs, people: measuredPeople?.people,
+      rhythms: kind === "rhythm" ? frame.rhythms : undefined};
     video.pause();
     if (Math.abs(video.currentTime - seconds) >= .008) video.currentTime = seconds;
     capture();
@@ -127,7 +161,27 @@ export function mountFrameInspection(find, video, {paint, openObject, openProfil
 }
 
 /** Dispatch the exact marks already drawn in the monitor; text remains plain DOM text. */
-export function frameChoices(kind, frame, openObject, openProfile) {
+function frameChoices(kind, frame, openObject, openProfile) {
+  if (kind === "refinement") {
+    return (frame.refinedTracks ?? []).map(track => {
+      const name = track.kind === "head" ? uiText`Лицо ${track.label}`
+        : track.kind === "person" ? uiText`Фигура ${track.label}` : track.label;
+      const proof = track.ocrVerification;
+      if (!proof?.confirmedAtMs?.length) return {text: name};
+      const at = (track.readingMs / 1000).toFixed(2);
+      return {text: name + " · " + uiText`прочитано на ${at} с · подтверждений: ${proof.confirmedAtMs.length}`};
+    });
+  }
+  if (kind === "rhythm") {
+    const patterns = (frame.rhythms ?? []).map((pattern, index) => ({
+      text: rhythmLabel(pattern, index) + (Number.isFinite(pattern.matchScore)
+        ? " · " + uiText`сходство фрагментов ${Math.round(pattern.matchScore * 100)}%` : ""),
+    }));
+    return [...patterns, {text: uiText("Точки отмечают центры похожих фрагментов, расположенных с близким шагом.")}];
+  }
+  if (kind === "object-motion") {
+    return (frame.objectMotion ?? []).slice(0, 3).map(row => ({text: sceneMotionLabel(row)}));
+  }
   if (kind === "object" || kind === "interface") {
     return ((kind === "object" ? frame.objects : frame.panels) ?? []).map(row => ({
       text: uiText(row.panelType ?? row.label), action: trigger => openObject(row, kind, frame, trigger),

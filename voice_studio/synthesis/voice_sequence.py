@@ -10,9 +10,10 @@ import sys
 import wave
 
 from voice_studio.audio.speech_intonation import measure_intonation
+from voice_studio.audio.voice_character import FRAME_SAMPLES
 from voice_studio.speech.speaker_review import extract_embeddings
 from voice_studio.synthesis.prosody_alignment import RATE, read_pcm, write_pcm
-from voice_studio.synthesis.reference_enrollment import FRAME_MS, FRAME_SAMPLES, best_window, mean_embedding
+from voice_studio.synthesis.reference_enrollment import best_window, mean_embedding
 from voice_studio.synthesis.speech_metrics import word_error_rate
 
 TAKES = 2
@@ -99,7 +100,7 @@ def choose_sequence(groups, anchor):
     return selected[::-1], cost
 
 
-def measure_candidates(phrases, folder, render, recognize):
+def measure_candidates(phrases, folder, render, recognize, *, language=None):
     """Generate independent takes and keep the most faithful recognized wording per phrase."""
     groups = []
     for index, (text, _) in enumerate(phrases):
@@ -108,7 +109,7 @@ def measure_candidates(phrases, folder, render, recognize):
             path = folder / f"sequence-{index}-{number}.wav"
             try:
                 render(text, path, index, number)
-                wer = word_error_rate(text, recognize(path))
+                wer = word_error_rate(text, recognize(path), language=language)
                 if wer is None or wer > MAX_WER:
                     continue
                 pcm = read_pcm(path)
@@ -185,11 +186,11 @@ def assemble_sequence(selected, pauses, output, anchor):
     return report
 
 
-def render_voice_sequence(phrases, reference, folder, render, recognize):
+def render_voice_sequence(phrases, reference, folder, render, recognize, *, language=None):
     """Produce the reviewed optional variant with a bounded candidate grid."""
     if not 2 <= len(phrases) <= MAX_PHRASES:
         raise ValueError("Для подбора фраз введи от двух до четырёх предложений.")
-    groups = measure_candidates(phrases, folder, render, recognize)
+    groups = measure_candidates(phrases, folder, render, recognize, language=language)
     groups, anchor = fill_embeddings(reference, groups, folder)
     selected, cost = choose_sequence(groups, anchor)
     output = folder / "voice-sequence.wav"

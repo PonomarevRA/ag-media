@@ -1,9 +1,10 @@
 """Check native frame coverage independently of installed model weights."""
 
+from importlib.util import find_spec
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from voice_studio.builtin_mods.catalog import manifests
@@ -86,6 +87,22 @@ class SceneSamplingTests(TestCase):
                                                            [[1, .1, .2, .3, .4, 1, 8]]]})
         self.assertEqual(rows[0]["faces"], [[.1, .2, .3, .4]])
         self.assertEqual(rows[1]["faces"], [])
+
+    @skipUnless(find_spec("cv2") and find_spec("numpy"), "requires optional vision runtime")
+    def test_ocr_cooldown_skips_pixel_work_before_the_signature(self):
+        """Earlier evidence in the same shot blocks crop reads at either cooldown."""
+        from voice_studio.vision.scene_ocr import BOTTOM, FULL
+        from voice_studio.vision.video_scene import ocr_jobs
+
+        for faces, region, phase, elapsed in (([], FULL, "early", 349),
+                                             ([[.1, .2, .4, .4]], BOTTOM, None, 1699)):
+            with self.subTest(region=region):
+                history = {(0, region): (0, object())}
+                sample = {"timeMs": elapsed, "faces": faces, "phase": phase, "shot": 0, "anchor": False}
+                with patch("voice_studio.vision.scene_ocr.pixel_view") as crop:
+                    self.assertEqual(ocr_jobs(None, Path("sample.jpg"), sample, history), [])
+                crop.assert_not_called()
+                self.assertEqual(history[0, region][0], 0)
 
     def test_scene_decodes_planned_native_frames_past_one_minute(self):
         def inspect_samples(script, arguments, imports, timeout):

@@ -12,9 +12,11 @@ from voice_studio.app.first_run import missing_tools, prepare_tools
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready, sherpa_ready
 from voice_studio.core.worker_process import worker_command
 from voice_studio.core.workspace_lock import workspace_lock
-from voice_studio.provision.assets import DUB_BACKGROUND, GIGAAM, LIGHT_ASD, MEDIAPIPE, SOUNDS, SPEAKERS, VISION, install_assets
+from voice_studio.provision.assets import (DEPTH_ANYTHING, DUB_BACKGROUND, GIGAAM, LIGHT_ASD,
+                                           MEDIAPIPE, SOUNDS, SPEAKERS, VISION, install_assets)
 from voice_studio.provision.runtime import install_runtime
 from voice_studio.speech.whisper_assets import install_base, whisper_base_model
+from voice_studio.vision.depth_anything import RUNTIME as DEPTH_RUNTIME
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ GROUPS = {
     "speakers": ModelGroup(SPEAKERS, "sherpa"),
     "sounds": ModelGroup(SOUNDS, "sherpa"),
     "vision": ModelGroup(VISION, "vision"),
+    "depth-anything": ModelGroup(DEPTH_ANYTHING, DEPTH_RUNTIME),
     "mediapipe": ModelGroup(MEDIAPIPE, "mediapipe"),
     "light-asd": ModelGroup(LIGHT_ASD, "light-asd"),
     "dub-background": ModelGroup(DUB_BACKGROUND, "dub-background"),
@@ -67,7 +70,7 @@ def group_ready(key, group):
     if key == "dub-background":
         from voice_studio.synthesis.dub_background import separator_ready
         return separator_ready() and all(asset.present() for asset in group.assets)
-    if key == "light-asd" and not group_ready("vision", GROUPS["vision"]):
+    if key in {"light-asd", "depth-anything"} and not group_ready("vision", GROUPS["vision"]):
         return False
     runtime = sherpa_ready() if group.runtime == "sherpa" else runtime_ready(group.runtime)
     if group.runtime == "vision" and not runtime:
@@ -96,7 +99,7 @@ def install_group(key, group, progress):
         install_base(lambda received, total: progress("weights", received, total))
         install_initial_background(progress)
         return
-    if key == "light-asd" and not group_ready("vision", GROUPS["vision"]):
+    if key in {"light-asd", "depth-anything"} and not group_ready("vision", GROUPS["vision"]):
         install_group("vision", GROUPS["vision"], progress)
     if group.runtime != "sherpa" or not sherpa_ready():
         progress("runtime")

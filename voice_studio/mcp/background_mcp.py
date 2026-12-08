@@ -81,7 +81,7 @@ def stage_mask(frame, folder, index):
 
 
 def prepare_background(output, file_path, start_ms, end_ms, reference, donors, mode, margin_px, expected_sha256,
-                       environment=()):
+                       environment=(), *, depth_assist=True):
     """Stage and publish a complete background bundle with pinned source identity."""
     frames = [reference, *donors]
     times = {frame.at_ms for frame in frames}
@@ -102,7 +102,8 @@ def prepare_background(output, file_path, start_ms, end_ms, reference, donors, m
         staging.mkdir(mode=0o700)
         specs = [stage_mask(frame, folder, index) for index, frame in enumerate(frames)]
         options = {"frames": specs, "endMs": end_ms, "width": 1280, "marginPx": margin_px, "mode": mode,
-                   "environment": stage_environment(environment, folder, reference.at_ms)}
+                   "environment": stage_environment(environment, folder, reference.at_ms),
+                   "depthAssist": depth_assist}
         try:
             result = run_worker("voice_studio.vision.background_scene",
                                 [source["path"], folder, staging, json.dumps(options)], [VISION], timeout=90)
@@ -116,6 +117,8 @@ def prepare_background(output, file_path, start_ms, end_ms, reference, donors, m
                        "mapLegend": {"removalMask": "255 = removed region",
                                      "refinementMask": "255 = spatial fill or strong donor seam",
                                      "visibleDonorCount": "pixel value = eligible frame count",
+                                     **({"relativeDepth": "16-bit relative proximity of the original frame, brighter is nearer"}
+                                        if "relativeDepth" in result["artifacts"] else {}),
                                      "donorIndex": "0 = not transferred, 1–12 = donors[].index, "
                                                    "13–16 = environmentProfile.surfaces[].donorIndex"}})
         manifest = staging / "manifest.json"
@@ -136,7 +139,8 @@ def register_background(mcp, output):
                                        reference: FrameMask, donors: list[FrameMask],
                                        mode: Literal["temporal", "texture"] = "texture",
                                        margin_px: StrictInt = 6, expected_sha256: str | None = None,
-                                       environment: list[EnvironmentDonor] | None = None) -> dict:
+                                       environment: list[EnvironmentDonor] | None = None,
+                                       depth_assist: bool = True) -> dict:
         """Prepare one background from a local shot and optional nearby donor frames.
         The shot is a half-open source-clock interval. Each frame uses one foreground
         input: normalized boxes, a full-frame PNG with white foreground, or clear=true
@@ -145,12 +149,15 @@ def register_background(mcp, output):
         native PTS in the manifest. Send the plate, original and refinement mask to
         an inpainting model for optional local refinement. Temporal mode uses a
         smooth fallback; texture mode reuses visible texture in the remaining gaps.
+        When installed, relative depth guides texture selection and is exported as
+        a 16-bit PNG of the original frame. Set depth_assist=false for comparison.
         To reuse a road, wall or other static surface across cuts, pass up to four
         environment observations with a stable surface_id and matching normalized
         polygons in the source and target. Only geometry verified on visible anchors
         may transfer. The manifest records every attempted match and its evidence.
         """
         return await lane.run(prepare_background, output, file_path, start_ms, end_ms,
-                              reference, donors, mode, margin_px, expected_sha256, environment or ())
+                              reference, donors, mode, margin_px, expected_sha256, environment or (),
+                              depth_assist=depth_assist)
 
     return lane

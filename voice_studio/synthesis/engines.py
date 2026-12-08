@@ -12,6 +12,8 @@ import wave
 
 import msgpack
 
+from voice_studio.core.analysis_cancel import run_analysis_process
+
 from voice_studio.core.worker_process import worker_command
 from voice_studio.synthesis import commercial_voice
 
@@ -112,7 +114,7 @@ def availability(demo, language, checkpoint=None):
 
 def ffmpeg(args, timeout=90, cwd=None):
     """Run FFmpeg with bounded execution and actionable failures."""
-    result = subprocess.run(
+    result = run_analysis_process(
         ["ffmpeg", "-nostdin", "-v", "error", "-y", *args],
         capture_output=True, timeout=timeout, cwd=cwd,
     )

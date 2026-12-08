@@ -25,6 +25,10 @@ def generation_options(model, job):
         options["ref_text"] = job["references"][0]["text"] if mode == "source" else None
     elif mode == "neutral":
         options["cfg_weight"] = 0.0
+    if "speechSampling" in job:
+        if model != "qwen" or job["speechSampling"] != "stable":
+            raise ValueError("Stable speech sampling is available for Qwen.")
+        options.update(temperature=.72, top_p=.94)
     if "maxTokens" in job:
         maximum = job["maxTokens"]
         if type(maximum) is not int or not 32 <= maximum <= 2048:

@@ -2,7 +2,7 @@
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
-from functools import partial
+from itertools import count
 import json
 from pathlib import Path
 import subprocess
@@ -64,69 +64,136 @@ def changed_regions(previous, current, threshold, *, adaptive=False, camera=None
     return regions
 
 
-def compare_frames(previous, current, threshold, *, adaptive=False, camera=None):
+def compare_frames(previous, current, threshold, *, adaptive=False, camera=None, scratch=None):
     """Measure a frame pair and indicate whether the result came from a fallback."""
     from voice_studio.vision.frame_change_motion import adaptive_quiet_pixels, quiet_pixels
 
-    quiet = quiet_pixels(previous, current, threshold)
-    regions = regions_from_mask(quiet)
+    difference = scratch.difference if scratch is not None else None
+    output = scratch.quiet if scratch is not None else None
+    quiet = quiet_pixels(previous, current, threshold, difference=difference, output=output)
+    regions = regions_from_mask(quiet, scratch=scratch)
     if regions:
         return regions, False
     if camera is not None:
         aligned = camera.quiet_mask(previous, current, threshold, quiet)
         if aligned is not quiet:
-            return regions_from_mask(aligned), True
+            return regions_from_mask(aligned, scratch=scratch), True
     if adaptive:
-        expanded = regions_from_mask(adaptive_quiet_pixels(previous, current, threshold))
+        expanded = regions_from_mask(adaptive_quiet_pixels(previous, current, threshold), scratch=scratch)
         if expanded:
             return expanded, True
     return regions, False
 
 
-def regions_from_mask(quiet):
+class FrameChangeScratch:
+    """Reuse raster and tile outputs for one worker scan and its component extraction."""
+
+    def __init__(self):
+        """Allocate fixed storage for the scan raster and its largest component."""
+        import numpy as np
+
+        self.difference = np.empty((SIDE, SIDE, 3), dtype=np.uint8)
+        self.quiet = np.empty((SIDE, SIDE), dtype=np.uint8)
+        self.changed = np.empty_like(self.quiet)
+        self.tile_pixels = SIDE // TILE
+        shape = (self.tile_pixels, self.tile_pixels)
+        self.tile_view = self.changed.reshape(self.tile_pixels, TILE, self.tile_pixels, TILE)
+        self.tile_sums = np.empty(shape, dtype=np.uint16)
+        self.activity = np.empty(shape, dtype=np.uint8)
+        self.labels = np.empty(shape, dtype=np.int32)
+        self.component_tiles = np.empty(self.tile_pixels ** 2, dtype=np.uint8)
+        self.component_pixels = np.empty(SIDE * SIDE, dtype=np.uint8)
+
+    def components(self, quiet):
+        """Yield exact pixel boxes and counts for connected changed tiles."""
+        import cv2
+        import numpy as np
+
+        cv2.inRange(quiet, 0, 0, dst=self.changed)
+        # A complete 16×16 tile of changed pixels sums to 65,280.
+        np.sum(self.tile_view, axis=(1, 3), dtype=np.uint16, out=self.tile_sums)
+        cv2.inRange(self.tile_sums, 5 * 255, 65_535, dst=self.activity)
+        if not cv2.countNonZero(self.activity):
+            return
+        _, _, stats, _ = cv2.connectedComponentsWithStats(self.activity, labels=self.labels, connectivity=8)
+        for label, (left, top, width, height, _) in enumerate(stats[1:], start=1):
+            x, y = int(left) * TILE, int(top) * TILE
+            columns, rows = int(width) * TILE, int(height) * TILE
+            selected = self.component_tiles[:width * height].reshape(height, width)
+            area = self.component_pixels[:columns * rows].reshape(rows, columns)
+            cv2.inRange(self.labels[top:top + height, left:left + width], label, label, dst=selected)
+            cv2.resize(selected, (columns, rows), dst=area, interpolation=cv2.INTER_NEAREST)
+            cv2.bitwise_and(self.changed[y:y + rows, x:x + columns], area, dst=area)
+            changed = cv2.countNonZero(area)
+            if changed:
+                dx, dy, w, h = cv2.boundingRect(area)
+                yield x + dx, y + dy, w, h, changed
+
+
+def regions_from_mask(quiet, *, scratch=None):
     """Merge neighboring changed cells and return tight normalized pixel bounds."""
     import cv2
-    import numpy as np
 
     changed = SIDE * SIDE - cv2.countNonZero(quiet)
     if changed >= SIDE * SIDE * GLOBAL_FRACTION:
         return None
     if changed < 5:
         return []
-    mask = quiet == 0
-    tiles = mask.reshape(SIDE // TILE, TILE, SIDE // TILE, TILE).sum(axis=(1, 3))
-    active = (tiles >= 5).astype("uint8")
-    if not active.any():
-        return []
-    _, labels, stats, _ = cv2.connectedComponentsWithStats(active, connectivity=8)
+    if scratch is None:
+        scratch = FrameChangeScratch()
     regions = []
-    for label, (left, top, width, height, _) in enumerate(stats[1:], start=1):
-        x, y = left * TILE, top * TILE
-        pixels = mask[y:y + height * TILE, x:x + width * TILE]
-        component = labels[top:top + height, left:left + width] == label
-        area = pixels & component.repeat(TILE, axis=0).repeat(TILE, axis=1)
-        ys, xs = np.nonzero(area)
-        if not len(xs):
-            continue
-        x, y = int(x + xs.min()), int(y + ys.min())
-        w, h = int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)
+    for x, y, w, h, changed in scratch.components(quiet):
         if w * h > SIDE * SIDE * GLOBAL_FRACTION:
             continue
         regions.append({"box": [round(value / SIDE, 5) for value in (x, y, w, h)],
-                        "changedPixels": len(xs)})
+                        "changedPixels": changed})
     regions.sort(key=lambda item: -item["changedPixels"])
     return regions[:MAX_REGIONS]
+
+
+def _read_frame(stream, target):
+    """Fill one RGB buffer, accepting EOF only between complete frames."""
+    offset = stream.readinto(target)
+    if not offset:
+        return False
+    while offset < len(target):
+        received = stream.readinto(target[offset:])
+        if not received:
+            raise ValueError("Incomplete video pixel frame")
+        offset += received
+    return True
+
+
+def _rgb_frames(stream):
+    """Lease an RGB raster through adjacent comparison and its graphic history window."""
+    import numpy as np
+
+    from voice_studio.vision.frame_graphics import HISTORY_SIZE, SAMPLE_STEP
+
+    # The incoming graphic sample is compared with all eight retained samples.
+    # An extra slot keeps its write separate from the oldest live sample.
+    sample_slots = HISTORY_SIZE + 1
+    rasters = np.empty((sample_slots + 2, SIDE, SIDE, 3), dtype=np.uint8)
+    slots = tuple((raster, memoryview(raster).cast("B")) for raster in rasters)
+    for ordinal in count():
+        if ordinal % SAMPLE_STEP:
+            index = sample_slots + ordinal % 2
+        else:
+            index = (ordinal // SAMPLE_STEP) % sample_slots
+        raster, target = slots[index]
+        if not _read_frame(stream, target):
+            return
+        yield raster
 
 
 def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, event_sampling=False,
                 reference=None, adjacent_samples=None):
     """Compare consecutive frames and retain a small, time-distributed set per source second.
 
-    Read FFmpeg's clock in a separate pass after decoding; the worker retains no
-    video frames beyond the adjacent pair. Compact accumulated candidates if
-    a long or high-rate input reaches the fixed pending metadata budget.
+    Read FFmpeg's clock in a separate pass after decoding. Full frames stay
+    inside the bounded raster pool for adjacent pairs and graphic history.
+    Compact pending candidates on long inputs when the metadata budget fills.
     """
-    import numpy as np
     from voice_studio.vision.frame_change_events import pixel_signatures
     if reference is not None:
         from voice_studio.vision.frame_change_reference import mark_reference_regions, merge_reference_regions
@@ -136,15 +203,12 @@ def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, ev
     previous = None
     wide = 0
     frame_count = dropped = 0
-    stride = SIDE * SIDE * 3
-    for raw in iter(partial(process.stdout.read, stride), b""):
-        if len(raw) != stride:
-            raise ValueError("Incomplete video pixel frame")
-        current = np.frombuffer(raw, dtype="uint8").reshape(SIDE, SIDE, 3)
+    scratch = FrameChangeScratch()
+    for current in _rgb_frames(process.stdout):
         graphics.observe(current, frame_count)
         if previous is not None:
             regions, is_supplemental = compare_frames(
-                previous, current, threshold, adaptive=adaptive, camera=camera,
+                previous, current, threshold, adaptive=adaptive, camera=camera, scratch=scratch,
             )
             if adjacent_samples is not None and regions and not is_supplemental:
                 adjacent_samples.append((frame_count, regions))
@@ -152,7 +216,7 @@ def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, ev
                     del adjacent_samples[1::2]
             if reference is not None:
                 mask = reference.observe(previous, current, broad=regions is None)
-                stable = regions_from_mask(mask) if mask is not None else None
+                stable = regions_from_mask(mask, scratch=scratch) if mask is not None else None
                 if stable:
                     mark_reference_regions(current, stable)
                     regions = merge_reference_regions(regions, stable, MAX_REGIONS)

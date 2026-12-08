@@ -39,6 +39,29 @@ class PersonFacePilotTests(TestCase):
         heads = [(0, 0, .5, .5), (.1, 0, .6, .5)]
         self.assertEqual(len(unmatched_heads(heads, [[22, 20, 10, 10]], (100, 100))), 1)
 
+    def test_crowd_counts_new_tile_people_without_changing_face_recovery_regions(self):
+        import numpy as np
+        from voice_studio.vision.person_face_pilot import PersonFacePilot, head_region
+
+        strong = {"label": "person", "score": .9, "box": [.1, .1, .25, .6]}
+        far = {"label": "person", "score": .51, "box": [.62, .2, .04, .12]}
+        proposals = [strong, *[{"label": "person", "score": .34, "box": [.4 + index * .05, .2, .03, .1]}
+                              for index in range(4)]]
+        with patch("voice_studio.vision.person_face_pilot.ObjectDetector") as detector:
+            engine = detector.return_value
+            engine.detect_view.side_effect = [proposals, [strong]]
+            engine.detect_region.return_value = [strong, far]
+            pilot = PersonFacePilot("source.mp4", "mov", 0, "nanodet", "yunet", count_only=True)
+            image = np.zeros((360, 640, 3), np.uint8)
+            crowd = pilot.sample_people(SimpleNamespace(number=0, color=image))
+            self.assertEqual(crowd["people"], [strong, far])
+            self.assertEqual(crowd["count"], 2)
+            self.assertEqual(pilot.regions, [head_region(strong["box"])])
+            simple = pilot.sample_people(SimpleNamespace(number=25, color=image))
+            self.assertEqual(simple["people"], [strong])
+        self.assertEqual(engine.detect_region.call_count, 6)
+        self.assertTrue(all(call.kwargs["people"] for call in engine.detect_region.call_args_list))
+
     def test_nested_face_boxes_are_duplicates_only_when_centers_agree(self):
         from voice_studio.vision.person_face_pilot import duplicate_face
 

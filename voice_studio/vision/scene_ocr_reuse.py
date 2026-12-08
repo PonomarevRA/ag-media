@@ -56,6 +56,8 @@ class SceneOCRWork:
         self.reserve = reserve
         self.requested = self.dispatched = self.reused = self.dropped = self.batches = 0
         self.engine_calls = self.normal_dispatched = 0
+        self.adaptive_crops = 0
+        self.normal_adaptive_crops = 0
         self.ocr_seconds = 0.0
         self.cache = OrderedDict()
         self._targeted = False
@@ -85,10 +87,19 @@ class SceneOCRWork:
         """Allow baseline work within its share and targeted work within the total."""
         if self.limit is None:
             return count
-        remaining = self.limit - self.dispatched
+        remaining = self.limit - self.dispatched - self.adaptive_crops
         if not self._targeted:
-            remaining = min(remaining, self.limit - self.reserve - self.normal_dispatched)
+            remaining = min(remaining, self.limit - self.reserve - self.normal_dispatched - self.normal_adaptive_crops)
         return max(0, min(count, remaining))
+
+    def reserve_adaptive(self, count):
+        """Charge corrected crops to the same global and targeted limits as originals."""
+        with self._lock:
+            admitted = self.available(count)
+            self.adaptive_crops += admitted
+            if not self._targeted:
+                self.normal_adaptive_crops += admitted
+            return admitted
 
     def engine_started(self):
         """Count backend launches, including Tesseract repairs in pool threads."""
@@ -182,4 +193,5 @@ class SceneOCRWork:
         """Return measured OCR work without leaking crop content or file paths."""
         return {"requested": self.requested, "dispatched": self.dispatched, "reused": self.reused,
                 "dropped": self.dropped, "batches": self.batches, "engineCalls": self.engine_calls,
-                "ocrMs": round(self.ocr_seconds * 1000), "cacheEntries": len(self.cache)}
+                "ocrMs": round(self.ocr_seconds * 1000), "cacheEntries": len(self.cache),
+                **({"adaptiveCrops": self.adaptive_crops} if self.adaptive_crops else {})}

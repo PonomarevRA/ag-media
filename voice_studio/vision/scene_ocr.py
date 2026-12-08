@@ -21,6 +21,7 @@ from voice_studio.core.media_resources import stage_threads
 from voice_studio.vision.scene_objects import iou
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.vision.scene_ocr_reuse import ACTIVE_SCENE_OCR, scene_ocr_scope
+from voice_studio.vision.recognition_input_policy import adaptive_inputs_enabled
 
 from voice_paths import RUNTIME_DIR, ensure_temporary_root, model_path
 
@@ -107,20 +108,23 @@ def vision_binary(*, compile_missing=True):
 def merge_lines(lines, *, line_limit=24, keep_numbers=False):
     """Keep reliable text and remove repeated reads of the same line across tiles."""
     kept = []
-    for line in sorted(lines, key=lambda row: -row["score"]):
+    for line in sorted(lines, key=lambda row: (bool(row.get("adaptiveRead")), -row["score"])):
         text = line["text"].strip()
         numeric = re.fullmatch(r"[+−-]?\d+(?:[.,:]\d+)*(?:\s*[°%])?", text) is not None
         minimum = 1 if keep_numbers and numeric else 3
         if sum(char.isalnum() for char in text) < minimum or (not keep_numbers and text.isdecimal()) or line["score"] < .49:
             continue
-        if any(text.casefold() == row["text"].casefold() and iou(line["box"], row["box"]) >= .35
-               for row in kept):
+        if any(iou(line["box"], row["box"]) >= .35 and
+               (line.get("adaptiveRead") or text.casefold() == row["text"].casefold()) for row in kept):
             continue
-        kept.append({"text": text[:160], "box": line["box"]})
+        result = {"text": text[:160], "box": line["box"]}
+        if line.get("adaptiveRead"):
+            result["recognitionInput"] = "adaptive"
+        kept.append(result)
     return sorted(kept[:line_limit], key=lambda row: (row["box"][1], row["box"][0]))
 
 
-def vision_batches(binary, jobs, workers):
+def vision_batches(binary, jobs, workers, *, timeout=40):
     """Run one native batch, or two independent batches when explicitly enabled."""
     paths = [str(job[1]) for job in jobs]
     scope = ACTIVE_SCENE_OCR.get()
@@ -131,7 +135,7 @@ def vision_batches(binary, jobs, workers):
             if scope is not None:
                 scope.engine_started()
             raw = subprocess.check_output([str(binary)], input=json.dumps(items), text=True,
-                                          stderr=subprocess.DEVNULL, timeout=40)
+                                          stderr=subprocess.DEVNULL, timeout=timeout)
             result = json.loads(raw)
             if isinstance(result, list) and len(result) == len(items):
                 return result
@@ -147,7 +151,7 @@ def vision_batches(binary, jobs, workers):
     return first + second
 
 
-def read_batches(jobs, *, page_mode, compile_vision, backend):
+def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=False):
     """Read crop-relative geometry with native OCR and bounded Tesseract repair."""
     scope = ACTIVE_SCENE_OCR.get()
     cores = stage_threads(os.cpu_count() or 1)
@@ -161,7 +165,8 @@ def read_batches(jobs, *, page_mode, compile_vision, backend):
     try:
         binary = None if backend == 'tesseract' else vision_binary(compile_missing=compile_vision or not fallback_ready)
         if binary:
-            batches = vision_batches(binary, jobs, vision_workers)
+            options = {"timeout": 6} if adaptive_retry else {}
+            batches = vision_batches(binary, jobs, vision_workers, **options)
             stages["apple-vision"] = "partial" if None in batches else "ok"
     except (OSError, ValueError, subprocess.SubprocessError):
         stages["apple-vision"] = "partial"
@@ -173,7 +178,7 @@ def read_batches(jobs, *, page_mode, compile_vision, backend):
     if not fallback_ready:
         return batches, {**stages, "tesseract": "unavailable"}
 
-    deadline = monotonic() + 36
+    deadline = monotonic() + (6 if adaptive_retry else 36)
 
     def read(job):
         """Keep individual crop failures from discarding other readings."""
@@ -218,14 +223,33 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
     if not jobs:
         return {}, {}
     scope = ACTIVE_SCENE_OCR.get()
-    if scope is None:
-        batches, statuses = read_batches(jobs, page_mode=page_mode, compile_vision=compile_vision, backend=backend)
-    else:
-        def read(selected):
-            """Dispatch only the crops that need an actual recognition attempt."""
-            return read_batches(selected, page_mode=page_mode, compile_vision=compile_vision, backend=backend)
 
-        options = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"))
+    def native(selected):
+        """Use the existing engine settings on either original or corrected inputs."""
+        return read_batches(selected, page_mode=page_mode, compile_vision=compile_vision, backend=backend)
+
+    def corrected(selected):
+        """Give the optional pass a shorter engine deadline than the primary read."""
+        return read_batches(selected, page_mode=page_mode, compile_vision=False, backend=backend, adaptive_retry=True)
+
+    use_adaptive = adaptive_inputs_enabled() and backend is None
+
+    def read(selected):
+        """Retry failed or empty crops without replacing established OCR evidence."""
+        batches, statuses = native(selected)
+        if use_adaptive and any(state in {"ok", "partial"} for state in statuses.values()):
+            from voice_studio.vision.recognition_ocr_retry import retry_empty_ocr
+
+            try:
+                batches = retry_empty_ocr(selected, batches, corrected, scope)
+            except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+                pass
+        return batches, statuses
+
+    if scope is None:
+        batches, statuses = read(jobs)
+    else:
+        options = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"), use_adaptive)
         batches, statuses = scope.read_native(jobs, read, options)
     return collect_lines(jobs, batches, line_limit=line_limit, keep_numbers=keep_numbers), statuses
 

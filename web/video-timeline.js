@@ -10,6 +10,8 @@ import {
 import {mountObjectAppearanceTimeline} from "./video-object-appearance-timeline.js";
 import {attachStudioIcon} from "./studio-icons.js";
 import {timelineIntervalLookup} from "./timeline-intervals.js";
+import {mountTimelineWaveform, waveformWindows} from "./timeline-waveform.js";
+import {depthPairLabels} from "./video-frame-details.js";
 export {timelineIntervalLookup} from "./timeline-intervals.js";
 
 const LEVELS = [.035, .065, .11, .19, .32];
@@ -127,6 +129,16 @@ const AUDIO_LANES = {
   intonation: "Интонация",
   background: "Фоновые звуки",
 };
+
+const TRACK_GROUPS = {
+  details: {label: "Движение и лица", icon: "motion", kinds: ["gaze", "expression", "camera-motion", "person-motion"]},
+  sound: {label: "Слои звука", icon: "soundLayers", kinds: Object.keys(AUDIO_LANES)},
+  objects: {label: "Предметы", icon: "objectLayers", kinds: ["objects"]},
+};
+
+function trackGroup(kind) {
+  return Object.keys(TRACK_GROUPS).find(key => TRACK_GROUPS[key].kinds.includes(kind));
+}
 const AUDIO_LABELS = {
   music: "Музыка", rising: "Восходящая", falling: "Нисходящая", steady: "Ровная",
   "rise-fall": "Подъём и спад", "fall-rise": "Спад и подъём",
@@ -208,6 +220,41 @@ function motionLanes(scene, editor, faces, duration) {
   return {camera, bySpeaker, unbound: [...characters.values()].filter(lane => lane.number === undefined)};
 }
 
+/** Project enabled depth reports into point samples on the source clock. Older reports have status only. */
+function depthLane(scene, duration) {
+  const report = scene?.depthAssist;
+  const windows = Array.isArray(report?.windows) ? report.windows : report ? [report] : [];
+  const active = windows.some(window => window?.enabled ??
+    ["ok", "partial", "not-needed", "failed"].includes(window?.status));
+  if (report && !active) return null;
+  const clips = [];
+  for (const frame of scene?.frames ?? []) {
+    const startMs = frame.timeMs;
+    if (!Number.isInteger(startMs) || startMs < 0 || startMs >= duration) continue;
+    const pairs = depthPairLabels(frame.depthPairs, true);
+    if (!frame.depthMeasured && !pairs.length) continue;
+    clips.push({startMs, endMs: startMs + 1, marker: "◆",
+      text: pairs[0] ?? uiText("Замер глубины"), description: pairs.slice(1).join(" · "),
+      details: pairs.join(" · ") || uiText("Порядок перекрытия не определён")});
+  }
+  if (!active && !clips.length) return null;
+  return {id: "depth", kind: "depth", label: uiText("Глубина"), clips};
+}
+
+/** Count measured frames in the same half-open plan used by the timeline. */
+export function countDepthSamplesInPlan(data, timeMs) {
+  const media = data?.videoEvidence?.editorTimeline;
+  const duration = Math.max(data?.durationMs ?? 0, media?.durationMs ?? 0);
+  const depth = depthLane(data?.sceneEvidence, duration);
+  if (!depth) return null;
+  const shots = timelineShots(data, media);
+  if (!shots.length || timeMs < shots[0].startMs || timeMs >= duration) return null;
+  const next = shots.findIndex(shot => shot.startMs > timeMs);
+  const start = shots[next < 0 ? shots.length - 1 : next - 1].startMs;
+  const end = next < 0 ? duration : shots[next].startMs;
+  return depth.clips.filter(sample => start <= sample.startMs && sample.startMs < end).length;
+}
+
 /** Build numbered lanes, keeping unattributed mixed speech off individual speaker tracks. */
 export function buildTimeline(data, evidence, gazes = new Map()) {
   const speechEnd = data.segments.reduce((end, cue) => Math.max(end, cue.endMs), 0);
@@ -236,7 +283,7 @@ export function buildTimeline(data, evidence, gazes = new Map()) {
   if (shots.length) {
     extras.push({id: "shots", label: uiText("Планы"), kind: "shots", clips: shots.map((shot, index) => ({
       ...shot, endMs: shots[index + 1]?.startMs ?? (shot.average ? duration : media?.durationMs || duration),
-      text: uiText`План ${index + 1}`,
+      text: uiText`План ${index + 1}`, shot: index + 1,
     })).filter(shot => shot.endMs > shot.startMs)});
   }
   const pauses = (data.dialoguePauses ?? []).map(pause => {
@@ -270,6 +317,8 @@ export function buildTimeline(data, evidence, gazes = new Map()) {
     lane.clips.push(cue);
   }
   const result = extras.filter(lane => lane.kind === "shots");
+  const depth = depthLane(data.sceneEvidence, duration);
+  if (depth) result.push(depth);
   const motion = motionLanes(data.sceneEvidence, media, faces, duration);
   const expressions = expressionLanes(evidence ?? data.videoEvidence, duration);
   if (motion.camera) result.push(motion.camera);
@@ -296,7 +345,7 @@ export function buildTimeline(data, evidence, gazes = new Map()) {
     Number.isInteger(id) && id > 0 && (!faces[id] || faces[id].basis === "visible-only"));
   result.push(...unboundExpressionGroups([...expressions, ...motion.unbound], media?.facePhotos, unboundFaces), ...extras.filter(lane => lane.kind !== "shots"),
     ...audioLanes(data.audioLayers, duration), ...objectLanes(data, duration));
-  return {duration, lanes: result};
+  return {duration, lanes: result, waveform: waveformWindows(data)};
 }
 
 function image(jpeg) {
@@ -310,6 +359,8 @@ function image(jpeg) {
 }
 
 const ICON_PATHS = {
+  soundLayers: "M3 11v2m4-6v10m5-13v16m5-13v10m4-6v2M4 21h16",
+  objectLayers: "m12 3 8 4.5L12 12 4 7.5 12 3Zm-8 8L12 16l8-4.5m-16 4L12 20l8-4.5",
   music: "M9 18V5l11-2v13M9 8l11-2M9 18a3 2 0 1 1-6 0 3 2 0 0 1 6 0Zm11-2a3 2 0 1 1-6 0 3 2 0 0 1 6 0Z",
   intonation: "M3 15c3 0 3-8 6-8s3 10 6 10 3-5 6-5M3 21h18",
   background: "M3 9v6m4-9v12m5-15v18m5-15v12m4-9v6",
@@ -354,6 +405,19 @@ function installTimelineLayerIcon(control, toggle, icon, label) {
   installTimelineIcon(control, icon, label);
   toggle.setAttribute("aria-label", label);
   control.prepend(toggle);
+}
+
+/** Add the Studio help icon to a track label and bind its explanatory popover. */
+function appendTrackHelp(trackLabel, label, popoverId) {
+  const info = document.createElement("button");
+  info.type = "button";
+  info.className = "editor-icon editor-compact-action editor-track-info";
+  info.setAttribute("aria-label", label);
+  info.dataset.icon = "info";
+  info.dataset.help = "";
+  info.setAttribute("popovertarget", popoverId);
+  trackLabel.append(info);
+  attachStudioIcon(info);
 }
 
 /** Keep a speaker's actions above the scrollable timeline and inside the viewport. */
@@ -813,7 +877,7 @@ function mountObjectPreview(find, video, seek, paintSnapshot, highlightProfile) 
 }
 
 /** Drive the preview from the scroll position and keep a fixed, labeled playhead. */
-export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
+export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onInspect) {
   const root = find("media-editor-timeline");
   const scroll = find("media-editor-scroll");
   const sheet = find("media-editor-sheet");
@@ -860,6 +924,25 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
   const objectsCheckbox = find("media-editor-objects");
   const uiOnlyButton = find("media-editor-ui-only");
   const uiEmpty = find("media-editor-ui-empty");
+  const trackGroups = document.createElement("div");
+  trackGroups.className = "editor-track-groups";
+  const trackGroupButtons = new Map();
+  for (const [key, group] of Object.entries(TRACK_GROUPS)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "editor-track-group-button editor-compact-action";
+    installTimelineIcon(button, group.icon, uiText(group.label));
+    button.setAttribute("aria-expanded", "true");
+    button.onclick = () => {
+      const collapsed = root.toggleAttribute(`data-collapse-${key}`);
+      button.setAttribute("aria-expanded", String(!collapsed));
+      if (collapsed && key === "objects") objectPreview.clear();
+      paint(position, false);
+    };
+    trackGroups.append(button);
+    trackGroupButtons.set(key, button);
+  }
+  actions.closest(".editor-toolbar").append(trackGroups);
   const objectPreview = mountObjectPreview(find, video, drive, paintSnapshot, highlightObjectProfile);
   const expressionPreview = mountExpressionFramePreview(video);
   let expressionEvidence;
@@ -1016,9 +1099,12 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
   let edgeMarkers = new Set();
   let active = new Set();
   let selectedItem;
+  let inspectedTarget;
+  let inspectedItem;
   let ruler;
   let head;
   let needle;
+  let paintWaveform;
 
   const scale = () => fitMode ? fittedScale : zoomScale;
   const playable = () => !video.hidden && video.readyState > 0;
@@ -1048,6 +1134,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
     const left = `${labelWidth + lead + (fitMode ? position * scale() : offset)}px`;
     if (needle.style.left !== left) needle.style.left = left;
     centerVisibleMarkers(offset);
+    if (!uiOnly) paintWaveform?.(offset, trackWidth, lead, scale());
   }
 
   /** Move the cursor and update just the clips entering or leaving the playhead. */
@@ -1071,6 +1158,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
       && (lane.kind !== "expression" || showExpressions && !hiddenExpressions.has(expressionGroupKey(lane)))
       && (lane.kind !== "person-motion" || showMotion && !hiddenMotion.has(expressionGroupKey(lane)))
       && (lane.kind !== "objects" || objectsCheckbox.checked)
+      && !root.hasAttribute(`data-collapse-${trackGroup(lane.kind)}`)
       && audioControls.get(lane.kind)?.toggle.checked !== false));
     for (const item of active) if (!current.has(item)) item.button.removeAttribute("data-active");
     for (const item of current) if (!active.has(item)) item.button.dataset.active = "true";
@@ -1126,7 +1214,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
       const start = lead + clip.startMs * scale();
       const width = Math.max(fitMode ? 2 : 10, (clip.endMs - clip.startMs) * scale());
       button.style.left = `${start}px`;
-      button.style.width = `${width}px`;
+      button.style.width = `${lane.kind === "depth" ? 24 : width}px`;
       if (lane.kind === "gaze" || lane.kind === "expression" || lane.kind === "pause" || audioControls.has(lane.kind)) {
         const end = start + width;
         markerRanges.push([start, end, {marker, start, end}]);
@@ -1208,6 +1296,16 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
     ruler.addEventListener("click", event => {
       drive((event.clientX - ruler.getBoundingClientRect().left - lead) / scale());
     });
+    const waveformAfter = model.lanes.some(lane => lane.kind === "depth") ? "depth" : "shots";
+    let waveformBand;
+    paintWaveform = undefined;
+    if (model.waveform.length) {
+      waveformBand = row("waveform", uiText("Сигнал"));
+      appendTrackHelp(waveformBand.label, uiText("Что означает сигнал"), "media-waveform-help");
+      waveformBand.track.setAttribute("role", "img");
+      waveformBand.track.setAttribute("aria-label", uiText("Измеренные пики звука"));
+      paintWaveform = mountTimelineWaveform(waveformBand.track, model.waveform);
+    }
     const withGaze = new Set(model.lanes.filter(lane => lane.kind === "gaze").map(lane => lane.number));
     const expressionIds = new Map();
     for (const lane of model.lanes) {
@@ -1217,6 +1315,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
       expressionIds.get(key).push(`media-editor-${lane.id}`);
     }
     const motionIds = new Map();
+    const groupedRows = new Map();
     for (const lane of model.lanes) {
       if (lane.kind !== "person-motion") continue;
       const key = expressionGroupKey(lane);
@@ -1225,6 +1324,14 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
     }
     for (const lane of model.lanes) {
       const band = row(lane.kind);
+      if (waveformBand && lane.kind === waveformAfter) band.band.after(waveformBand.band);
+      const group = trackGroup(lane.kind);
+      if (group) {
+        band.band.id = `media-editor-lane-${lane.id}`;
+        band.band.dataset.trackGroup = group;
+        if (!groupedRows.has(group)) groupedRows.set(group, []);
+        groupedRows.get(group).push(band.band);
+      }
       band.track.setAttribute("role", "group");
       band.track.setAttribute("aria-label", lane.label);
       if (lane.kind === "speaker") {
@@ -1315,6 +1422,10 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
         band.band.hidden = !showMotion || hiddenMotion.has(key);
         band.label.textContent = uiText`Движение персонажа · лицо ${lane.faceId}`;
       }
+      if (lane.kind === "depth") {
+        if (!lane.clips.length) band.label.title = uiText("Нет замеров глубины");
+        appendTrackHelp(band.label, uiText("Что означает глубина"), "media-depth-help");
+      }
       if (lane.kind === "objects") {
         objectRows.push(band.band);
         band.band.toggleAttribute("data-interface-lane", lane.clips.some(timelineInterface));
@@ -1339,7 +1450,10 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
         button.setAttribute("aria-label", `${lane.label} · ${description}`);
         if (color) button.style.setProperty("--shot-color", color);
         const preview = image(clip.jpeg);
-        if (preview && lane.kind === "shots") button.append(preview);
+        if (preview && lane.kind === "shots") {
+          button.classList.add("editor-clip-filmstrip");
+          button.append(preview);
+        }
         const text = document.createElement("span");
         text.textContent = lane.kind === "gaze" ? gazeIcon(clip.direction) : clip.length ?? clip.marker ?? clip.text;
         if (lane.kind === "gaze") button.dataset.direction = clip.direction;
@@ -1374,28 +1488,16 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
         }
         button.append(text);
         const item = {button, clip, lane, marker: text};
-        button.onclick = () => {
-          if (lane.kind === "expression") {
-            objectPreview.clear();
-            selectedItem = item;
-            // A queued trackpad seek must not overwrite the selected expression frame.
-            queuedSeek = null;
-            cancelAnimationFrame(scrollSeek);
-            scrollSeek = 0;
-            paint(clip.startMs, true);
-            expressionPreview.open(clip, expressionEvidence, button);
-            return;
-          }
-          const object = lane.kind === "objects";
-          if (object) objectPreview.show(button, clip);
-          else objectPreview.clear();
-          selectedItem = item;
-          drive(clip.representative?.timeMs ?? clip.cutMs ?? clip.startMs);
-          if (object) objectPreview.capture();
-        };
+        button.onclick = () => selectTimelineClip(item);
         clips.push(item);
         band.track.append(button);
       }
+    }
+    for (const [key, button] of trackGroupButtons) {
+      const rows = groupedRows.get(key);
+      button.hidden = !rows?.length;
+      if (rows) button.setAttribute("aria-controls", rows.map(row => row.id).join(" "));
+      else button.removeAttribute("aria-controls");
     }
     objectsControl.hidden = !objectRows.length;
     updateUiFilter();
@@ -1424,6 +1526,91 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
     const group = ["speaker", "unknown", "overlap"].includes(lane.kind) ? "speech" : lane.id;
     const reference = lane.kind === "objects" ? clip.representative?.timeMs ?? clip.label : "";
     return JSON.stringify([group, clip.startMs, clip.endMs, reference]);
+  }
+
+  /** Match analysis intervals to the shared evidence selection. */
+  function inspectionKind({lane, clip}) {
+    switch (lane.kind) {
+      case "shots": return "shot";
+      case "depth": return "depth";
+      case "speaker": case "unknown": case "overlap": case "pause": return "speech";
+      case "objects": return timelineInterface(clip) ? "interface" : "object";
+      case "gaze": case "expression": case "expression-face": return "face";
+      case "person-motion": return "body";
+      default: return undefined;
+    }
+  }
+
+  /** Pin the chosen mark even while the playback cursor moves. */
+  function setInspection(target) {
+    inspectedTarget = target;
+    inspectedItem?.button.removeAttribute("data-inspected");
+    inspectedItem?.button.removeAttribute("aria-current");
+    inspectedItem = undefined;
+    if (!target) return;
+    if (target.timelineKey) {
+      inspectedItem = clips.find(item => clipKey(item) === target.timelineKey);
+    } else {
+      inspectedItem = clips.find(item => {
+        const {clip, lane} = item;
+        if (inspectionKind(item) !== target.kind) return false;
+        if (target.shot !== undefined && target.kind === "shot") return clip.shot === target.shot;
+        if (target.trackId != null && ![clip.id, clip.trackId, clip.representative?.trackId].includes(target.trackId)) return false;
+        if (target.faceId != null && ![lane.faceId, clip.faceId].includes(target.faceId)) return false;
+        return clip.startMs <= target.timeMs && target.timeMs < clip.endMs;
+      });
+    }
+    if (inspectedItem) {
+      inspectedItem.button.dataset.inspected = "true";
+      inspectedItem.button.setAttribute("aria-current", "true");
+    }
+  }
+
+  /** Open existing detail views using the inspector action as their focus return target. */
+  function openTimelineClip(item, trigger, time) {
+    const {lane, clip} = item;
+    if (lane.kind === "expression") {
+      objectPreview.clear();
+      expressionPreview.open(clip, expressionEvidence, trigger);
+      return;
+    }
+    if (lane.kind === "objects") {
+      objectPreview.show(trigger, clip);
+      drive(time);
+      objectPreview.capture();
+    }
+  }
+
+  /** Seek to the clip's representative frame and preserve the selected evidence. */
+  function selectTimelineClip(item) {
+    const {lane, clip, button} = item;
+    const kind = inspectionKind(item);
+    const timeMs = clip.representative?.timeMs ?? clip.cutMs ?? clip.startMs;
+    objectPreview.clear();
+    selectedItem = item;
+    const hasDetails = lane.kind === "objects" || lane.kind === "expression";
+    if (onInspect && kind && !hasDetails) {
+      drive(timeMs);
+      onInspect({kind, label: kind === "depth" ? lane.label : clip.text, timeMs, startMs: clip.startMs, endMs: clip.endMs,
+        shot: clip.shot, faceId: lane.faceId ?? clip.faceId,
+        trackId: clip.trackId ?? clip.representative?.trackId ?? (lane.kind === "objects" ? clip.id : undefined),
+        box: clip.representative?.box ?? clip.box, text: kind === "speech" ? clip.text : clip.details,
+        timelineKey: clipKey(item)}, button);
+      return;
+    }
+    if (lane.kind === "expression") {
+      // A queued trackpad seek must not overwrite an explicitly opened expression frame.
+      queuedSeek = null;
+      cancelAnimationFrame(scrollSeek);
+      scrollSeek = 0;
+      paint(timeMs, true);
+    } else if (lane.kind !== "objects") {
+      drive(timeMs);
+    }
+    if (hasDetails) {
+      setInspection({timelineKey: clipKey(item)});
+      openTimelineClip(item, button, timeMs);
+    }
   }
 
   /** Remember keyboard focus and object inspection before replacing timeline rows. */
@@ -1532,6 +1719,8 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
 
   return {
     inspectFrameObject,
+    setInspection,
+    seek: drive,
     setData(data, evidence, gazes = new Map(), preserveInteraction = false) {
       video.dataset.editorFrameStepMs = String(evidence?.timeline?.stepMs ?? data?.videoEvidence?.timeline?.stepMs ?? 40);
       expressionEvidence = evidence ?? data?.videoEvidence;
@@ -1539,7 +1728,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
       const interaction = preserveInteraction ? timelineInteraction() : null;
       if (!interaction) objectPreview.clear();
       const model = data && buildTimeline(data, evidence, gazes);
-      if (!model?.lanes.length) {
+      if (!model || !model.lanes.length && !model.waveform.length) {
         objectPreview.clear();
         root.hidden = true;
         showGaze = true;
@@ -1568,11 +1757,13 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
         scrollSeek = animation = 0;
         sheet.replaceChildren();
         clips = [];
+        paintWaveform = undefined;
         clipsAt = timelineIntervalLookup([]);
         markersAt = timelineIntervalLookup([]);
         edgeMarkers.clear();
         active.clear();
         selectedItem = undefined;
+        setInspection(null);
         selected.hidden = true;
         return;
       }
@@ -1582,6 +1773,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot) {
       selected.hidden = true;
       render(model);
       if (interaction) restoreTimelineInteraction(interaction);
+      setInspection(interaction ? inspectedTarget : null);
       layout();
       startAnimation();
     },

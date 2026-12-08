@@ -42,6 +42,12 @@ for a donor you have checked. Pass `expected_sha256` when reusing an existing
 analysis. The original frame, plate, removal mask, refinement mask and donor maps
 share the output geometry. The manifest records native PTS and map legends.
 
+When the optional Depth Anything V2 Small model is installed, texture mode uses
+relative proximity outside the removal mask to choose candidate texture patches.
+The manifest includes `depthAssist` and, after successful inference, a 16-bit
+`relativeDepth` PNG with brighter values nearer the camera. This map describes
+the original frame. Use `depth_assist: false` for a baseline from the same inputs.
+
 Use `environment` to pass up to four observations across cuts. Each observation
 has a stable `surface_id` such as `road-by-the-gate`, a `label`, the donor
 `frame`, and `source_polygon` and `target_polygon` in normalized coordinates.
@@ -49,6 +55,16 @@ The tool verifies geometry and photometric agreement before transfer. It
 exports the donor crop and its visibility mask even when registration fails.
 Use the resulting plate, `refinementMask`, and relevant surface references as
 inputs to an additional inpainting pass.
+
+## Human review of an open analysis
+
+Call `ui_review_state` for the active source and its review revision. Use that
+revision with `ui_review_note` and source times `startMs` and `endMs` to leave
+a session note. To stage transcript changes, read the current cues with
+`ui_transcript`. Send their times, full original text in `before`, and proposed
+text in `text` to `ui_review_propose`. Studio shows the whole batch for the user
+to approve or discard. For saved materials, application and undo each publish
+one revision. Notes and drafts belong to the open source session.
 
 ## Speech and screen evidence
 
@@ -85,6 +101,46 @@ request uses a conservative preset when no stable noise was measured.
 ```
 
 Omit targets and pairs to discover rendered IDs with limit/offset pagination. One request can address up to 32 distinct IDs and 32 pairs. The response reports viewport boxes in CSS pixels, including padding, borders, margins, text bounds, icon boxes, gaps, overlap and alignment. Partial, hidden and platform-rendered measurements are explicitly marked. Text bounds measure DOM layout. The same operation is available through WebMCP and ordinary stdio MCP.
+
+## Read geometry from an open Studio analysis
+
+Open the result of a video analysis in a connected Studio window. Enable the
+geometry or visual rhythm layer when running the analysis, depending on the
+evidence you need. In WebMCP call `ui_frame_geometry` directly. In ordinary MCP,
+get the window and revision with `ui_windows` and `ui_inspect` before calling
+the same tool:
+
+```json
+{"window_id":"...","revision":"...","kind":"geometry","start_ms":1000,"end_ms":5000,"limit":5}
+```
+
+Choose `geometry` for edges, corners, vanishing points, accepted guide links and
+candidate road, fence, wall, table and window surfaces. `guideLinks` only span a gap
+between two measured edges. Roads and fences can carry a visible `axis` and
+image-space `angleDeg`. Surface polygons can describe partial patches.
+A road or fence can also carry `textureDirections` with the observed interval,
+the local angle in image pixels and the number of bands that supported it.
+Missing successive bands end the observation. Fence evidence can come from
+rails and repeated uprights or from a rough wall with a visible grass boundary
+beside verified ruts. The `perspectiveFamilies` array keeps independently
+supported finite and parallel directions, with `scene-vertical` marked when the
+steep edges are well distributed across the frame. `confirmation` describes a match to a
+previous sample in the same shot. For a road, a confirmed `angleDeg` can blend
+the current direction with the registered previous observation. The measured
+polygon stays attached to the current frame.
+For local A/B/C runs, set `VOICE_FRAME_PERSPECTIVE` to `legacy`, `projective`,
+or the default `tracked`.
+Choose `rhythm` for repeated
+motifs, `interface` for visible block outlines, `camera` for apparent motion
+intervals, or `cuts` for measured shot starts. Follow `nextOffset` for another page
+in the same half-open source-time range. Coverage windows describe where
+sampling ran. Intervals between sampled frames may have no evidence. Coordinates
+are normalized to the source frame, including any letterboxing. Rhythm spacing
+is in source pixels and positive camera roll is clockwise in the image.
+Interface grid cells can include a `rhythm` observation with an axis,
+`stepPx` and the number of visible supporting positions. The box describes
+an observed element candidate with the same spatial evidence used by Studio.
+Reads use the open analysis report and require a connected Studio window.
 
 ## Canonical-only API
 

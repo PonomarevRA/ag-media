@@ -10,6 +10,7 @@ import wave
 from voice_studio.prosody.reference_script import GUIDES, spoken_words
 from voice_studio.prosody.reference_take_matching import find_takes, review_numbered_takes
 from voice_studio.synthesis.prosody_alignment import RATE, write_pcm
+from voice_studio.synthesis.speech_metrics import word_error_rate
 from voice_studio.synthesis.voice_sequence import Take, assemble_sequence, choose_sequence, measure_candidates
 
 
@@ -23,6 +24,12 @@ def whisper_fixture(words, *, clock=0):
 
 
 class VoiceSequenceTests(TestCase):
+    def test_word_score_treats_russian_numbers_as_their_spoken_forms(self):
+        """A display convention must not outweigh which date the model said."""
+        expected = "Двадцать первого мая принесу три билета."
+        self.assertEqual(word_error_rate(expected, "21 мая принесу 3 билета.", language="ru"), 0)
+        self.assertGreater(word_error_rate(expected, "22 мая принесу 3 билета.", language="ru"), 0)
+
     def test_number_is_optional_and_never_included_in_saved_bounds(self):
         first, second = [spoken_words(prompt.text) for prompt in GUIDES["ru"][:2]]
         data = whisper_fixture(["номер", "один", *first, *second])

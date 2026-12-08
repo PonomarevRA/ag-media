@@ -1,9 +1,10 @@
 """Extract local media audio and return segment timestamps and SRT subtitles."""
 
-from voice_studio.mod_runtime import analysis_run, current_snapshot, submit_with_context
+from voice_studio.mod_runtime import analysis_run, current_snapshot, is_replacement, submit_with_context
 from voice_studio.mods import ModError
 
 from array import array
+from contextlib import ExitStack
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -23,12 +24,13 @@ from voice_studio.speech.asr_context_graph import VERSION, corrections
 from voice_studio.speech.asr_recovery import recover_clip
 from voice_studio.audio.audio_scene import analyze_audio_scene, select_sound_classifier
 from voice_studio.audio.dialogue_pauses import measure_dialogue_pauses
+from voice_studio.audio.timeline_envelope import ENVELOPE_VERSION
 from voice_studio.synthesis.engines import ffmpeg
 from voice_studio.vision.person_layers import layer_plan, preview_people
 from voice_studio.vision.person_motion import measure_people_motion
 from voice_studio.speech.person_mentions import annotate_person_mentions
 from voice_studio.vision.face_speakers import bind_faces
-from voice_studio.core.media_resources import batch_media_job, pilot_resources, run_batch_stage
+from voice_studio.core.media_resources import batch_media_job, host_memory_mib, host_threads, pilot_resources, run_batch_stage
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES
 from voice_studio.speech.recognition import SMALL_MODEL, ready, recognize_file, recognize_result, resolve_whisper_language
 from voice_studio.speech.recognition import detect_whisper_language
@@ -40,7 +42,7 @@ from voice_studio.speech.speaker_review import review_speakers
 from voice_studio.speech.speech_overlap import audio_overlaps, clip_overlaps, mixed_label, visual_overlaps
 from voice_studio.vision.video_revolver import review_video
 from voice_studio.vision.scene_sampling import DEFAULT_OBJECT_SAMPLING
-from voice_studio.vision.video_scene import review_scene
+from voice_studio.vision.video_scene import prepare_scene_during_faces, review_scene
 from voice_studio.vision.shot_moodbook import build_moodbook
 from voice_studio.graph.media_graph_model import object_layers
 
@@ -141,7 +143,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                                   speakers=speakers, speaker_count=speaker_count)
     from voice_studio.graph.media_stage_cache import incremental_stages, usable_visual, usable_speech, usable_scene, scene_inputs
 
-    with temporary_directory() as folder, incremental_stages(root, source, revolver, selection) as cache:
+    with (temporary_directory() as folder, incremental_stages(root, source, revolver, selection) as cache,
+          ExitStack() as background):
         work = Path(folder)
         wav = work / "audio.wav"
         audio_start_ms = audio_offset(source)
@@ -181,8 +184,9 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                 # Scene-only analysis still needs a source clock for subsequent partial layers.
                 publish("base", {**result, "analysisStages": {"speech": speech_status}})
         speech_input = deepcopy(result)
+        prepared_scan = ignore_progress
         if not allow_empty:
-            detail = cache.run("audio", {"classifier": audio_classifier}, speech_input,
+            detail = cache.run("audio", {"classifier": audio_classifier, "envelope": ENVELOPE_VERSION}, speech_input,
                                lambda: run_batch_stage(analyze_audio_scene, prepared_audio(), result["segments"], audio_start_ms,
                                                            result.get("speechOverlaps", []), emit, audio_classifier),
                                lambda report: report.get("soundAnalysisStatus") in ("done", "too-short"), emit=emit)
@@ -193,11 +197,28 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
             from voice_studio.speech.speaker_pipeline import measure_speaker_review, usable_speaker_review
             from voice_studio.speech.speaker_review import REVIEW_VERSION as SPEAKER_REVIEW_VERSION
 
+            delay = scene_scan_delay(cache) if scene else 0
+
             def measure_visual():
                 """Checkpoint measured faces and activity before the independent identity check."""
+                stop_scan_timer = None
+
+                def visual_progress(event):
+                    """Start the timer when face analysis actually takes the video slot."""
+                    nonlocal stop_scan_timer, prepared_scan
+                    if (stop_scan_timer is None and event.get("stage") == "light-asd"
+                            and event.get("state") == "running"):
+                        stop_scan_timer, prepared_scan = background.enter_context(
+                            prepare_scene_during_faces(source, FORMATS, delay))
+                    emit(event)
+
                 visual_result = deepcopy(speech_input)
-                run_batch_stage(analyze_visual_track, source, prepared_audio(), audio_start_ms, visual_result,
-                                emit=emit, publish=publish, people_count=people_count)
+                try:
+                    run_batch_stage(analyze_visual_track, source, prepared_audio(), audio_start_ms, visual_result,
+                                    emit=visual_progress if delay else emit, publish=publish, people_count=people_count)
+                finally:
+                    if stop_scan_timer is not None:
+                        stop_scan_timer()
                 return visual_result
 
             visual_result = cache.run("visual", {"peopleCount": people_count, "speakers": speakers,
@@ -224,7 +245,7 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                     publish("visual", {key: result[key] for key in fields if key in result})
         scene_data = run_batch_stage(analyze_detail_layers, source, work, result.get("videoEvidence"), body=body, gaze=gaze,
                                            scene=scene, object_sampling=object_sampling, emit=emit, publish=publish,
-                                           publish_mosaic=publish_mosaic, cache=cache)
+                                           publish_mosaic=publish_mosaic, cache=cache, prepared_scan=prepared_scan)
         if scene_data is not None:
             if scene_data.get("status") == "ok":
                 evidence = result.get("videoEvidence") or {}
@@ -324,11 +345,28 @@ def attach_person_evidence(source, work, evidence, *, body, gaze, emit=ignore_pr
                 progress.update(state="partial" if layer.get("frames") else "skipped", reason=reason)
 
 
-def collect_scene(source, work, evidence, object_sampling, emit, publish_mosaic, publish_preview=ignore_progress):
+def scene_scan_delay(cache):
+    """Allow speculative scan work only for an eligible new scene pass."""
+    setting = os.getenv("VOICE_SCENE_SCAN_DELAY", "7")
+    if setting == "0" or os.getenv("VOICE_VIDEO_PARALLEL") == "0" or not cache.selection.runs("scene"):
+        return 0
+    if "scene" in cache.manifest["layers"] and "scene" not in cache.selection.forced:
+        return 0
+    resources = pilot_resources()
+    threads = resources.threads if resources is not None else host_threads()
+    memory = resources.memory_mib if resources is not None else host_memory_mib()
+    if threads < 8 or memory < 8192 or is_replacement("vision.scene-batch", "builtin.scene-batch"):
+        return 0
+    return int(setting) if setting in ("5", "6", "7", "8", "9", "10") else 7
+
+
+def collect_scene(source, work, evidence, object_sampling, emit, publish_mosaic, publish_preview=ignore_progress,
+                  prepared_scan=ignore_progress):
     """Measure one scene pass and forward its optional change geometry preview."""
     with stage(emit, "scene") as progress:
         result = review_scene(source, work, FORMATS, evidence, object_sampling=object_sampling,
-                              publish_mosaic=publish_mosaic, emit=emit, publish_preview=publish_preview)
+                              publish_mosaic=publish_mosaic, emit=emit, publish_preview=publish_preview,
+                              prepared_scan=prepared_scan)
         if result["status"] != "ok":
             progress["state"] = "failed" if result["status"] == "failed" else "skipped"
             if reason := result.get("reason"):
@@ -337,7 +375,7 @@ def collect_scene(source, work, evidence, object_sampling, emit, publish_mosaic,
 
 
 def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_sampling, emit, publish=None,
-                          publish_mosaic=None, cache=None):
+                          publish_mosaic=None, cache=None, prepared_scan=ignore_progress):
     """Run figure/gaze and progressive scene analysis from the computed face timeline."""
     people = body or gaze
     evidence = evidence or {}
@@ -372,8 +410,12 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
             publish("scene-preview", {"sceneEvidence": detail})
 
         def operation(mosaic):
-            callback = preview if publish is not None else ignore_progress
-            return collect_scene(source, work, view, object_sampling, notify, mosaic, callback)
+            options = {}
+            if publish is not None:
+                options["publish_preview"] = preview
+            if prepared_scan is not ignore_progress:
+                options["prepared_scan"] = prepared_scan
+            return collect_scene(source, work, view, object_sampling, notify, mosaic, **options)
 
         if cache is None:
             return operation(publish_mosaic)

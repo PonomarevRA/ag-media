@@ -3,9 +3,11 @@
 from collections import OrderedDict
 from contextlib import contextmanager
 from copy import deepcopy
-from threading import Lock
+from threading import Event, Lock
 from time import monotonic
 from uuid import uuid4
+
+from voice_studio.core.analysis_cancel import AnalysisCancelled
 
 
 RETRY_GROUP = {
@@ -39,6 +41,7 @@ class AnalysisRun:
         self.run_id = run_id or uuid4().hex
         self.kind = kind
         self.lock = Lock()
+        self.cancel_event = Event()
         self.started = None
         self.ended = None
         self.status = "queued"
@@ -107,6 +110,13 @@ class AnalysisRun:
         else:
             self.finish()
 
+    def request_cancel(self):
+        """Cancel an active run once without altering completed results."""
+        with self.lock:
+            if self.ended is None:
+                self.cancel_event.set()
+                self.status = "cancelling"
+
     def set_layers(self, layers):
         """Attach the selective-run manifest while retaining separate worker outcomes."""
         if layers:
@@ -120,13 +130,14 @@ class AnalysisRun:
             if self.ended is not None:
                 return
             self.ended = monotonic()
-            self.error = stage_error(error) if error is not None else None
-            self.status = "failed" if error is not None else "done"
+            cancelled = self.cancel_event.is_set() or isinstance(error, AnalysisCancelled)
+            self.error = stage_error(error) if error is not None and not cancelled else None
+            self.status = "cancelled" if cancelled else "failed" if error is not None else "done"
             for name, row in self.rows.items():
                 if row["state"] == "running" and name in self.stage_starts:
                     row["elapsedMs"] = round((self.ended - self.stage_starts[name]) * 1000)
                 if row["state"] in ("queued", "running"):
-                    row["state"] = "pending"
+                    row["state"] = "cancelled" if cancelled else "pending"
 
     def snapshot(self):
         """Return a consistent status without holding a model or media lock."""
@@ -161,13 +172,22 @@ class AnalysisRuns:
             for key, existing in list(self.runs.items()):
                 if len(self.runs) < 32:
                     break
-                if existing.snapshot()["status"] in ("done", "failed"):
+                if existing.snapshot()["status"] in ("done", "failed", "cancelled"):
                     del self.runs[key]
             if len(self.runs) >= 32:
                 raise ValueError("Слишком много одновременных запусков анализа.")
             self.runs[run.run_id] = run
         with run.execution():
             yield run
+
+    def cancel(self, run_id):
+        """Cancel only the addressed Studio analysis, never the most recent by default."""
+        with self.lock:
+            run = self.runs.get(run_id)
+        if run is None:
+            raise ValueError("Запуск анализа не найден в текущем сеансе студии.")
+        run.request_cancel()
+        return run.snapshot()
 
     def status(self, run_id=None):
         """Return an addressed run or the latest local Studio analysis."""

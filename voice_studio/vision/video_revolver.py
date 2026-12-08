@@ -1,5 +1,6 @@
 """Collect visual proposals without rewriting the audio transcript or speaker labels."""
 
+from voice_studio.core.analysis_cancel import analysis_check_output
 from voice_studio.mod_runtime import model_provider, is_replacement, current_snapshot
 
 from voice_studio.mod_runtime import worker_environment
@@ -201,7 +202,7 @@ def select_phrases(phrases, limit=MAX_PHRASES):
 def probe_video(source, formats, *, timing=False):
     """Check the moving video stream and optionally its endpoint on the playback clock."""
     try:
-        raw = subprocess.check_output(
+        raw = analysis_check_output(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
              "-format_whitelist", formats, "-select_streams", "V:0", "-show_entries",
              "stream=index,start_time,duration:format=start_time", "-of", "json", str(source)],
@@ -227,9 +228,16 @@ def probe_video(source, formats, *, timing=False):
 def run_worker(module, arguments, imports, timeout):
     """Keep native dependencies in their own interpreter and parse a single JSON response."""
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, imports))}
-    raw = subprocess.check_output(
+    extra_groups = ()
+    if module in {"voice_studio.vision.video_scene", "voice_studio.vision.background_scene"}:
+        from voice_studio.vision.depth_anything import RUNTIME, model_stamp
+
+        if model_stamp() is not None:
+            extra_groups = (RUNTIME,)
+    worker_env = runtime_environment("vision", worker_environment(environment), extra_groups=extra_groups)
+    raw = analysis_check_output(
         worker_command(PYTHON, module, *arguments),
-        env=runtime_environment("vision", worker_environment(environment)), stderr=subprocess.DEVNULL, timeout=timeout,
+        env=worker_env, stderr=subprocess.DEVNULL, timeout=timeout,
     )
     return json.loads(raw)
 

@@ -368,6 +368,11 @@
                 <label class="inline-check"><input id="media-body" type="checkbox" checked> Рамки фигур</label>
                 <label class="inline-check"><input id="media-gaze" type="checkbox" checked> Оценить взгляд и поворот головы</label>
                 <label class="inline-check"><input id="media-scene" type="checkbox" checked aria-controls="media-object-options"> Сцена: надписи, предметы и камера</label>
+                <label class="inline-check"><input id="media-geometry" type="checkbox"> Грани и перспектива</label>
+                <label class="inline-check"><input id="media-rhythm" type="checkbox"> Ритмы в кадре</label>
+                <label class="inline-check"><input id="media-backtrack" type="checkbox"
+                  aria-describedby="media-backtrack-note"> Уточнить начало треков</label>
+                <small id="media-backtrack-note" class="muted">Использует опорные наблюдения из включённых слоёв видео.</small>
                 <div id="media-object-options" class="select-field" data-ag-width="fill">
                   <label class="select-field">Поиск предметов
                     <select id="media-object-sampling" aria-describedby="media-object-window">
@@ -442,7 +447,11 @@
         </div>
       </section>
       <section id="media-analysis" class="media-analysis capture-options" aria-labelledby="media-analysis-title" data-ag-width="fill" hidden>
-        <h3 id="media-analysis-title" data-ag-width="fill">Ход анализа <span id="media-analysis-elapsed" class="muted mono"></span></h3>
+        <header class="media-analysis-heading" data-ag-width="fill">
+          <h3 id="media-analysis-title">Ход анализа <span id="media-analysis-elapsed" class="muted mono"></span></h3>
+          <button id="media-analysis-cancel" class="studio-icon studio-quiet-action" type="button" aria-label="Отменить анализ"
+                  data-icon="close" data-hint hidden></button>
+        </header>
         <ol id="media-analysis-stages" role="list" aria-label="Шаги анализа" data-ag-width="fill"></ol>
         <p id="media-analysis-status" role="status"></p>
         <progress id="media-analysis-meter" max="100" aria-label="Приблизительный прогресс анализа"></progress>
@@ -457,17 +466,20 @@
                     aria-label="Свернуть расшифровку" aria-controls="media-result" aria-expanded="true"
                     data-icon="inspector" data-hint></button>
           </header>
-          <div class="media-monitor">
-            <div class="media-video">
+          <div class="media-monitor" data-ag-width="fill">
+            <div class="media-video" data-ag-width="content" data-ag-width-min-em="5">
               <video id="media-preview" aria-label="Предпросмотр видео" controls playsinline preload="metadata" hidden></video>
               <canvas id="media-overlay" aria-hidden="true" hidden></canvas>
             </div>
-            <aside id="media-frame-details" class="media-frame-details" aria-labelledby="media-frame-title" hidden>
+            <aside id="media-frame-details" class="media-frame-details" aria-labelledby="media-frame-title"
+                   data-ag-width="content" data-ag-width-min-em="8" tabindex="0" hidden>
               <header>
                 <h4 id="media-frame-title">Данные кадра</h4>
                 <span data-frame-time></span>
               </header>
               <dl></dl>
+              <p data-frame-depth hidden></p>
+              <p data-frame-camera-motion hidden></p>
               <p data-frame-empty>На этом кадре нет разметки</p>
             </aside>
           </div>
@@ -480,6 +492,15 @@
             <label id="media-change-control" class="editor-overlay-switch studio-icon" aria-label="Зоны изменений" title="Зоны изменений" data-icon="frame-changes" data-hint hidden>
               <input id="media-change-toggle" type="checkbox" aria-label="Зоны изменений" checked>
               <span class="visually-hidden">Зоны изменений</span>
+            </label>
+            <label class="editor-overlay-switch studio-icon" aria-label="Грани" data-icon="frame-edges" data-analysis-overlay data-hint hidden>
+              <input id="media-edges-toggle" type="checkbox" aria-label="Грани" aria-controls="media-overlay">
+            </label>
+            <label class="editor-overlay-switch studio-icon" aria-label="Перспектива" data-icon="frame-perspective" data-analysis-overlay data-hint hidden>
+              <input id="media-perspective-toggle" type="checkbox" aria-label="Перспектива" aria-controls="media-overlay">
+            </label>
+            <label class="editor-overlay-switch studio-icon" aria-label="Ритмы в кадре" data-icon="frame-rhythm" data-analysis-overlay data-hint hidden>
+              <input id="media-rhythm-toggle" type="checkbox" aria-label="Ритмы в кадре" aria-controls="media-overlay">
             </label>
           </div>
           <div class="actions">
@@ -533,16 +554,27 @@
                     aria-label="Статистика ролика" title="Статистика ролика" aria-haspopup="dialog" aria-controls="media-statistics-dialog" disabled></button>
           </header>
           <div class="editor-inspector-body" data-ag-width="fill">
+            <section id="editor-inspector-selection" aria-labelledby="editor-inspector-selection-title" hidden>
+              <header aria-live="polite" aria-atomic="true">
+                <h4 id="editor-inspector-selection-title"></h4>
+                <span id="editor-inspector-selection-time"></span>
+              </header>
+              <p id="editor-inspector-selection-text" hidden></p>
+              <div class="editor-inspector-selection-actions">
+                <button id="editor-inspector-selection-seek" class="editor-icon editor-compact-action" type="button" data-icon="technical" data-hint aria-label="Показать кадр"></button>
+                <button id="editor-inspector-selection-detail" class="editor-icon editor-compact-action" type="button" data-icon="info" data-hint aria-label="Открыть подробности" aria-haspopup="dialog"></button>
+              </div>
+            </section>
             <button id="transcript-material-save" type="button" hidden>Сохранить для правки</button>
             <div class="editor-inspector-meta" data-ag-width="fill">
               <p id="transcript-current" class="muted" data-ag-width="content" data-ag-width-min-em="1" hidden></p>
               <div class="editor-inspector-actions" data-ag-width="content" data-ag-width-min-em="2">
-              <select id="media-srt-script" aria-label="Письмо для SRT" hidden>
-                <option value="original">Как в расшифровке</option>
-                <option value="simplified">Упрощённое · 简体中文</option>
-              </select>
-              <a id="media-srt" class="download studio-icon transcript-tip" data-icon="subtitles" data-hint aria-label="Скачать SRT" download="subtitles.srt"><span class="visually-hidden">Скачать SRT</span></a>
-              <button id="media-json" class="download studio-icon transcript-tip" data-icon="json" data-hint type="button" aria-label="Скачать JSON"><span class="visually-hidden">Скачать JSON</span></button>
+                <select id="media-srt-script" aria-label="Письмо для SRT" hidden>
+                  <option value="original">Как в расшифровке</option>
+                  <option value="simplified">Упрощённое · 简体中文</option>
+                </select>
+                <a id="media-srt" class="download studio-icon transcript-tip" data-icon="subtitles" data-hint aria-label="Скачать SRT" download="subtitles.srt"><span class="visually-hidden">Скачать SRT</span></a>
+                <button id="media-json" class="download studio-icon transcript-tip" data-icon="json" data-hint type="button" aria-label="Скачать JSON"><span class="visually-hidden">Скачать JSON</span></button>
               </div>
             </div>
             <p id="media-srt-status" class="muted" role="status" hidden></p>
@@ -772,9 +804,22 @@
             <button id="media-frame-inspection-background-toggle" type="button" aria-pressed="false">Очищенный фон</button>
             <span id="media-frame-inspection-background-note" class="muted" role="status"></span>
           </div>
+          <div id="media-frame-inspection-depth" class="frame-depth-status" hidden>
+            <span id="media-frame-inspection-depth-status"></span>
+            <button type="button" class="editor-icon editor-compact-action" data-icon="info" data-help
+                    aria-label="Что означает глубина" popovertarget="media-depth-help"></button>
+          </div>
           <div id="media-frame-inspection-items" class="editor-screen-list"></div>
         </div>
       </section>
+      <div id="media-depth-help" class="editor-track-help" popover role="tooltip">
+        <strong>Относительная глубина</strong>
+        <p>Чем больше значение, тем ближе объект в пределах этого кадра. Отметки показывают только измеренные кадры.</p>
+      </div>
+      <div id="media-waveform-help" class="editor-track-help" popover role="tooltip">
+        <strong>Звуковая волна</strong>
+        <p>Высота столбиков показывает, насколько сильными были пики звука. Тонкая линия соответствует тихому участку или тишине. Пропуск означает, что участок не измерен.</p>
+      </div>
       <section id="media-step-window" class="editor-object-window" role="dialog" aria-labelledby="media-step-title" hidden>
         <header class="editor-object-window-heading">
           <h3 id="media-step-title" tabindex="-1"></h3>

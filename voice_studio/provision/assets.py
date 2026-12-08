@@ -12,6 +12,7 @@ from urllib.request import urlopen
 
 from voice_paths import model_path
 from voice_studio.provision.model_release import ARCHIVE_NAME, ModelRelease, copy_bounded
+from voice_studio.vision.depth_anything import MODEL_BYTES as DEPTH_BYTES, MODEL_PARTS as DEPTH_PARTS, MODEL_SHA256 as DEPTH_SHA256
 from voice_studio.vision.facial_expressions import MODEL_SHA256
 
 
@@ -103,6 +104,11 @@ VISION = (
     Asset(f"vision/{EXPRESSION}", f"https://huggingface.co/opencv/facial_expression_recognition/resolve/b473270576eabddaacffd08adb4bed27b3fc54e6/{EXPRESSION}",
           4791892, MODEL_SHA256),
 )
+DEPTH_ANYTHING_SOURCE = (
+    "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/"
+    "34f40a4c93991327074907b51792dbc27e7d6f1c/onnx/model_q4f16.onnx"
+)
+DEPTH_ANYTHING = (Asset("/".join(DEPTH_PARTS), DEPTH_ANYTHING_SOURCE, DEPTH_BYTES, DEPTH_SHA256),)
 MEDIAPIPE = (
     Asset("mediapipe/face_landmarker.task",
           "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",

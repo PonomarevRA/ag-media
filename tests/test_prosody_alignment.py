@@ -55,6 +55,10 @@ class ProsodyAlignmentTests(TestCase):
         self.assertEqual(generation_options('qwen',{**job,'language':'ru','pronunciationMode':'neutral'}),{'ref_text':None})
         with self.assertRaises(ValueError):pronunciation_mode('neutral','de')
         with self.assertRaises(ValueError):pronunciation_mode([], 'en')
+        self.assertEqual(generation_options("qwen", {**job, "speechSampling": "stable"}),
+                         {"ref_text": "Russian reference", "temperature": .72, "top_p": .94})
+        with self.assertRaises(ValueError):
+            generation_options("chatterbox", {**job, "speechSampling": "stable"})
         with self.assertRaises(ValueError):generation_options('qwen',{**job,'maxTokens':True})
 
     def test_quiet_terminal_voice_is_not_discarded_by_envelope_trimming(self):

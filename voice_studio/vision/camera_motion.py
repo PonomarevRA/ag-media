@@ -1,6 +1,6 @@
 """Estimate shot-local apparent camera motion from sparse background matches."""
 
-from math import atan2, degrees, hypot
+from math import atan2, degrees, hypot, isfinite
 
 import cv2
 import numpy as np
@@ -10,11 +10,21 @@ MIN_STEP_MS = 160
 MAX_STEP_MS = 1150
 MIN_MATCHES = 12
 GRID = 4
+LEGACY_ROLL_LIMIT_DEG = 1.25
+ENHANCED_ROLL_LIMIT_DEG = 12
 
 
-def prepare_frame(image, faces):
-    """Reduce the frame and mask detected heads and their nearby lower silhouettes."""
+def prepare_frame(image, faces, foreground=None):
+    """Downsample a BGR frame and exclude foreground regions from tracking."""
+    if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3:
+        return None
     height, width = image.shape[:2]
+    if not height or not width:
+        return None
+    if foreground is not None and (
+        not isinstance(foreground, np.ndarray) or foreground.shape != (height, width)
+    ):
+        return None
     ratio = min(1, MAX_FRAME_SIDE / max(height, width))
     size = (round(width * ratio), round(height * ratio))
     if min(size) < 64:
@@ -24,6 +34,12 @@ def prepare_frame(image, faces):
         gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
     width, height = size
     allowed = np.full(gray.shape, 255, dtype=np.uint8)
+    if foreground is not None:
+        excluded = (foreground != 0).astype(np.uint8) * 255
+        if ratio < 1:
+            excluded = cv2.resize(excluded, size, interpolation=cv2.INTER_AREA)
+        excluded = cv2.dilate(excluded, np.ones((5, 5), dtype=np.uint8))
+        allowed[excluded != 0] = 0
     for x, y, w, h in faces:
         left = max(0, int((x - 0.65 * w) * width))
         right = min(width, int((x + 1.65 * w) * width))
@@ -66,6 +82,8 @@ def match_background(first, second):
         return None
     options = {"winSize": (21, 21), "maxLevel": 3}
     predicted, status, error = cv2.calcOpticalFlowPyrLK(gray, target, points, None, **options)
+    if predicted is None or status is None or error is None:
+        return None
     height, width = target.shape
     destination = predicted.reshape(-1, 2)
     x, y = destination.T
@@ -78,6 +96,8 @@ def match_background(first, second):
     if len(origin) < MIN_MATCHES:
         return None
     backward, status, _ = cv2.calcOpticalFlowPyrLK(target, gray, predicted, None, **options)
+    if backward is None or status is None:
+        return None
     valid = (status.ravel() != 0) & (np.linalg.norm(backward[:, 0] - origin[:, 0], axis=1) <= 1.3)
     if np.count_nonzero(valid) < MIN_MATCHES:
         return None
@@ -94,8 +114,30 @@ def spatial_support(points, width, height):
     return min(1., len(cells) / 9.)
 
 
-def estimate_transform(first, second):
-    """Fit a translation/scale model only when a broad background supports it."""
+def has_competing_motion(origin, target, affine, width, height):
+    """Reject a global estimate when multiple regions support a different local motion."""
+    residual = target - (origin @ affine[:, :2].T + affine[:, 2])
+    grid_coordinates = (origin * [GRID / width, GRID / height]).astype(int)
+    cells = grid_coordinates[:, 1] * GRID + grid_coordinates[:, 0]
+    competing_cells = 0
+    for cell in np.unique(cells):
+        offsets = residual[cells == cell]
+        if len(offsets) < 4:
+            continue
+        center = np.median(offsets, axis=0)
+        if np.linalg.norm(center) <= 2.25:
+            continue
+        # A coherent offset is evidence for a second motion, unlike isolated LK errors.
+        nearby = np.linalg.norm(offsets - center, axis=1) <= 1.2
+        if np.mean(nearby) >= .7:
+            competing_cells += 1
+            if competing_cells >= 2:
+                return True
+    return False
+
+
+def fit_similarity(first, second, roll_limit, *, check_local_motion=False):
+    """Fit a bounded similarity transform to spatially distributed reciprocal tracks."""
     matches = match_background(first, second)
     if matches is None:
         return None
@@ -103,7 +145,7 @@ def estimate_transform(first, second):
     affine, inliers = cv2.estimateAffinePartial2D(
         origin, target, method=cv2.RANSAC, ransacReprojThreshold=1.8, maxIters=150,
     )
-    if affine is None:
+    if affine is None or inliers is None or not np.isfinite(affine).all():
         return None
     accepted = inliers.ravel().astype(bool)
     count = np.count_nonzero(accepted)
@@ -113,45 +155,155 @@ def estimate_transform(first, second):
     spread = spatial_support(origin[accepted], width, height)
     if not spread:
         return None
+    if check_local_motion and has_competing_motion(origin, target, affine, width, height):
+        return None
     scale = hypot(affine[0, 0], affine[1, 0])
     rotation = degrees(atan2(affine[1, 0], affine[0, 0]))
     shift = (affine[:, :2] @ [.5 * width, .5 * height] + affine[:, 2]) / [width, height] - .5
     dx, dy = shift
-    # The published transform has no roll component. Abstain when roll would matter.
-    if not .82 <= scale <= 1.18 or abs(rotation) > 1.25 or max(abs(dx), abs(dy)) > .20:
+    if not .82 <= scale <= 1.18 or abs(rotation) > roll_limit or max(abs(dx), abs(dy)) > .20:
         return None
     confidence = min(1., (.65 * count / len(origin) + .35 * count / candidates) * (.6 + .4 * spread))
-    return {
+    motion = {
         "horizontal": "left" if dx > .005 else "right" if dx < -.005 else "still",
         "vertical": "up" if dy > .005 else "down" if dy < -.005 else "still",
         "zoom": "in" if scale > 1.010 else "out" if scale < .990 else "still",
         "shiftX": round(float(dx), 6), "shiftY": round(float(dy), 6),
         "scale": round(scale, 6), "confidence": round(float(confidence), 3),
     }
+    return motion, affine, rotation, int(count)
+
+
+def estimate_transform(first, second):
+    """Preserve the small-roll transform used by frame changes and object tracking."""
+    fit = fit_similarity(first, second, LEGACY_ROLL_LIMIT_DEG)
+    return fit[0] if fit else None
+
+
+def verified_vanishing_points(geometry, width, height):
+    """Convert strongly supported normalized points, including off-screen ones, to pixels."""
+    if not isinstance(geometry, dict):
+        return []
+    rows = geometry.get("vanishingPoints", ())
+    if not isinstance(rows, (list, tuple)):
+        return []
+    points = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        fields = [row.get(key) for key in ("x", "y", "support", "confidence")]
+        if not all(isinstance(value, (float, int)) and isfinite(value) for value in fields):
+            continue
+        x, y, support, confidence = fields
+        if support >= 4 and confidence >= .3:
+            points.append(np.array([x * width, y * height]))
+            if len(points) == 4:
+                break
+    return points
+
+
+def compare_perspective(first, second, affine, roll, width, height):
+    """Cross-check roll using pairs of independently measured vanishing points."""
+    source_points = verified_vanishing_points(first, width, height)
+    target_points = verified_vanishing_points(second, width, height)
+    if len(source_points) < 2 or len(target_points) < 2:
+        return None
+    side = max(width, height)
+    candidates = []
+    for source_index, origin in enumerate(source_points):
+        predicted = affine[:, :2] @ origin + affine[:, 2]
+        for target_index, destination in enumerate(target_points):
+            error = float(np.linalg.norm(predicted - destination))
+            if error <= .08 * side:
+                candidates.append((error, source_index, target_index))
+    best = None
+    for first_error, first_source, first_target in candidates:
+        for second_error, second_source, second_target in candidates:
+            if first_source >= second_source or first_target == second_target:
+                continue
+            error = first_error + second_error
+            if best is not None and error >= best[0]:
+                continue
+            origin = source_points[second_source] - source_points[first_source]
+            target = target_points[second_target] - target_points[first_target]
+            if min(np.linalg.norm(origin), np.linalg.norm(target)) >= .35 * side:
+                best = error, origin, target
+    if best is None:
+        return None
+    _, origin, target = best
+    rotation = degrees(atan2(target[1], target[0]) - atan2(origin[1], origin[0]))
+    rotation = (rotation + 180) % 360 - 180
+    return {
+        "support": 2, "rollDeg": round(rotation, 3),
+        "agrees": abs(rotation - roll) <= 1.5,
+    }
+
+
+def estimate_prepared_motion(first, second, previous_geometry, current_geometry):
+    """Report apparent rotation when the same shot offers enough visual support."""
+    fit = fit_similarity(first, second, ENHANCED_ROLL_LIMIT_DEG, check_local_motion=True)
+    if fit is None:
+        return {"status": "insufficient"}
+    motion, affine, roll, support = fit
+    motion.update(status="ok", rollDeg=round(roll, 3), support=support, basis="background-features")
+    height, width = first[0].shape
+    perspective = compare_perspective(previous_geometry, current_geometry, affine, roll, width, height)
+    if perspective is not None:
+        motion["perspective"] = perspective
+        if perspective["agrees"]:
+            motion["basis"] = "background-features+perspective"
+            motion["confidence"] = round(min(1., motion["confidence"] + .05), 3)
+    return motion
+
+
+def estimate_camera_motion(
+    previous, current, *, previous_geometry=None, current_geometry=None,
+    previous_mask=None, current_mask=None,
+):
+    """Measure apparent motion between BGR frames of the same shot.
+
+    Positive roll is clockwise, shifts are fractions of width and height, and
+    nonzero foreground mask pixels are excluded. Weak evidence returns insufficient.
+    """
+    try:
+        first = prepare_frame(previous, (), previous_mask)
+        second = prepare_frame(current, (), current_mask)
+        if first is not None and second is not None:
+            return estimate_prepared_motion(first, second, previous_geometry, current_geometry)
+    except cv2.error:
+        pass
+    return {"status": "insufficient"}
 
 
 class CameraMotion:
     """Track at most one downsampled anchor and emit disjoint intervals within a shot."""
 
-    def __init__(self):
+    def __init__(self, *, estimate_roll=False):
+        """Use the wider rotation model only for explicitly enabled geometry analysis."""
+        self.estimate_roll = estimate_roll
         self.previous = None
         self.intervals = []
 
-    def add(self, image, sample):
+    def add(self, image, sample, *, geometry=None, mask=None):
         """Measure between nearby anchors and omit cuts, gaps and unsupported pairs."""
         shot, stamp = sample["shot"], sample["timeMs"]
         previous = self.previous
         if previous and shot == previous[0] and stamp - previous[1] < MIN_STEP_MS:
             return
-        current = prepare_frame(image, sample.get("faces", ()))
-        self.previous = (shot, stamp, current)
+        current = prepare_frame(image, sample.get("faces", ()), mask)
+        self.previous = (shot, stamp, current, geometry)
         if not current or not previous or not previous[2] or shot != previous[0]:
             return
         start = previous[1]
         if stamp - start > MAX_STEP_MS:
             return
         try:
-            motion = estimate_transform(previous[2], current)
+            if self.estimate_roll:
+                motion = estimate_prepared_motion(previous[2], current, previous[3], geometry)
+                if motion["status"] != "ok":
+                    return
+            else:
+                motion = estimate_transform(previous[2], current)
         except cv2.error:
             return
         if motion:

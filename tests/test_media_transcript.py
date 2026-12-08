@@ -40,7 +40,9 @@ class MediaTranscriptTests(TestCase):
 
     def test_auto_uses_detected_language_and_preserves_foreign_terms(self):
         """Read RU or EN from native Whisper metadata without rewriting the text."""
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory() as folder, patch(
+            "voice_studio.speech.media_transcript.russian_provider", return_value=None,
+        ):
             work = Path(folder)
             wav = work / "sample.wav"
             with wave.open(str(wav), "wb") as audio:
@@ -61,7 +63,9 @@ class MediaTranscriptTests(TestCase):
     def test_uploaded_clip_languages_extend_auto_without_changing_capture(self):
         """Five additional scripts reach timed subtitles through the clip language policy."""
         examples = {"ar": "مرحبًا", "ur": "سلام", "bn": "নমস্কার", "hi": "नमस्ते", "ps": "پښتو"}
-        with TemporaryDirectory() as folder:
+        with TemporaryDirectory() as folder, patch(
+            "voice_studio.speech.media_transcript.russian_provider", return_value=None,
+        ):
             work = Path(folder)
             wav = work / "sample.wav"
             with wave.open(str(wav), "wb") as audio:

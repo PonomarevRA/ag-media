@@ -32,6 +32,12 @@ export function mountVideoDub(find, request) {
   let profileLoadFailed = false;
   const profileSelects = new Map();
   const profileDrafts = new Map();
+  const pronunciationDrafts = new Map();
+
+  /** Use neutral pronunciation for Russian dubs unless the editor chose otherwise. */
+  function setPronunciationDefault() {
+    reduceAccent.checked = pronunciationDrafts.get(target) ?? (target === "ru" && language !== "ru");
+  }
 
   function syncButton() {
     const unavailableProfile = [...profileSelects.values()].some(select => select.selectedOptions[0]?.disabled);
@@ -169,19 +175,24 @@ export function mountVideoDub(find, request) {
 
   /** Keep each language draft when switching dubbing language. */
   dubLanguage.onchange = () => {
-    for (const {cue, input, drafts, speaking, spokenDrafts} of rows) {
+    for (const {cue, input, drafts, speaking, spokenDrafts, pitchDrafts} of rows) {
       drafts[target] = input.value;
       input.value = drafts[dubLanguage.value] ?? (dubLanguage.value === language ? cue.sourceText : "");
       spokenDrafts[target] = speaking.input.value;
       speaking.input.value = spokenDrafts[dubLanguage.value] ?? "";
+      pitchDrafts[target] = speaking.pitch.value;
+      speaking.pitch.value = pitchDrafts[dubLanguage.value] ?? "";
       speaking.updateSummary();
     }
     target = dubLanguage.value;
+    setPronunciationDefault();
     status.textContent = "";
     void loadProfiles();
     void loadTranslator();
     syncButton();
   };
+
+  reduceAccent.onchange = () => pronunciationDrafts.set(target, reduceAccent.checked);
 
   /** Apply the ordered translation batch only to the exact still-empty text fields. */
   async function fillTranslation(file, outputLanguage, selectedMethod) {
@@ -236,9 +247,11 @@ export function mountVideoDub(find, request) {
 
   submit.onclick = async () => {
     if (submit.disabled) return;
-    const invalid = rows.find(({pace}) => !pace.checkValidity());
+    const invalid = rows.flatMap(({pace, speaking}) => [pace, speaking.pitch])
+      .find(field => !field.checkValidity());
     if (invalid) {
-      invalid.pace.reportValidity();
+      invalid.closest("details")?.setAttribute("open", "");
+      invalid.reportValidity();
       return;
     }
     const file = source;
@@ -258,6 +271,7 @@ export function mountVideoDub(find, request) {
       const cues = rows.map(({cue, input, pace, speaking}) => ({
         ...cue, [textKey]: input.value.trim(), tempo: pace.value ? pace.valueAsNumber : undefined,
         spokenText: speaking.input.value.trim() || undefined,
+        pitchSemitones: speaking.pitch.value ? speaking.pitch.valueAsNumber : undefined,
       }));
       const missing = cues.findIndex(cue => !cue[textKey]);
       if (missing >= 0) {
@@ -286,9 +300,10 @@ export function mountVideoDub(find, request) {
   return {setData(file, data) {
     const previous = new Map();
     if (source === file) {
-      for (const {cue, input, pace, drafts, speaking, spokenDrafts} of rows) {
+      for (const {cue, input, pace, drafts, speaking, spokenDrafts, pitchDrafts} of rows) {
         previous.set(cue.startMs, {drafts: {...drafts, [target]: input.value}, tempo: pace.value,
           sourceText: cue.sourceText, spokenDrafts: {...spokenDrafts, [target]: speaking.input.value},
+          pitchDrafts: {...pitchDrafts, [target]: speaking.pitch.value},
           speakingOpen: speaking.details.open});
       }
     } else {
@@ -296,9 +311,11 @@ export function mountVideoDub(find, request) {
       preferredMethod = undefined;
       status.textContent = "";
       profileDrafts.clear();
+      pronunciationDrafts.clear();
     }
     source = file;
     language = data?.language;
+    setPronunciationDefault();
     const canDub = file && data?.segments?.length && ["ru", "en", "zh"].includes(language);
     root.hidden = !canDub;
     list.replaceChildren();
@@ -323,7 +340,9 @@ export function mountVideoDub(find, request) {
       input.value = drafts[target] ?? (language === target ? text : "");
       label.append(input);
       const spokenDrafts = saved?.sourceText === text ? saved.spokenDrafts : {};
-      const speaking = spokenEditor(rows.length + 1, spokenDrafts[target] ?? "", saved?.speakingOpen);
+      const pitchDrafts = saved?.sourceText === text ? saved.pitchDrafts : {};
+      const speaking = spokenEditor(rows.length + 1, spokenDrafts[target] ?? "", pitchDrafts[target] ?? "",
+        saved?.speakingOpen);
       const paceLabel = document.createElement("label");
       paceLabel.className = "select-field media-dub-pace";
       paceLabel.textContent = uiText("Темп (×)");
@@ -339,7 +358,7 @@ export function mountVideoDub(find, request) {
       row.append(sourceLine, label, speaking.details, paceLabel);
       list.append(row);
       rows.push({cue: {startMs, endMs, speaker, sourceText: text, overlap: Boolean(segment.overlap)},
-        input, pace, drafts, speaking, spokenDrafts});
+        input, pace, drafts, speaking, spokenDrafts, pitchDrafts});
     }
     syncButton();
     void loadProfiles();
@@ -348,7 +367,7 @@ export function mountVideoDub(find, request) {
 }
 
 /** Add an optional pronunciation edit with a visible indicator when it is applied. */
-function spokenEditor(number, value, open) {
+function spokenEditor(number, value, pitchValue, open) {
   const details = document.createElement("details");
   details.className = "media-dub-spoken";
   details.open = Boolean(open);
@@ -359,11 +378,24 @@ function spokenEditor(number, value, open) {
   input.value = value;
   input.placeholder = uiText("Только для голоса. Субтитры сохраняют текст дубляжа.");
   input.setAttribute("aria-label", uiText`Как произнести реплику ${number}`);
+  const pitchLabel = document.createElement("label");
+  pitchLabel.className = "select-field media-dub-pace";
+  pitchLabel.textContent = uiText("Высота (полутоны)");
+  const pitch = document.createElement("input");
+  pitch.type = "number";
+  pitch.min = "-1.5";
+  pitch.max = "1.5";
+  pitch.step = "0.1";
+  pitch.placeholder = "0";
+  pitch.value = pitchValue;
+  pitch.setAttribute("aria-label", uiText`Высота реплики ${number} (полутоны)`);
+  pitchLabel.append(pitch);
   const updateSummary = () => {
-    summary.textContent = uiText(input.value.trim() ? "Произношение изменено" : "Как произнести");
+    summary.textContent = uiText(input.value.trim() || Number(pitch.value) ? "Произношение изменено" : "Как произнести");
   };
   input.addEventListener("input", updateSummary);
+  pitch.addEventListener("input", updateSummary);
   updateSummary();
-  details.append(summary, input);
-  return {details, input, updateSummary};
+  details.append(summary, input, pitchLabel);
+  return {details, input, pitch, updateSummary};
 }

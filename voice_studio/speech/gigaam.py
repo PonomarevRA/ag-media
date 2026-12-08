@@ -6,6 +6,7 @@ import sys
 from threading import Lock
 
 from voice_paths import model_path
+from voice_studio.core.analysis_cancel import acquire_for_analysis, analysis_check_output
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready
 from voice_studio.core.worker_process import worker_command
 
@@ -45,13 +46,13 @@ def run_gigaam(payload):
     wav, _ = job
     options = payload.get("options", [])
     threads = payload.get("threads")
-    if not SLOT.acquire(timeout=20):
+    if not acquire_for_analysis(SLOT, 20):
         raise ValueError("GigaAM занята другим заданием.")
     try:
         command = worker_command(sys.executable, "voice_studio.speech.gigaam_worker", wav,
                                  *[model_path("gigaam-v4", name) for name in MODEL_FILES],
                                  int("-sow" in options), threads or 4)
-        body = subprocess.check_output(command, env=runtime_environment("gigaam"),
+        body = analysis_check_output(command, env=runtime_environment("gigaam"),
                                        stderr=subprocess.DEVNULL, timeout=240)
         return [json.loads(body)]
     except (OSError, ValueError, subprocess.SubprocessError) as error:

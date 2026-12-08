@@ -18,21 +18,24 @@ const STAGES = [
   ["person-layer", uiText("Технический слой · фигуры и взгляд"), 1, .09],
   ["object-review", uiText("Сверка предметов по ракурсам"), .2],
   ["scene", uiText("Tesseract + NanoDet · надписи и предметы"), 1, .23],
+  ["geometry", uiText("Грани и перспектива"), .5],
+  ["rhythm", uiText("Ритмы в кадре"), .5],
+  ["track-refinement", uiText("Уточнение начала треков"), .5],
   ["speaker-context", uiText("Контекстный граф · сохранённые метки говорящих"), .2],
 ];
 
-const STATE = {queued: uiText("Ожидает"), running: uiText("В работе"), done: uiText("Готово"), skipped: uiText("Пропущен"), partial: uiText("Частично"), failed: uiText("Ошибка"), pending: uiText("Ещё не выполнен"), invalidated: uiText("Нужен пересчёт")};
+const STATE = {queued: uiText("Ожидает"), running: uiText("В работе"), done: uiText("Готово"), skipped: uiText("Пропущен"), partial: uiText("Частично"), failed: uiText("Ошибка"), cancelled: uiText("Отменён"), pending: uiText("Ещё не выполнен"), invalidated: uiText("Нужен пересчёт")};
 const CACHE_LAYERS = {
   speech: ["diarization", "whisper", "whisper-recovery", "dialogue-pauses"],
   audio: ["audio-layers"], visual: ["light-asd", "yunet", "speaker-review"],
   "speaker-review": ["speaker-review"], people: ["person-layer"], scene: ["scene"],
   voice: ["voice-profiles"], object_review: ["object-review"],
 };
-const RETRY_GROUPS = {audio: "speech", "dialogue-audit": "voice"};
+const RETRY_GROUPS = {audio: "speech", "dialogue-audit": "voice", geometry: "geometry", rhythm: "rhythm", "track-refinement": "backtrack"};
 for (const [group, stages] of Object.entries(CACHE_LAYERS)) {
   if (group !== "speaker-review") for (const stage of stages) RETRY_GROUPS[stage] = group;
 }
-const SYMBOLS = {queued: "·", running: "…", done: "✓", skipped: "↷", partial: "!", failed: "×", pending: "·", invalidated: "↻"};
+const SYMBOLS = {queued: "·", running: "…", done: "✓", skipped: "↷", partial: "!", failed: "×", cancelled: "×", pending: "·", invalidated: "↻"};
 
 /**
  * Distinguish checkpoints from shared inference without hiding failed/skipped states.
@@ -61,9 +64,12 @@ const REPORT_FIELDS = {
     "recognitionRecovery", "recognitionWarning", "dialoguePauses", "speechOverlaps", "speakerCount",
     "speakerWarning", "corrections", "contextVersion", "speechTurns", "dialogueAudit"],
   voice: ["segments", "voiceProfiles", "speakerProfileIndex", "voiceProfileWarning", "dialogueAudit", "srt"],
-  audio: ["audioLayers", "soundAnalysisStatus", "soundClassifier"],
+  audio: ["audioLayers", "audioEnvelope", "audioEnvelopes", "soundAnalysisStatus", "soundClassifier"],
   visual: ["videoEvidence", "segments", "speakerReview", "srt"],
   "scene-preview": ["sceneEvidence"],
+  geometry: ["frameGeometry"],
+  rhythm: ["visualRhythm"],
+  "track-refinement": ["trackRefinement"],
   scene: ["sceneEvidence", "shotColors", "objectTimeline", "objectProfiles", "videoEvidence",
     "segments", "language", "durationMs", "text", "srt", "corrections", "ocrTranscriptChecks"],
 };
@@ -100,6 +106,10 @@ export async function readAnalysisStream(response, update) {
         buffer = buffer.slice(end + 1);
         if (!line) continue;
         const event = JSON.parse(line);
+        if (event.cancelled === true) {
+          if (event.pipeline) update({pipeline: event.pipeline});
+          throw new DOMException(uiText("Анализ отменён."), "AbortError");
+        }
         if (!event.stage && typeof event.error === "string" && event.error) {
           if (event.pipeline) update({pipeline: event.pipeline});
           throw new Error(apiText(event.error));
@@ -134,6 +144,7 @@ export function pipelineDuration(ms) {
 export function mountMediaAnalysis(find, retry) {
   const region = find("media-analysis");
   const clock = find("media-analysis-elapsed");
+  const cancelButton = find("media-analysis-cancel");
   const meter = find("media-analysis-meter");
   const status = find("media-analysis-status");
   const list = find("media-analysis-stages");
@@ -262,6 +273,12 @@ export function mountMediaAnalysis(find, retry) {
     estimate();
   }
 
+  /** Keep the next available action focused when the cancel button disappears. */
+  function hideCancel() {
+    if (document.activeElement === cancelButton) find("media-upload").focus();
+    cancelButton.hidden = true;
+  }
+
   function reset() {
     clearInterval(timer);
     rows.clear();
@@ -271,6 +288,7 @@ export function mountMediaAnalysis(find, retry) {
     delete region.dataset.runId;
     clock.textContent = "";
     const returnStep = details.close();
+    hideCancel();
     region.hidden = true;
     list.replaceChildren();
     meter.removeAttribute("value");
@@ -289,9 +307,17 @@ export function mountMediaAnalysis(find, retry) {
       if (flags.visual === "1" && flags.speakers === "1" && !flags.speaker_count) enabled.add("speaker-review");
       if (flags.body === "1" || flags.gaze === "1") enabled.add("person-layer");
       if (flags.scene === "1") enabled.add("scene");
+      if (flags.geometry === "1") enabled.add("geometry");
+      if (flags.rhythm === "1") enabled.add("rhythm");
+      if (flags.backtrack === "1") enabled.add("track-refinement");
       if (flags.object_reconciliation === "1" || flags.selected_stages?.split(",").includes("object_review")) enabled.add("object-review");
       for (const layer of (flags.selected_stages ?? "").split(",")) {
         for (const id of CACHE_LAYERS[layer] ?? []) enabled.add(id);
+      }
+      if (flags.selected_stages === "" && (flags.geometry || flags.rhythm || flags.backtrack)) {
+        for (const id of enabled) {
+          if (!["upload", "source-probe", "geometry", "rhythm", "track-refinement"].includes(id)) enabled.delete(id);
+        }
       }
       for (const [id, name, base, rate] of STAGES) {
         if (!enabled.has(id)) continue;
@@ -299,14 +325,30 @@ export function mountMediaAnalysis(find, retry) {
         applyStep({stage: id, state: "queued"});
       }
       region.hidden = false;
+      cancelButton.hidden = false;
       meter.hidden = false;
       started = performance.now();
       update({stage: "upload", state: "running"});
       if (returnStep) rows.get(returnStep)?.button.focus({preventScroll: true});
       timer = setInterval(estimate, 1000);
     },
+    /** Freeze completed measurements and distinguish cancellation from a processing failure. */
+    cancel() {
+      clearInterval(timer);
+      hideCancel();
+      for (const event of terminal?.stages ?? []) applyStep(event);
+      for (const row of rows.values()) {
+        if (row.state === "running") applyStep({stage: row.id, state: "cancelled"});
+        if (row.state === "queued") applyStep({stage: row.id, state: "pending"});
+      }
+      clock.textContent = "· " + pipelineDuration(terminal?.elapsedMs ?? (performance.now() - started));
+      meter.removeAttribute("value");
+      meter.hidden = true;
+      status.textContent = uiText("Анализ отменён.");
+    },
     finish(error, stageReport, pipeline = terminal) {
       clearInterval(timer);
+      hideCancel();
       if (pipeline?.runId) region.dataset.runId = pipeline.runId;
       for (const event of pipeline?.stages ?? []) applyStep(event);
       // The final manifest distinguishes deliberately pending work from skipped workers.

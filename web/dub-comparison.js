@@ -12,6 +12,12 @@ const versionNames = {
   "dynamic-eq": "Динамическое подавление гулкости",
   "spectral-balance": "Баланс тембра",
   "adaptive-resonance": "Адаптивное подавление резонанса",
+  "fixed-voices": "Закреплённые голоса персонажей",
+  "fixed-voices-pitch": "Закреплённые голоса и коррекция высоты",
+  "continuous-bed": "Выделенный фон на всём фрагменте",
+  "cue-windows": "Исходный фон между репликами",
+  "speech-windows": "Исходный фон с более короткими окнами замены",
+  "stereo-residual": "Локальное усиление стереофона",
 };
 
 /** Display a source marker to the nearest tenth of a second. */

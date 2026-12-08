@@ -69,6 +69,94 @@ class CameraMotionTests(TestCase):
         self.assertEqual((measured["horizontal"], measured["vertical"], measured["zoom"]),
                          ("still", "still", "still"))
 
+    def test_enhanced_motion_measures_clockwise_roll_and_center_shift(self):
+        """Report the signed image rotation and motion at the same center."""
+        from voice_studio.vision.camera_motion import estimate_camera_motion
+
+        measured = estimate_camera_motion(self.frame, self.warped(dx=-7, dy=4, scale=1.02, roll=5))
+        self.assertEqual(measured["status"], "ok")
+        self.assertAlmostEqual(measured["rollDeg"], -5, delta=.15)
+        self.assertAlmostEqual(measured["shiftX"], -7 / 360, delta=.003)
+        self.assertAlmostEqual(measured["shiftY"], 4 / 240, delta=.003)
+        self.assertAlmostEqual(measured["scale"], 1.02, delta=.005)
+        self.assertGreater(measured["support"], 12)
+
+    def test_enhanced_motion_checks_perspective_against_background_tracks(self):
+        """Boost confidence only when independently measured perspective agrees."""
+        from voice_studio.vision.camera_motion import estimate_camera_motion
+
+        points = np.float32([[40, 64], [320, 120]])
+        affine = cv2.getRotationMatrix2D((180, 120), -5, 1)
+        target = points @ affine[:, :2].T + affine[:, 2]
+
+        def geometry(coordinates, confidence=.9):
+            return {"vanishingPoints": [
+                {"x": float(x) / 360, "y": float(y) / 240, "support": 7, "confidence": confidence}
+                for x, y in coordinates
+            ]}
+
+        current = self.warped(roll=-5)
+        consistent = estimate_camera_motion(
+            self.frame, current, previous_geometry=geometry(points), current_geometry=geometry(target),
+        )
+        self.assertEqual(consistent["basis"], "background-features+perspective")
+        self.assertTrue(consistent["perspective"]["agrees"])
+        self.assertAlmostEqual(consistent["perspective"]["rollDeg"], 5, delta=.01)
+        different = estimate_camera_motion(
+            self.frame, current, previous_geometry=geometry(points), current_geometry=geometry(points),
+        )
+        self.assertEqual(different["basis"], "background-features")
+        self.assertFalse(different["perspective"]["agrees"])
+        self.assertGreater(consistent["confidence"], different["confidence"])
+        weak = estimate_camera_motion(
+            self.frame, current, previous_geometry=geometry(points), current_geometry=geometry(target, .1),
+        )
+        self.assertNotIn("perspective", weak)
+
+    def test_enhanced_motion_omits_incoherent_pairs_and_shot_boundaries(self):
+        """An unrelated image cannot become a motion interval or bridge a cut."""
+        from voice_studio.vision.camera_motion import CameraMotion, estimate_camera_motion
+
+        self.assertEqual(estimate_camera_motion(self.frame, 255 - self.frame)["status"], "insufficient")
+        self.motion = CameraMotion(estimate_roll=True)
+        self.add(self.frame, 0)
+        self.add(self.warped(roll=5), 300)
+        self.add(self.frame, 600, shot=1)
+        measured, = self.motion.intervals
+        self.assertEqual((measured["startMs"], measured["endMs"]), (0, 300))
+        self.assertAlmostEqual(measured["rollDeg"], -5, delta=.15)
+
+    def test_enhanced_motion_abstains_with_two_consistent_motion_fields(self):
+        """A second coherent motion on a minority of the image defeats a global claim."""
+        from voice_studio.vision.camera_motion import estimate_camera_motion
+
+        current = self.warped(dx=5)
+        current[:120, :90] = self.warped(dx=-8)[:120, :90]
+        self.add(self.frame, 0)
+        self.add(current, 300)
+        self.assertEqual(len(self.motion.intervals), 1)
+        self.assertEqual(estimate_camera_motion(self.frame, current), {"status": "insufficient"})
+
+    def test_enhanced_motion_excludes_moving_regions_and_abstains_without_background(self):
+        """Independent foreground masks prevent an actor from voting for camera motion."""
+        from voice_studio.vision.camera_motion import estimate_camera_motion
+
+        actor = self.warped(dx=14)[:140, 66:290]
+        first, second = self.frame.copy(), self.frame.copy()
+        first_mask = np.zeros(self.frame.shape[:2], dtype=np.uint8)
+        second_mask = np.zeros_like(first_mask)
+        first[24:164, 30:254] = actor
+        first_mask[24:164, 30:254] = 1
+        second[34:174, 58:282] = actor
+        second_mask[34:174, 58:282] = 1
+        measured = estimate_camera_motion(first, second, previous_mask=first_mask, current_mask=second_mask)
+        self.assertEqual(measured["status"], "ok")
+        self.assertAlmostEqual(measured["rollDeg"], 0, delta=.1)
+        self.assertAlmostEqual(measured["shiftX"], 0, delta=.003)
+        self.assertAlmostEqual(measured["shiftY"], 0, delta=.003)
+        no_background = np.ones_like(first_mask)
+        self.assertEqual(estimate_camera_motion(first, second, previous_mask=no_background),
+                         {"status": "insufficient"})
 
 @skipIf(cv2 is None, "OpenCV frame changes run in the visual worker environment")
 class FrameChangeMotionTests(TestCase):

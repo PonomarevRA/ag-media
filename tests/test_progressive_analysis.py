@@ -162,6 +162,76 @@ class ProgressiveAnalysisTests(TestCase):
         self.assertNotIn("recognition", preview["frameChanges"]["rows"][0]["regions"][0])
         self.assertEqual(result["frameChanges"]["rows"][0]["regions"][0]["recognition"]["text"][0]["text"], "Menu")
 
+    def test_early_scan_keeps_final_face_regions_and_shot_cuts(self):
+        """Recognize a prepared scene once, with the same complete visual inputs."""
+        clock = [(index, 40 * index) for index in range(40)]
+        box = [.1, .2, .3, .4]
+        evidence = {"timeline": {"stepMs": 40, "frames": [[[1, *box]]] * len(clock)},
+                    "editorTimeline": {"shots": [{"startMs": 800}]}}
+        scan = clock, {20}, None
+
+        with patch.object(video_scene, "probe_video", return_value=True), \
+                patch.object(video_scene, "scan_scene", side_effect=AssertionError("duplicate scan")), \
+                patch.object(video_scene, "decode_samples") as decode, \
+                patch.object(video_scene, "run_worker", return_value={"status": "ok"}):
+            result = video_scene.review_scene.__wrapped__(
+                "media.mp4", None, "mov", evidence, prepared_scan=lambda: (scan, 345))
+
+        self.assertEqual(result["shotStartsMs"], [800])
+        self.assertEqual(result["earlyScanMs"], 345)
+        self.assertTrue(decode.call_args.args[2])
+        self.assertTrue(all(sample["faces"] == [box] for sample in decode.call_args.args[2]))
+
+    def test_early_scan_abandons_timer_when_faces_finish_quickly(self):
+        """A short face pass enters the normal scene immediately with no extra scan."""
+        with patch.object(video_scene, "scan_scene") as scan:
+            with video_scene.prepare_scene_during_faces("media.mp4", "mov", 10) as (finish, result):
+                finish()
+                self.assertIsNone(result())
+        scan.assert_not_called()
+
+    def test_face_gate_starts_early_scan_once_and_scene_consumes_it(self):
+        """Wait for the active face stage and skip warming a cached scene."""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "media.mp4"
+            source.write_bytes(b"video")
+            checkpoint = AnalysisRevolver(root / "cache")
+            early = Mock(return_value=(([], set(), None), 10))
+            finish = Mock()
+            open_scan = Mock(side_effect=lambda *args: nullcontext((finish, early)))
+
+            def faces(_source, _wav, _offset, report, *, emit, **options):
+                emit({"stage": "light-asd", "state": "queued"})
+                open_scan.assert_not_called()
+                emit({"stage": "light-asd", "state": "running"})
+                emit({"stage": "light-asd", "state": "running", "chunk": 2})
+                report["videoEvidence"] = {"stages": {"light-asd": "ok", "yunet": "ok"}, "phrases": {}}
+
+            def scene(*args, prepared_scan, **options):
+                finish.assert_called_once()
+                self.assertIs(prepared_scan, early)
+                prepared_scan()
+                return {"status": "ok", "frames": []}
+
+            speech = {"segments": [], "text": "", "srt": "", "durationMs": 1000, "language": "en"}
+            with patch.dict("os.environ", {"VOICE_SCENE_SCAN_DELAY": "7", "VOICE_VIDEO_PARALLEL": "1"}), \
+                    patch.object(media_transcript, "pilot_resources", return_value=None), \
+                    patch.object(media_transcript, "host_threads", return_value=8), \
+                    patch.object(media_transcript, "host_memory_mib", return_value=8192), \
+                    patch.object(media_transcript, "audio_offset", return_value=0), \
+                    patch.object(media_transcript, "ffmpeg", side_effect=lambda args, **kw: pcm_fixture(Path(args[-1]))), \
+                    patch.object(media_transcript, "transcribe_wav", return_value=speech), \
+                    patch.object(media_transcript, "analyze_audio_scene", return_value={"soundAnalysisStatus": "done"}), \
+                    patch.object(media_transcript, "analyze_visual_track", side_effect=faces), \
+                    patch.object(media_transcript, "prepare_scene_during_faces", open_scan), \
+                    patch.object(media_transcript, "review_scene", side_effect=scene):
+                transcribe_media(root, "en", source, visual=True, scene=True, revolver=checkpoint)
+                with patch.dict("os.environ", {"VOICE_SCENE_SCAN_DELAY": "5"}):
+                    transcribe_media(root, "en", source, visual=True, scene=True, revolver=checkpoint)
+            open_scan.assert_called_once_with(source, media_transcript.FORMATS, 7)
+            early.assert_called_once()
+
     def test_fresh_scene_only_has_source_clock_and_warm_scene_skips_preview(self):
         """Publish readable previews even when speech is excluded, and reuse the full scene."""
         media = {"kind": "video", "durationMs": 1000, "streams": [

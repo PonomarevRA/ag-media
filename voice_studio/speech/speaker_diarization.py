@@ -1,5 +1,6 @@
 """Run local speaker segmentation and label timed Whisper words."""
 
+from voice_studio.core.analysis_cancel import analysis_check_output
 from voice_studio.mod_runtime import model_resource, worker_environment
 
 from voice_studio.mod_runtime import model_provider
@@ -31,7 +32,7 @@ def detect_turns(wav, speaker_count, *, merge_similar=False):
     if not ready():
         raise ValueError("Локальная модель разделения говорящих недоступна.")
     try:
-        output = subprocess.check_output(
+        output = analysis_check_output(
             worker_command(sys.executable, "voice_studio.speech.speaker_diarization", wav, speaker_count or -1,
                            "0.72" if merge_similar else "0.50"),
             env=runtime_environment("sherpa", worker_environment()), stderr=subprocess.DEVNULL, timeout=180,

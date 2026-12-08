@@ -125,8 +125,8 @@ class MCPIoIsolationTests(IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "controlled exit"):
                     async with server.settings.lifespan(server):
                         raise RuntimeError("controlled exit")
-            # Studio3 + graph2 + voice-profile1 + mod1, and graph/audio/audit3 queues.
-            self.assertEqual(close_lane.call_count, 7)
+            # Studio3 + graph2 + voice-profile1 + mod1 + background1 + video-sync1.
+            self.assertEqual(close_lane.call_count, 9)
             self.assertEqual(close_queue.call_count, 3)
 
     async def test_one_cleanup_failure_does_not_abandon_other_owned_resources(self):
@@ -140,5 +140,5 @@ class MCPIoIsolationTests(IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "close failed"):
                     async with server.settings.lifespan(server):
                         pass
-            self.assertEqual(close_lane.call_count, 7)
+            self.assertEqual(close_lane.call_count, 9)
             self.assertEqual(close_queue.call_count, 3)

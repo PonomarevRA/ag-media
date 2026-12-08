@@ -1,0 +1,101 @@
+.analysis-review-tools,
+.analysis-review-actions,
+.analysis-review-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.analysis-review-tools[hidden] { display: none; }
+.analysis-review-dialog button { min-block-size: 44px; }
+.analysis-review-count {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-inline-size: 1.15rem;
+  padding-inline: .15rem;
+  border-radius: 1rem;
+  background: var(--accent);
+  color: var(--accent-ink, #181410);
+  font: 700 .58rem/1.05rem var(--instrument-mono);
+  text-align: center;
+}
+.analysis-review-header { justify-content: space-between; }
+.analysis-review-header h2 { margin: 0; }
+.analysis-review-header > button { min-inline-size: 44px; }
+.analysis-review-dialog {
+  box-sizing: border-box;
+  inline-size: min(39rem, calc(100% - 1rem));
+  max-inline-size: none;
+  max-block-size: 88dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.analysis-review-dialog label,
+.analysis-review-interval label { display: grid; gap: .25rem; }
+.analysis-review-dialog :is(input, textarea) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: .4rem .55rem;
+  color: var(--ink);
+  background: var(--surface-alt);
+  border: 1px solid var(--control);
+  border-radius: .38rem;
+}
+.analysis-review-dialog textarea { resize: vertical; }
+.analysis-review-dialog [role="status"] { margin: 0; }
+.analysis-review-dialog [role="status"]:not(:empty) { margin: .35rem 0; }
+.analysis-review-dialog form { display: grid; gap: .65rem; margin-block: .85rem; }
+.analysis-review-interval,
+.analysis-review-diff { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .5rem; }
+.analysis-review-results { list-style: none; margin: .65rem 0; padding: 0; }
+.analysis-review-results li { border-block-end: 1px solid var(--line); padding-block: .3rem; }
+.analysis-review-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  inline-size: 100%;
+  gap: .15rem .6rem;
+  text-align: start;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+.analysis-review-result span:last-child { flex: 1 1 12rem; min-inline-size: 0; }
+.analysis-review-diff p { margin-block: .25rem; }
+.analysis-review-diff > div { min-inline-size: 0; padding: .5rem; background: var(--panel, var(--surface)); border: 1px solid var(--line); border-radius: .35rem; }
+.analysis-review-diff del, .analysis-review-diff ins { text-decoration: none; white-space: pre-wrap; }
+.analysis-review-dialog time {
+  font: 600 .8em/1.4 var(--instrument-mono);
+  font-variant-numeric: tabular-nums;
+}
+.analysis-review-dialog .analysis-review-time-button {
+  display: block;
+  max-inline-size: 100%;
+  min-inline-size: 44px;
+  min-block-size: 32px;
+  padding: .1rem .35rem;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--muted);
+  text-align: start;
+}
+.analysis-review-dialog .analysis-review-time-button:is(:hover, :focus-visible) {
+  background: var(--surface-alt);
+  color: var(--ink);
+}
+@media (pointer: coarse) {
+  .analysis-review-dialog .analysis-review-time-button { min-block-size: 44px; }
+}
+.analysis-review-tools { min-inline-size: 0; }
+.analysis-review-tools > button { max-inline-size: 100%; overflow-wrap: anywhere; }
+@container (max-width: 36rem) {
+  .editor-preview > .editor-panel-heading > .analysis-review-tools { grid-row: 3; grid-column: 1 / -1; }
+}
+@media (max-width: 36rem) {
+  .editor-preview > .editor-panel-heading > .analysis-review-tools { grid-row: 3; grid-column: 1 / -1; }
+}

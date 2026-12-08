@@ -78,7 +78,18 @@ def observed_fill(reference, hole, aligned):
     return plate, reliable, seen, donor_index
 
 
-def spatial_fill(plate, missing, texture):
+def background_depth_guide(depth, hole):
+    """Extend observed depth into the removal area using nearest exterior pixels."""
+    if depth is None or depth.shape != hole.shape or not hole.any() or hole.all():
+        return None
+    _, labels = cv2.distanceTransformWithLabels(hole.astype(np.uint8), cv2.DIST_L2, 5,
+                                                labelType=cv2.DIST_LABEL_PIXEL)
+    nearest = np.zeros(int(labels.max()) + 1, dtype=np.float32)
+    nearest[labels[~hole]] = depth[~hole]
+    return nearest[labels]
+
+
+def spatial_fill(plate, missing, texture, depth_guide=None):
     """Fill hidden pixels, optionally borrowing high frequencies from clean nearby patches."""
     if not missing.any():
         return plate
@@ -117,6 +128,8 @@ def spatial_fill(plate, missing, texture):
             continue
         error = np.square(colors[nearby] - guide[row, col]).mean(axis=1)
         error += 1.2 * distance[nearby] + .09 * np.abs(xs[nearby] - col)
+        if depth_guide is not None:
+            error += 500 * np.abs(depth_guide[ys[nearby], xs[nearby]] - depth_guide[row, col])
         best = nearby[int(error.argmin())]
         sy, sx = ys[best], xs[best]
         tile = detail[sy-radius:sy+radius+1, sx-radius:sx+radius+1]
@@ -166,7 +179,7 @@ def seam_mask(plate, donor_index):
     return seam
 
 
-def repair_background(reference, target_mask, donors, margin_px, texture, surface_donors=()):
+def repair_background(reference, target_mask, donors, margin_px, texture, surface_donors=(), *, relative_depth=None):
     """Return a plate, evidence maps and accepted donor IDs at the reference dimensions."""
     hole = grow_mask(target_mask, margin_px)
     if hole.all() or not hole.any():
@@ -184,7 +197,8 @@ def repair_background(reference, target_mask, donors, margin_px, texture, surfac
     surfaces = transfer_surfaces(plate, reference, hole, reliable, donor_index, surface_donors)
     missing = hole & ~reliable
     seams = seam_mask(plate, donor_index)
-    result = spatial_fill(plate, missing, texture)
+    depth_guide = background_depth_guide(relative_depth, hole) if texture and missing.any() else None
+    result = spatial_fill(plate, missing, texture, depth_guide)
     if texture and seams.any():
         # Blend only at donor boundaries. Both the original exterior and the donor texture elsewhere stay sharp.
         band = grow_mask(seams, 2) & reliable

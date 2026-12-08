@@ -1,6 +1,8 @@
 """Verify per-speaker references and exact placement of dubbed speech."""
 
+from array import array
 import json
+from math import pi, sin
 from pathlib import Path
 from shutil import which
 from subprocess import TimeoutExpired, check_output
@@ -15,7 +17,9 @@ from voice_studio.synthesis.dub_background import BACKGROUND_WAV, RATE as MIX_RA
 from voice_studio.synthesis.dub_timing import source_speech_window
 from voice_studio.synthesis.dub_voice_profiles import reference_candidates, verified_clips
 from voice_studio.synthesis.engines import ffmpeg
-from voice_studio.synthesis.video_dub import DIALOGUE_WAV, RATE, build_video_dub, clean_cues, open_pcm, render_cue
+from voice_studio.synthesis.video_dub import (
+    DIALOGUE_WAV, RATE, build_video_dub, clean_cues, open_pcm, render_cue, shift_cue_pitch,
+)
 
 
 def cue(start, end, number):
@@ -84,6 +88,49 @@ class VideoDubTests(TestCase):
         with self.assertRaises(ValueError):
             clean_cues({'sourceLanguage': 'ru', 'pronunciationMode': 'unknown', 'cues': [cue(0, 1000, 1)]}, 2000)
 
+    def test_cross_language_russian_uses_neutral_pronunciation_by_default(self):
+        row = {**cue(0, 900, 1), "targetText": "Русская реплика"}
+        for source in ("en", "zh"):
+            metadata = {"sourceLanguage": source, "dubLanguage": "ru", "cues": [row]}
+            self.assertEqual(clean_cues(metadata, 1000)[0][0]["pronunciationMode"], "neutral")
+            self.assertNotIn("pronunciationMode", clean_cues({**metadata, "pronunciationMode": "source"}, 1000)[0][0])
+
+    @skipUnless(which("ffmpeg"), "FFmpeg is required")
+    def test_local_pitch_adjustment_changes_register_and_preserves_fitted_length(self):
+        filters = check_output(["ffmpeg", "-hide_banner", "-filters"])
+        if b"rubberband" not in filters:
+            self.skipTest("FFmpeg Rubber Band filter is required")
+
+        def generate(engine, job, demo):
+            """Supply one second of voiced samples with a fixed fundamental."""
+            samples = array("h", (round(4000 * sin(2 * pi * 220 * n / RATE)) for n in range(RATE)))
+            with open_pcm(job["output"]) as audio:
+                audio.writeframes(samples.tobytes())
+
+        row = {**cue(100, 1400, 1), "tempo": 1}
+        with TemporaryDirectory() as name, patch('voice_studio.synthesis.video_dub.generate', side_effect=generate):
+            folder = Path(name)
+            dry, *placement = render_cue(row, 1, {1: {}}, (100, 1400), folder, monotonic() + 90)
+            shifted, *new_placement = render_cue({**row, "pitchSemitones": -1.5}, 1, {1: {}},
+                                               (100, 1400), folder, monotonic() + 90)
+        self.assertEqual(new_placement, placement)
+        self.assertEqual(len(shifted), len(dry))
+        interior = array("h", shifted)[RATE // 4:3 * RATE // 4]
+        periods = sum(left <= 0 < right for left, right in zip(interior, interior[1:]))
+        self.assertAlmostEqual(periods * 2, 220 * 2 ** (-1.5 / 12), delta=6)
+
+    def test_local_pitch_does_not_accept_silence_or_failed_filters(self):
+        folder = Path("unused-by-mocked-filter")
+        with self.assertRaisesRegex(ValueError, "слишком короткая"):
+            shift_cue_pitch(b"\x10\x01" * (RATE // 50), -1.5, folder, 1)
+        dry = b"\x10\x01" * (RATE // 5)
+        with patch("voice_studio.synthesis.video_dub.filter_pcm", return_value=bytes(len(dry))):
+            with self.assertRaisesRegex(ValueError, "высоту реплики №2"):
+                shift_cue_pitch(dry, -1.5, folder, 2)
+        with patch("voice_studio.synthesis.video_dub.filter_pcm", side_effect=ValueError("filter missing")):
+            with self.assertRaisesRegex(ValueError, "высоту реплики №3"):
+                shift_cue_pitch(dry, -1.5, folder, 3)
+
     def test_reference_selection_keeps_the_original_audio_offset_and_speaker(self):
         cues = [cue(20, 1250, 1), cue(1300, 2300, 1), cue(2600, 3650, 2)]
         selected = reference_candidates(cues, 100, 4000)
@@ -109,6 +156,11 @@ class VideoDubTests(TestCase):
         for tempo in (True, 0.79, 1.81, float("nan")):
             with self.assertRaisesRegex(ValueError, "темп"):
                 clean_cues({**base, "cues": [{**cue(0, 900, 1), "tempo": tempo}]}, 3000)
+        for pitch in (True, "1", -1.51, 1.51, float("nan")):
+            with self.assertRaisesRegex(ValueError, "высоту"):
+                clean_cues({**base, "cues": [{**cue(0, 900, 1), "pitchSemitones": pitch}]}, 3000)
+        self.assertEqual(clean_cues({**base, "cues": [{**cue(0, 900, 1), "pitchSemitones": -1.5}]}, 3000)
+                         [0][0]["pitchSemitones"], -1.5)
 
     def test_source_window_retains_the_media_clock_and_speech_padding(self):
         with TemporaryDirectory() as name:

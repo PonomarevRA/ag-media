@@ -1601,6 +1601,7 @@ function showPage(path, anchor, navigate = false) {
   const [page, title] = studioRoutes[path] ?? studioRoutes["/"];
   const historyPage = path === "/history";
   const toolsPage = path === "/tools";
+  if (!toolsPage || anchor === "record-title") mediaTools.review.close();
   if (!toolsPage && !byId("tools-page").hidden) {
     state.toolsCaptureRevision++;
     mediaTools.stopCapture();
@@ -1765,6 +1766,10 @@ mountStudioWebMcp(byId, {
     inspect: inspectJourney, navigate: navigateJourney,
     transcript: () => location.pathname === "/tools" ? mediaTools.currentTranscript() : null,
     contextRevision: () => location.pathname === "/tools" ? mediaTools.contextRevision() : null,
+    review: (action, args) => {
+      if (location.pathname !== "/tools" || byId("tools-transcript").hidden) throw Error(uiText("Открой результат анализа."));
+      return mediaTools.review[action](args);
+    },
     peopleCount: enabled => mediaTools.peopleCount(enabled),
     seek: ms => {
       if (location.pathname !== "/tools") throw Error(uiText("Открой раздел транскрипции."));

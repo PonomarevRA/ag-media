@@ -88,3 +88,31 @@ class MeasurementMcpTests(IsolatedAsyncioTestCase):
                 with self.subTest(delta=delta), self.assertRaises(Exception):
                     await server.call_tool("ui_measure", {**args, **delta})
             self.assertEqual(len(sent), 1)
+
+
+    async def test_frame_geometry_sdk_dispatch_is_discoverable_and_read_only(self):
+        """Check typed paging and the ordinary MCP bridge command sent to the live report."""
+        sent = []
+
+        class Opener:
+            """Record the actual SDK bridge command after schema validation."""
+
+            def open(self, request, timeout):
+                sent.append(json.loads(request.data))
+                return io.BytesIO(b'{"status":"ok","result":{"kind":"camera","items":[]}}')
+
+        with TemporaryDirectory() as folder, patch("voice_studio.mcp.ui_bridge_mcp.urllib.request.build_opener", return_value=Opener()):
+            root = Path(folder)
+            server = build_server(StudioClient(1, root / "out"), studio_root=root / "studio")
+            tool = next(row for row in await server.list_tools() if row.name == "ui_frame_geometry")
+            self.assertTrue(tool.annotations.readOnlyHint)
+            self.assertEqual(PROFILES[tool.name][0], ("picture", "ui"))
+            args = {"window_id": "b" * 32, "revision": "a" * 32, "kind": "camera", "start_ms": 1000,
+                    "end_ms": 2000, "offset": 2, "limit": 3}
+            self.assertEqual(structured(await server.call_tool(tool.name, args))["status"], "ok")
+            self.assertEqual(sent[0], {"windowId": args["window_id"], "revision": args["revision"], "name": tool.name,
+                                       "arguments": {key: args[key] for key in ("kind", "start_ms", "end_ms", "offset", "limit")}})
+            for delta in ({"limit": 6}, {"offset": -1}, {"kind": "transcript"}, {"end_ms": 7_200_001}):
+                with self.subTest(delta=delta), self.assertRaises(Exception):
+                    await server.call_tool(tool.name, {**args, **delta})
+            self.assertEqual(len(sent), 1)

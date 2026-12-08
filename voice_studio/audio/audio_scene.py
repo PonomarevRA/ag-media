@@ -15,6 +15,7 @@ import wave
 
 from voice_studio.core.analysis_stages import stage
 from voice_studio.audio.speech_intonation import measure_intonation
+from voice_studio.audio.timeline_envelope import measure_envelope
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.audio.zipformer_audio import BASIS as ZIPFORMER_BASIS, classify_zipformer
 
@@ -162,6 +163,7 @@ def analyze_audio_scene(wav, cues, offset_ms, overlaps, emit, classifier="auto")
         try:
             with wave.open(str(wav)) as audio:
                 duration_ms = audio.getnframes() * 1000 // audio.getframerate()
+                envelope = measure_envelope(audio, offset_ms)
             pitch = measure_intonation(wav, cues, offset_ms, overlaps)
         except (OSError, EOFError, wave.Error):
             progress["state"] = "failed"
@@ -176,7 +178,8 @@ def analyze_audio_scene(wav, cues, offset_ms, overlaps, emit, classifier="auto")
             sound["startMs"] += offset_ms
             sound["endMs"] += offset_ms
         return {"audioLayers": sorted([*sounds, *pitch], key=lambda row: (row["startMs"], row["kind"])),
-                "soundAnalysisStatus": status, "soundClassifier": backend}
+                "soundAnalysisStatus": status, "soundClassifier": backend,
+                **({"audioEnvelope": envelope} if envelope is not None else {})}
 
 
 def clean_audio_layers(rows, duration_ms):

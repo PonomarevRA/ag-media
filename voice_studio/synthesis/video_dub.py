@@ -13,7 +13,7 @@ from voice_studio.synthesis.commercial_voice import ready
 from voice_studio.audio.voice_quality import measure_dialogue, restore_dialogue
 from voice_studio.synthesis.accent_profiles import ANIME_PITCH_RATIO
 from voice_studio.synthesis.dub_background import (
-    BACKGROUND_WAV, MODEL_NAME, mix_english, prepare_background, recover_dialogue_reference,
+    BACKGROUND_WAV, MODEL_NAME, mix_english, prepare_background, prepare_dub_bed, recover_dialogue_reference,
 )
 from voice_studio.synthesis.dub_phrase_prosody import AUDIO_ERRORS, apply_phrase_prosody
 from voice_studio.synthesis.dub_pronunciation import expand_technical_initialisms
@@ -28,6 +28,7 @@ from voice_studio.speech.recognition import translate_clips
 MAX_DUB_CUES = 400
 MAX_SPEED = 1.8
 MIN_SPEED = .8
+MAX_CUE_PITCH = 1.5
 SLOT = BoundedSemaphore(1)
 ENGLISH_WAV = "english.wav"
 DIALOGUE_WAV = "english-dialogue.wav"
@@ -67,7 +68,6 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
     dub_language = metadata.get("dubLanguage", "en") if require_text else "en"
     if dub_language not in ("ru", "en"):
         raise ValueError("Выбери русский или английский язык дубляжа.")
-    mode = pronunciation_mode(metadata.get("pronunciationMode", "source"), dub_language)
     expand_initialisms = metadata.get("expandInitialisms", False) if require_text else False
     if type(expand_initialisms) is not bool:
         raise ValueError("Некорректная настройка чтения сокращений.")
@@ -75,6 +75,8 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
     language = metadata.get("sourceLanguage")
     if not isinstance(language, str) or language not in AUDIO_LANGUAGES:
         raise ValueError("Нужна расшифровка на русском, английском или китайском.")
+    default_mode = "neutral" if dub_language == "ru" and language != "ru" else "source"
+    mode = pronunciation_mode(metadata.get("pronunciationMode", default_mode), dub_language)
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_DUB_CUES:
         raise ValueError("Для дубляжа нужно от 1 до 400 реплик.")
     cues = []
@@ -111,6 +113,11 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
             if type(speed) not in (int, float) or not MIN_SPEED <= speed <= MAX_SPEED:
                 raise ValueError(f"Укажи темп от 0,8 до 1,8 для реплики №{index}.")
             cue["tempo"] = speed
+        if require_text and (pitch := row.get("pitchSemitones")) is not None:
+            if type(pitch) not in (int, float) or not -MAX_CUE_PITCH <= pitch <= MAX_CUE_PITCH:
+                raise ValueError(f"Укажи высоту от −1,5 до +1,5 полутона для реплики №{index}.")
+            if pitch:
+                cue["pitchSemitones"] = pitch
         cues.append(cue)
         last_end = end
     return cues, language
@@ -228,6 +235,22 @@ def filter_pcm(pcm, filters, folder):
         return audio.readframes(audio.getnframes())
 
 
+def shift_cue_pitch(pcm, semitones, folder, index):
+    """Adjust a fitted cue's register while preserving formants and sample count."""
+    frames = len(pcm) // 2
+    if frames < sample_index(80):
+        raise ValueError(f"Реплика №{index} слишком короткая для изменения высоты.")
+    filters = (f"rubberband=pitch={2 ** (semitones / 12):.10f}:formant=preserved,"
+               f"apad,atrim=end_sample={frames}")
+    try:
+        shifted = filter_pcm(pcm, filters, folder)
+    except AUDIO_ERRORS as error:
+        raise ValueError(f"Не удалось изменить высоту реплики №{index}.") from error
+    if len(shifted) != len(pcm) or not any(shifted):
+        raise ValueError(f"Не удалось изменить высоту реплики №{index}.")
+    return shifted
+
+
 def fit_voice(pcm, cue, window, folder):
     """Align speech to the original edges and increase tempo only as needed to fit."""
     first, last = speech_edges(pcm, RATE)
@@ -277,7 +300,9 @@ def render_cue(cue, index, references, window, folder, deadline):
         seed = 419 + index + (0 if prompt is fallback else attempt * 1009)
         try:
             mode = "source" if prompt.get("accentStyle") else cue.get("pronunciationMode", "source")
-            generate("qwen", {"output": str(raw), "text": text, "language": language,
+            # Keep the model default for the first performance. Tighten sampling on a slot retry.
+            sampling = {"speechSampling": "stable"} if attempt and prompt is primary else {}
+            generate("qwen", {"output": str(raw), "text": text, "language": language, **sampling,
                               "seed": seed, "references": [prompt],
                               "pronunciationMode": mode,
                               "verbatimText": "spokenText" in cue,
@@ -293,6 +318,9 @@ def render_cue(cue, index, references, window, folder, deadline):
             rate = round(RATE * ANIME_PITCH_RATIO)
             pcm = filter_pcm(pcm, f"asetrate={rate},aresample={RATE},atempo={RATE / rate:.6f}", folder)
         if fit := fit_cue_voice(pcm, cue, window, folder):
+            if shift := cue.get("pitchSemitones"):
+                fitted, start, end, speed = fit
+                fit = (shift_cue_pitch(fitted, shift, folder, index), start, end, speed)
             return (*fit, round(len(pcm) * 500 / RATE), prompt is fallback)
         if "tempo" in cue and not fallback:
             break
@@ -344,7 +372,7 @@ def mux_tracks(source, folder, source_lang, dub_language, video_codec, audio_cod
             str(folder / video_file)], timeout=360)
 
 
-def prepare_clean_mix(source, folder, report, dialogue, clean_mix):
+def prepare_clean_mix(source, folder, report, dialogue, background, clean_mix):
     """Add optional dialogue treatment while reusing the exact original bed."""
     cues = report["cues"]
     original = folder / "reference-source.wav"
@@ -360,7 +388,7 @@ def prepare_clean_mix(source, folder, report, dialogue, clean_mix):
         spans = [(cue["renderedStartMs"], cue["renderedEndMs"]) for cue in cues]
         profiles.update(restore_dialogue(folder / dialogue, cleaned, spans))
         if profiles["status"] == "enhanced":
-            mix_english(cleaned, folder / BACKGROUND_WAV, report["durationMs"], clean_mix)
+            mix_english(cleaned, background, report["durationMs"], clean_mix)
             profiles["file"] = clean_mix.name
     except (OSError, ValueError, subprocess.SubprocessError, wave.Error) as error:
         logging.getLogger(__name__).warning("Optional clean dub track failed: %s", error)
@@ -381,13 +409,14 @@ def follow_source_prosody(folder, dialogue, cues):
 
 def finish_video_dub(source, folder, archive, report, video_codec, audio_codec):
     """Mix the aligned dialogue with the source bed and package the final media."""
-    report = {**report, "background": {"model": MODEL_NAME, "file": BACKGROUND_WAV}}
+    background, background_audit = prepare_dub_bed(folder, report["cues"], report["durationMs"])
+    report = {**report, "background": {**background_audit, "model": MODEL_NAME, "file": BACKGROUND_WAV}}
     language = report["dubLanguage"]
     mixed, dialogue, video_file, subtitle_file = DUB_FILES[language]
     text_key = "englishText" if language == "en" else "targetText"
-    mix_english(folder / dialogue, folder / BACKGROUND_WAV, report["durationMs"], folder / mixed)
+    mix_english(folder / dialogue, background, report["durationMs"], folder / mixed)
     clean_mix = folder / f"{Path(mixed).stem}-clean.wav"
-    quality = prepare_clean_mix(source, folder, report, dialogue, clean_mix)
+    quality = prepare_clean_mix(source, folder, report, dialogue, background, clean_mix)
     report["audioQuality"] = quality
     clean_track = clean_mix if quality["status"] == "enhanced" else None
     mux_tracks(source, folder, report["sourceLanguage"], language, video_codec, audio_codec, clean_track)
@@ -395,8 +424,9 @@ def finish_video_dub(source, folder, archive, report, video_codec, audio_codec):
         f"{index}\n{srt_time(cue['renderedStartMs'])} --> {srt_time(cue['renderedEndMs'])}\n{cue[text_key]}"
         for index, cue in enumerate(report["cues"], 1)) + "\n"
     with ZipFile(archive, "w", compression=ZIP_STORED) as output:
-        for filename in (mixed, dialogue, BACKGROUND_WAV, video_file):
+        for filename in (mixed, dialogue, video_file):
             output.write(folder / filename, filename)
+        output.write(background, BACKGROUND_WAV)
         if clean_track:
             output.write(clean_track, clean_track.name)
         output.writestr(subtitle_file, subtitles)
@@ -422,7 +452,7 @@ def build_video_dub(source, metadata, folder, archive, *, voice_prompts=None):
         _, dialogue, _, _ = DUB_FILES[dub_language]
         audit = create_dialogue_track(cues, references, windows, duration, folder, dialogue)
         report = {"durationMs": duration, "sourceLanguage": language, "dubLanguage": dub_language, "model": "qwen",
-                  "pronunciationMode": metadata.get("pronunciationMode", "source"),
+                  "pronunciationMode": cues[0].get("pronunciationMode", "source"),
                   "references": reference_report(references),
                   "phraseProsody": follow_source_prosody(folder, dialogue, audit),
                   "cues": audit}

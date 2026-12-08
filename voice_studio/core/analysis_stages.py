@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from threading import Lock
 from time import monotonic
 
+from voice_studio.core.analysis_cancel import AnalysisCancelled, acquire_for_analysis, check_cancelled
 from voice_studio.core.analysis_runs import stage_error
 
 MAX_ACTIVITY_CUES = 64
@@ -32,8 +33,9 @@ def queued_stage_slot(slot, emit, name, *, already_started=False):
     if queued:
         emit({"stage": name, "state": "queued",
               "reason": "Ждём завершения другого этапа анализа видео."})
-        slot.acquire()
+        acquire_for_analysis(slot)
     try:
+        check_cancelled()
         if queued and already_started:
             emit({"stage": name, "state": "running"})
         yield
@@ -44,12 +46,13 @@ def queued_stage_slot(slot, emit, name, *, already_started=False):
 @contextmanager
 def stage(emit, name):
     """Emit the start and outcome of one stage, including its measured wall time."""
+    check_cancelled()
     started = monotonic()
     status = {"state": "done"}
     emit({"stage": name, "state": "running"})
     try:
         yield status
-    except (BrokenPipeError, ConnectionResetError):
+    except (AnalysisCancelled, BrokenPipeError, ConnectionResetError):
         status["state"] = "running"
         raise
     except Exception as error:

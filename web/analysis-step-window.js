@@ -2,7 +2,12 @@ import {apiText, uiText} from "./i18n.js";
 import {mountEditorWindow} from "./editor-object-window.js";
 import {ANALYSIS_STAGE_CHOICES} from "./analysis-stage-selection.js";
 
-const retryNames = new Map(ANALYSIS_STAGE_CHOICES);
+const retryNames = new Map([
+  ...ANALYSIS_STAGE_CHOICES,
+  ["geometry", "Грани и перспектива"],
+  ["rhythm", "Ритмы в кадре"],
+  ["backtrack", "Уточнение начала треков"],
+]);
 
 /** Show a measured step in the same working-window and recovery system as object details. */
 export function mountAnalysisStepWindow(find, retry) {

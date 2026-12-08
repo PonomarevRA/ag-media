@@ -1,5 +1,6 @@
 """Transcribe a local recording with multilingual Whisper."""
 
+from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled, run_analysis_process
 from voice_studio.mod_runtime import current_snapshot, model_provider
 
 import json
@@ -117,6 +118,7 @@ def watch_whisper_windows(command, jobs, timeout, on_window):
     with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         try:
             while process.poll() is None:
+                check_cancelled()
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     break
@@ -166,7 +168,7 @@ def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_wi
     model = MODEL if model is None else model
     if not ready(model):
         raise ValueError("Локальная модель Whisper недоступна.")
-    if not LOCK.acquire(timeout=wait):
+    if not acquire_for_analysis(LOCK, wait):
         raise ValueError("Whisper уже обрабатывает запись. Попробуй ещё раз.")
     try:
         command = [str(current_cli()), "-m", str(model), "-l", language, "-oj", *options, "-ng", "-t", str(threads)]
@@ -174,7 +176,7 @@ def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_wi
             command.extend(["-f", str(wav), "-of", str(output)])
         if on_window is not None:
             return watch_whisper_windows(command, jobs, timeout, on_window)
-        subprocess.run(command, check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_analysis_process(command, check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return [read_whisper_output(output) for _, output in jobs]
     except (BrokenPipeError, ConnectionResetError):
         raise

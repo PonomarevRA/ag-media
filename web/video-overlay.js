@@ -326,18 +326,22 @@ function after(items, time, stamp) {
 
 const frameTime = frame => frame.timeMs;
 
-/** Show a sampled person count only near its timestamp on the same shot. */
-export function personCountAt(samples, cuts, time, visualCuts = []) {
+/** Find the nearest measured people sample without blending observations across a cut. */
+function personSampleAt(samples, cuts, time, visualCuts = []) {
   const index = after(samples, time, frameTime);
   const candidates = [samples[index - 1], samples[index]].filter(Boolean);
   const shot = after(cuts, time, value => value);
   const visualShot = after(visualCuts, time, value => value);
-  const hit = candidates
+  return candidates
     .filter(row => Math.abs(row.timeMs - time) <= 500
       && after(cuts, row.timeMs, value => value) === shot
       && after(visualCuts, row.timeMs, value => value) === visualShot)
     .sort((a, b) => Math.abs(a.timeMs - time) - Math.abs(b.timeMs - time))[0];
-  return hit?.count ?? null;
+}
+
+/** Show a sampled person count only near its timestamp on the same shot. */
+export function personCountAt(samples, cuts, time, visualCuts = []) {
+  return personSampleAt(samples, cuts, time, visualCuts)?.count ?? null;
 }
 
 /** Prefer a measured object check, including a check with zero detections. */
@@ -349,6 +353,342 @@ export function sceneFrameAt(frames, cuts, time, radius = SCENE_RADIUS_MS) {
     after(cuts, frame.timeMs, value => value) === shot;
   if (eligible(previous) && (!eligible(next) || time - previous.timeMs <= next.timeMs - time)) return previous;
   return eligible(next) ? next : null;
+}
+
+const FRAME_ANALYSIS_RADIUS_MS = 750;
+const EDGE_COLOR = "#f7dfad";
+const PERSPECTIVE_COLOR = "#7cd9ff";
+const RHYTHM_COLOR = "#f8a8db";
+const INTERFACE_GEOMETRY_COLOR = "#8be7c4";
+const MAX_DRAWN_EDGES = 36;
+const MAX_PERSPECTIVE_RAYS = 3;
+export const SURFACE_LABELS = Object.freeze({road: "Дорога", table: "Стол", window: "Окно", wall: "Стена", fence: "Ограда"});
+
+/** Index measured samples, source cuts and covered windows once per report update. */
+export function indexFrameAnalysis(layer) {
+  const samples = Array.isArray(layer?.samples) ? layer.samples
+    .filter(sample => Number.isFinite(sample?.timeMs) && sample.timeMs >= 0)
+    .sort((a, b) => a.timeMs - b.timeMs) : [];
+  const windows = Array.isArray(layer?.windows) ? layer.windows
+    .filter(window => window?.status === "ok" && Number.isFinite(window.startMs) &&
+      Number.isFinite(window.endMs) && window.endMs > window.startMs) : [];
+  const cuts = Array.isArray(layer?.shotStartsMs) ? [...new Set([
+    ...layer.shotStartsMs.filter(stamp => Number.isFinite(stamp) && stamp >= 0),
+    ...windows.flatMap(window => [window.startMs, window.endMs]),
+  ])].sort((a, b) => a - b) : null;
+  return {samples, windows, cuts, bounded: Array.isArray(layer?.windows)};
+}
+
+/** A sampled mark can preview within its shot, with an exact-only fallback when cuts are unknown. */
+export function frameAnalysisAt(layer, reportCuts, timeMs) {
+  const window = layer.windows.find(row => row.startMs <= timeMs && timeMs < row.endMs);
+  if (layer.bounded && !window) return null;
+  const cutClock = layer.cuts ?? (reportCuts.length ? reportCuts : null);
+  const sample = sceneFrameAt(layer.samples, cutClock ?? [], timeMs, cutClock ? FRAME_ANALYSIS_RADIUS_MS : 1);
+  if (sample && window && (sample.timeMs < window.startMs || sample.timeMs >= window.endMs)) return null;
+  return sample;
+}
+
+const imagePoint = ({x, y}) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
+
+/** Show the measured span of supporting edges and mark the separately inferred convergence. */
+function drawPerspective(ctx, points, edges, width, height) {
+  const familyColors = [PERSPECTIVE_COLOR, "#dbb7ff", "#ffbb8e", "#a9dfa0", "#f2df9a"];
+  ctx.setLineDash([]);
+  for (const [index, point] of points.slice(0, familyColors.length).entries()) {
+    if (!point) continue;
+    const parallel = point.kind === "parallel";
+    if (!parallel && (!Number.isFinite(point.x) || !Number.isFinite(point.y)
+        || Math.abs(point.x) > 64 || Math.abs(point.y) > 64)) continue;
+    ctx.strokeStyle = ctx.fillStyle = familyColors[index];
+    const x = point.x * width, y = point.y * height;
+    let rays = 0;
+    ctx.beginPath();
+    const support = Array.isArray(point.edgeIndices) ? point.edgeIndices.map(index => edges[index]) : [];
+    for (const edge of support) {
+      if (!edge) continue;
+      const x1 = edge.x1 * width, y1 = edge.y1 * height;
+      const x2 = edge.x2 * width, y2 = edge.y2 * height;
+      const dx = x2 - x1, dy = y2 - y1;
+      const rx = x - (x1 + x2) / 2, ry = y - (y1 + y2) / 2;
+      const length = Math.hypot(dx, dy) * Math.hypot(rx, ry);
+      if (!parallel && (!length || Math.abs(dx * ry - dy * rx) / length > .12)) continue;
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      if (++rays === MAX_PERSPECTIVE_RAYS) break;
+    }
+    if (rays) ctx.stroke();
+    if (imagePoint(point)) ctx.fillRect(x - 2, y - 2, 4, 4);
+  }
+}
+
+/** Trace a bounded polygon or a qualified continuation in source coordinates. */
+function drawGeometryPath(ctx, points, width, height, closed) {
+  if (!Array.isArray(points) || points.length < 2 || points.length > 8 ||
+      !points.every(point => Array.isArray(point) && point.length === 2 && imagePoint({x: point[0], y: point[1]}))) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0][0] * width, points[0][1] * height);
+  for (const [x, y] of points.slice(1)) ctx.lineTo(x * width, y * height);
+  if (closed) ctx.closePath();
+  ctx.stroke();
+}
+
+/** Draw a local direction centered on the interval that supports it. */
+function drawMeasuredDirection(ctx, {points, angleDeg}, width, height) {
+  if (points?.length !== 2 || !Number.isFinite(angleDeg)) return;
+  const [[x, y], [u, v]] = points;
+  const angle = angleDeg * Math.PI / 180;
+  const halfLength = Math.min(30, Math.hypot((u - x) * width, (v - y) * height) / 2);
+  const dx = Math.cos(angle) * halfLength / width;
+  const dy = Math.sin(angle) * halfLength / height;
+  const centerX = (x + u) / 2;
+  const centerY = (y + v) / 2;
+  drawGeometryPath(ctx, [[centerX - dx, centerY - dy], [centerX + dx, centerY + dy]], width, height, false);
+}
+
+/** Mark measured edge junctions using short arms instead of extending every edge across the frame. */
+function drawCorners(ctx, corners, edges, width, height) {
+  ctx.setLineDash([]);
+  ctx.strokeStyle = PERSPECTIVE_COLOR;
+  ctx.fillStyle = PERSPECTIVE_COLOR;
+  const measured = corners.filter(corner => corner && imagePoint(corner) && Array.isArray(corner.edgeIndices));
+  const strongest = measured.slice(0, 4);
+  // Keep a supported foreground junction visible when the far wall contributes more candidates.
+  const foreground = measured.find(corner => corner.y >= .55 && corner.y < .94);
+  for (const corner of new Set(foreground ? [...strongest, foreground] : strongest)) {
+    const x = corner.x * width, y = corner.y * height;
+    ctx.beginPath();
+    for (const index of corner.edgeIndices.slice(0, 2)) {
+      const edge = edges[index];
+      if (!edge) continue;
+      const a = [edge.x1 * width - x, edge.y1 * height - y];
+      const b = [edge.x2 * width - x, edge.y2 * height - y];
+      const delta = Math.hypot(...a) > Math.hypot(...b) ? a : b;
+      const length = Math.hypot(...delta);
+      if (length < 2) continue;
+      const fraction = Math.min(1, Math.max(14, Math.min(width, height) * .048) / length);
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + delta[0] * fraction, y + delta[1] * fraction);
+    }
+    ctx.stroke();
+    ctx.fillRect(x - 2, y - 2, 4, 4);
+  }
+}
+
+/** Draw a small selection of measured interface boxes without assigning UI behavior. */
+function drawInterfaceBlocks(ctx, blocks, width, height) {
+  ctx.strokeStyle = INTERFACE_GEOMETRY_COLOR;
+  ctx.setLineDash([3, 3]);
+  const grid = [];
+  const layout = [];
+  for (const block of blocks.slice(0, 16)) {
+    const box = block?.box;
+    if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) continue;
+    const [x, y, w, h] = box;
+    if (w <= 0 || h <= 0 || !imagePoint({x, y}) || !imagePoint({x: x + w, y: y + h})) continue;
+    (block.kind === "grid-cell" ? grid : layout).push(box);
+  }
+  ctx.beginPath();
+  for (const [x, y, w, h] of [...layout.slice(0, 5), ...grid.slice(0, 6)]) {
+    ctx.rect(x * width, y * height, w * width, h * height);
+  }
+  ctx.stroke();
+}
+
+const REFINED_KIND = {head: ["Голова", "face"], person: ["Фигура", "body"],
+  object: ["Предмет", "object"], text: ["Текст", "text"]};
+
+/** Resolve only verified intervals. An unverified gap must stay blank. */
+export function refinedTracksAt(tracks, stamp) {
+  const visible = [];
+  for (const track of tracks) {
+    if (!Object.hasOwn(REFINED_KIND, track.kind) || stamp < track.visibleFromMs || stamp >= track.firstObservedMs) continue;
+    const sample = track.samples.find(row => row.timeMs <= stamp && stamp < row.endMs);
+    if (sample) visible.push({...track, sample});
+  }
+  return visible;
+}
+
+/** Mark early, image-supported positions separately from raw detector results. */
+function drawRefinedTracks(ctx, tracks, width, height) {
+  if (!tracks.length) return;
+  ctx.save();
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1.5;
+  ctx.font = "600 12px system-ui";
+  for (const {kind, label, sample} of tracks) {
+    if (!Array.isArray(sample.box) || sample.box.length !== 4 || !sample.box.every(Number.isFinite)) continue;
+    const [x, y, w, h] = sample.box;
+    const [name, palette] = REFINED_KIND[kind];
+    const caption = (kind === "object" || kind === "text" ? label : uiText(name))?.slice(0, 42) || uiText(name);
+    const copy = uiText("Раннее наблюдение") + " · " + caption;
+    const size = Math.min(width, ctx.measureText(copy).width + 8);
+    const left = Math.max(0, Math.min(x * width, width - size));
+    const top = Math.max(0, y * height - 18);
+    ctx.strokeStyle = FRAME_COLORS[palette];
+    ctx.strokeRect(x * width, y * height, w * width, h * height);
+    ctx.fillStyle = "rgba(16, 13, 10, .94)";
+    ctx.fillRect(left, top, size, 18);
+    ctx.fillStyle = FRAME_COLORS[palette];
+    ctx.fillText(copy, left + 4, top + 13, Math.max(0, size - 8));
+  }
+  ctx.restore();
+}
+
+/** Keep playback marks to the measured patch centers. */
+function drawRhythms(ctx, rhythms, width, height) {
+  ctx.fillStyle = RHYTHM_COLOR;
+  for (const pattern of rhythms.slice(0, 4)) {
+    for (const point of rhythmPoints(pattern)) ctx.fillRect(point.x * width - 2, point.y * height - 2, 4, 4);
+  }
+}
+
+/** Read only the finite patch centers used by playback and frame inspection. */
+function rhythmPoints(pattern) {
+  const points = Array.isArray(pattern?.points)
+    ? pattern.points.slice(0, 18).filter(point => point && imagePoint(point)) : [];
+  return points.length >= 3 ? points : [];
+}
+
+/** On the paused inspection frame, show what each numbered rhythm matched. */
+export function paintRhythmDetails(ctx, rhythms, width, height) {
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = RHYTHM_COLOR;
+  ctx.lineWidth = 1.5;
+  ctx.font = "600 12px system-ui";
+  const labels = [];
+  for (const [index, pattern] of rhythms.slice(0, 4).entries()) {
+    const points = rhythmPoints(pattern);
+    if (!points.length) continue;
+    const boxes = Array.isArray(pattern.motifBoxes) ? pattern.motifBoxes.slice(0, 18)
+      .filter(box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite)) : [];
+    for (const [x, y, w, h] of boxes) ctx.strokeRect(x * width, y * height, w * width, h * height);
+    const x = Math.max(2, Math.min(width - 27, points[0].x * width + 5));
+    const start = Math.max(13, points[0].y * height - 7);
+    const y = [start, start + 15, start - 15, start + 30, start - 30].find(top =>
+      top >= 13 && top <= height - 3 && !labels.some(([a, b]) => Math.abs(a - x) < 27 && Math.abs(b - top) < 15));
+    if (y === undefined) continue;
+    labels.push([x, y]);
+    ctx.fillStyle = "#141318";
+    ctx.fillRect(x - 2, y - 11, 25, 14);
+    ctx.fillStyle = RHYTHM_COLOR;
+    ctx.fillText("#" + (index + 1), x, y);
+  }
+  ctx.restore();
+}
+
+/** Draw compensated movement vectors and one supported horizon, when available. */
+function drawSceneMotion(ctx, motion, edges, width, height) {
+  ctx.strokeStyle = ctx.fillStyle = FRAME_COLORS.object;
+  const valid = motion.slice(0, 3).filter(row => [row?.from, row?.to].every(point =>
+    Array.isArray(point) && point.length === 2 && imagePoint({x: point[0], y: point[1]})));
+  const reference = valid.find(row => row.edgeIndices?.length);
+  const horizon = reference?.horizon;
+  if (reference) {
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (const index of reference.edgeIndices.slice(0, 2)) {
+      const edge = edges[index];
+      if (edge) {
+        ctx.moveTo(edge.x1 * width, edge.y1 * height);
+        ctx.lineTo(edge.x2 * width, edge.y2 * height);
+      }
+    }
+    ctx.stroke();
+  }
+  if (Array.isArray(horizon) && horizon.length === 2 && horizon.every(point =>
+    Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))) {
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(horizon[0][0] * width, horizon[0][1] * height);
+    ctx.lineTo(horizon[1][0] * width, horizon[1][1] * height);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for (const row of valid) {
+    const [x, y] = [row.to[0] * width, row.to[1] * height];
+    const [a, b] = [row.from[0] * width, row.from[1] * height];
+    const angle = Math.atan2(y - b, x - a);
+    const arm = Math.min(9, Math.hypot(x - a, y - b) * .6);
+    ctx.beginPath();
+    ctx.moveTo(a, b);
+    ctx.lineTo(x, y);
+    for (const turn of [-.55, .55]) {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x - arm * Math.cos(angle + turn), y - arm * Math.sin(angle + turn));
+    }
+    ctx.stroke();
+  }
+}
+
+/** Paint each opt-in overlay independently within the decoded image bounds. */
+export function paintFrameAnalysis(ctx, width, height, geometry, rhythm, toggles) {
+  if ((!geometry || (!toggles.edges && !toggles.perspective)) && (!rhythm || !toggles.rhythm)) return;
+  const edges = Array.isArray(geometry?.edges) ? geometry.edges.slice(0, 120).map(edge =>
+    edge && imagePoint({x: edge.x1, y: edge.y1}) && imagePoint({x: edge.x2, y: edge.y2}) ? edge : null) : [];
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, width, height);
+  ctx.clip();
+  ctx.lineWidth = 1.5;
+  ctx.shadowColor = "#141318";
+  ctx.shadowBlur = 2;
+  if (toggles.edges && edges.length) {
+    ctx.strokeStyle = EDGE_COLOR;
+    ctx.beginPath();
+    for (const edge of edges.filter(Boolean).slice(0, MAX_DRAWN_EDGES)) {
+      ctx.moveTo(edge.x1 * width, edge.y1 * height);
+      ctx.lineTo(edge.x2 * width, edge.y2 * height);
+    }
+    ctx.stroke();
+  }
+  if (toggles.edges && geometry?.interfaceBlocks?.length) {
+    drawInterfaceBlocks(ctx, geometry.interfaceBlocks, width, height);
+  }
+  if (toggles.edges && Array.isArray(geometry?.surfaces)) {
+    ctx.strokeStyle = FRAME_COLORS.object;
+    ctx.setLineDash([2, 4]);
+    for (const surface of geometry.surfaces.slice(0, 5)) {
+      if (Object.hasOwn(SURFACE_LABELS, surface?.kind)) drawGeometryPath(ctx, surface.polygon, width, height, true);
+    }
+  }
+  if (toggles.perspective) {
+    const families = geometry?.perspectiveFamilies ?? geometry?.vanishingPoints;
+    if (Array.isArray(families)) drawPerspective(ctx, families, edges, width, height);
+    if (Array.isArray(geometry?.corners)) drawCorners(ctx, geometry.corners, edges, width, height);
+    if (Array.isArray(geometry?.objectMotion)) drawSceneMotion(ctx, geometry.objectMotion, edges, width, height);
+    if (Array.isArray(geometry?.surfaces)) {
+      ctx.strokeStyle = PERSPECTIVE_COLOR;
+      for (const surface of geometry.surfaces.slice(0, 5).filter(Boolean)) {
+        if (surface.textureDirections?.length) {
+          ctx.setLineDash([2, 3]);
+          for (const section of surface.textureDirections.slice(0, 4)) {
+            drawMeasuredDirection(ctx, section, width, height);
+          }
+        } else if (surface.axis) {
+          ctx.setLineDash([5, 4]);
+          if (Number.isFinite(surface.confirmation?.angleDeg)) {
+            drawMeasuredDirection(ctx, {points: surface.axis, angleDeg: surface.confirmation.angleDeg}, width, height);
+          } else {
+            drawGeometryPath(ctx, surface.axis, width, height, false);
+          }
+        }
+      }
+      ctx.setLineDash([]);
+    }
+  }
+  if ((toggles.edges || toggles.perspective) && Array.isArray(geometry?.guideLinks)) {
+    ctx.strokeStyle = PERSPECTIVE_COLOR;
+    ctx.setLineDash([3, 3]);
+    for (const link of geometry.guideLinks.slice(0, 12)) {
+      if (link.points?.length === 2) drawGeometryPath(ctx, link.points, width, height, false);
+    }
+    ctx.setLineDash([]);
+  }
+  if (toggles.rhythm && Array.isArray(rhythm?.rhythms)) {
+    drawRhythms(ctx, rhythm.rhythms, width, height);
+  }
+  ctx.restore();
 }
 
 const sampleTime = ([time]) => time;
@@ -544,12 +884,15 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   const speaker = phrase && effectiveSpeaker(phrase);
   const speechLabel = overlap ?? (speaker ? uiText`Спикер ${speaker}` : null);
   if (phrase) drawCaption(ctx, phrase, anchored, width, height, speechLabel, labels);
+  const personSample = onFrame && personSampleAt(evidence?.editorTimeline?.personPilot?.samples ?? [],
+    cuts, timeMs, lookups?.personCuts);
   onFrame?.({
     timeMs, faces, marks, speakingFaces, phrase, speechLabel,
-    personCount: personCountAt(evidence?.editorTimeline?.personPilot?.samples ?? [], cuts, timeMs, lookups?.personCuts),
+    personCount: personSample?.count ?? null, personSample,
     shot: cuts.length ? Math.max(1, after(cuts, timeMs, value => value) + (cuts[0] > 0 ? 1 : 0)) : null,
     objects, text, panels, changes: frameChanges, graphics,
     panelTimeMs: panelFrame?.timeMs, objectTimeMs: nearbyFrame?.timeMs,
+    depthPairs: nearbyFrame?.depthPairs,
   });
 }
 
@@ -638,9 +981,43 @@ export function previewExportPlan(measure, evidence, phrases, sceneFrames, cuts,
   return {format: "preview-v1", width, height, samples};
 }
 
-/** Render one synchronized overlay frame without consuming player input. */
+/** Resolve overlapping visual marks to the smallest measured rectangle at the clicked point. */
+export function frameMarkAt(frame, x, y) {
+  const candidates = [];
+  for (const hit of frame.faces ?? []) {
+    const [trackId, left, top, width, height, , faceId = trackId] = hit;
+    candidates.push({kind: "face", faceId, trackId, label: uiText`Лицо ${faceId}`,
+      box: [left, top, width, height], key: "faces", row: hit});
+  }
+  for (const [trackId, body] of frame.marks ?? []) {
+    candidates.push({kind: "body", trackId, label: uiText`Трек ${trackId}`, box: body.box, key: "marks", row: body});
+  }
+  const layers = {objects: "object", panels: "interface", changes: "change", graphics: "graphic", text: "text"};
+  for (const [key, kind] of Object.entries(layers)) {
+    for (const row of frame[key] ?? []) {
+      const text = row.text ?? row.recognition?.text?.[0]?.text;
+      candidates.push({kind, trackId: row.trackId, label: uiText(row.panelType ?? row.label ?? ""),
+        text, box: row.box, key, row});
+    }
+  }
+  let picked;
+  let area = Infinity;
+  for (const candidate of candidates) {
+    if (!candidate.box) continue;
+    const [left, top, width, height] = candidate.box;
+    if (width <= 0 || height <= 0 || x < left || x > left + width || y < top || y > top + height) continue;
+    if (width * height >= area) continue;
+    picked = candidate;
+    area = width * height;
+  }
+  if (!picked) return;
+  const {key, row, ...result} = picked;
+  const marks = key === "marks" ? new Map([[picked.trackId, row]]) : [row];
+  return {...result, frame: {...frame, [key]: marks}};
+}
+
 /** Mount the live overlay and notify the monitor after painting or hiding it. */
-export function mountVideoOverlay(video, canvas, options, toggle, onFrame, changeToggle) {
+export function mountVideoOverlay(video, canvas, options, toggle, onFrame, changeToggle, onInspect, frameToggles = {}) {
   const ctx = canvas.getContext("2d");
   const frameCallbacks = typeof video.requestVideoFrameCallback === "function";
   let evidence;
@@ -659,9 +1036,18 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   let changeRows = [];
   let inspectedChangeRows = [];
   let graphicRows = [];
+  let geometryLayer = indexFrameAnalysis(), rhythmLayer = indexFrameAnalysis();
+  let refinedTracks = [];
+  const controls = [
+    ["edges", frameToggles.edges],
+    ["perspective", frameToggles.perspective],
+    ["rhythms", frameToggles.rhythm],
+  ].filter(([, control]) => control);
   let changesAt = intervalLookup();
   let graphicsAt = regionLookup();
   let pending;
+  let currentFrame;
+  let inspected;
 
   /** Keep instant measurements and give reviewed crops a short, shot-local preview. */
   function visibleChanges(at) {
@@ -675,6 +1061,49 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     return graphics.concat(changes ?? []);
   }
 
+  /** Resolve one timestamp for the live monitor and the frozen inspector preview. */
+  function frameAnalysis(context, width, height, boundaries, stamp) {
+    if (!toggle.checked) return {};
+    const geometry = frameAnalysisAt(geometryLayer, boundaries, stamp);
+    const rhythm = frameToggles.rhythm?.checked ? frameAnalysisAt(rhythmLayer, boundaries, stamp) : null;
+    const flags = {
+      edges: frameToggles.edges?.checked,
+      perspective: frameToggles.perspective?.checked,
+      rhythm: frameToggles.rhythm?.checked,
+    };
+    const families = Array.isArray(geometry?.perspectiveFamilies) ? geometry.perspectiveFamilies : [];
+    const surfaces = Array.isArray(geometry?.surfaces) ? geometry.surfaces : [];
+    paintFrameAnalysis(context, width, height, geometry, rhythm, flags);
+    const early = refinedTracksAt(refinedTracks, Math.round(stamp));
+    drawRefinedTracks(context, early, width, height);
+    return {
+      refinedTrackCount: early.length,
+      refinedTracks: early,
+      edgeCount: flags.edges ? geometry?.edges?.length : 0,
+      perspectiveCount: flags.perspective ? geometry?.vanishingPoints?.length : 0,
+      familyCount: flags.perspective ? families.length : 0,
+      perspectiveConfirmations: (flags.perspective ? families.filter(row => row?.confirmation).length : 0)
+        + (flags.edges ? surfaces.filter(row => row?.confirmation).length : 0),
+      cornerCount: flags.perspective ? geometry?.corners?.length : 0,
+      blockCount: flags.edges ? geometry?.interfaceBlocks?.length : 0,
+      surfaces: flags.edges ? surfaces : undefined,
+      guideCount: flags.edges || flags.perspective ? geometry?.guideLinks?.length : 0,
+      rhythmCount: flags.rhythm ? rhythm?.rhythms?.length : 0,
+      rhythms: flags.rhythm ? rhythm?.rhythms : undefined,
+      rhythmTimeMs: flags.rhythm ? rhythm?.timeMs : undefined,
+      objectMotion: flags.perspective ? geometry?.objectMotion : undefined,
+      geometryTimeMs: flags.perspective ? geometry?.timeMs : undefined,
+      cameraMotion: geometry?.cameraMotion,
+    };
+  }
+
+  /** Share the exact painted evidence between the dock and the monitor hit target. */
+  function presentFrame(frame) {
+    currentFrame = frame;
+    onFrame?.(frame);
+  }
+
+  /** Redraw when the media clock, monitor dimensions or technical layers change. */
   function paint(time = video.currentTime) {
     const width = video.clientWidth;
     const height = video.clientHeight;
@@ -692,8 +1121,18 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     const [left, top, imageWidth, imageHeight] = imageBounds(video, width, height);
     const selected = sceneFrame && video.paused && Math.abs(timeMs - sceneFrame.timeMs) < 120 ? sceneFrame : null;
     ctx.translate(left, top);
-    paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, sceneCuts ?? (cuts.length ? cuts : inferredCuts), timeMs,
-                        Math.round(imageWidth), Math.round(imageHeight), selected, textFrames, lookups, onFrame, panelFrames, objectTracks, visibleChanges(timeMs));
+    const boundaries = sceneCuts ?? (cuts.length ? cuts : inferredCuts);
+    const structuralDetails = frameAnalysis(ctx, imageWidth, imageHeight, boundaries, timeMs);
+    paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, boundaries, timeMs,
+                        Math.round(imageWidth), Math.round(imageHeight), selected, textFrames, lookups,
+                        frame => presentFrame({...frame, ...structuralDetails}),
+                        panelFrames, objectTracks, visibleChanges(timeMs));
+    if (Array.isArray(inspected?.box) && Math.abs(timeMs - inspected.timeMs) < 100) {
+      const [x, y, w, h] = inspected.box;
+      ctx.strokeStyle = FRAME_COLORS[inspected.kind] ?? SPEAKING;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(x * imageWidth, y * imageHeight, w * imageWidth, h * imageHeight);
+    }
   }
 
   function schedule() {
@@ -720,17 +1159,26 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
 
   function update() {
     const hasVisualData = evidence?.timeline?.frames?.length || sceneFrame || sceneFrames.length || objectTracks?.rows.length ||
-      textFrames.length || panelFrames.length || changeRows.length || graphicRows.length;
+      textFrames.length || panelFrames.length || changeRows.length || graphicRows.length ||
+      geometryLayer.samples.length || rhythmLayer.samples.length || refinedTracks.length;
     const available = Boolean(ctx && hasVisualData && video.videoWidth);
     options.hidden = !available;
     if (changeToggle) {
       changeToggle.closest("label").hidden = !available || !changeRows.length;
       changeToggle.disabled = !toggle.checked;
     }
+    for (const [key, control] of controls) {
+      const {samples} = key === "rhythms" ? rhythmLayer : geometryLayer;
+      const hasMatches = sample => key === "perspective"
+        ? sample.vanishingPoints?.length || sample.corners?.length
+        : sample[key]?.length || (key === "edges" && sample.interfaceBlocks?.length);
+      control.closest("label").hidden = !available || !samples.some(hasMatches);
+      control.disabled = !toggle.checked;
+    }
     canvas.hidden = !available || !toggle.checked;
     if (canvas.hidden) {
       cancel();
-      onFrame?.(null);
+      presentFrame(null);
     }
     else {
       paint();
@@ -738,8 +1186,28 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     }
   }
 
+  // Native media controls keep the lower player strip. Every visual mark also has a keyboard-accessible frame row.
+  if (onInspect) video.addEventListener("click", event => {
+    if (!event.detail || event.defaultPrevented || !currentFrame || canvas.hidden || video.seeking) return;
+    const rect = video.getBoundingClientRect();
+    const y = event.clientY - rect.top;
+    if (video.controls && y > rect.height - 50) return;
+    const [left, top, width, height] = imageBounds(video, rect.width, rect.height);
+    const xRatio = (event.clientX - rect.left - left) / width;
+    const yRatio = (y - top) / height;
+    if (!Number.isFinite(xRatio + yRatio) || xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) return;
+    const mark = frameMarkAt(currentFrame, xRatio, yRatio);
+    if (!mark) return;
+    event.preventDefault();
+    onInspect(mark.kind, currentFrame, mark);
+  });
   toggle.addEventListener("change", update);
   changeToggle?.addEventListener("change", update);
+  for (const [, control] of controls) {
+    control.addEventListener("change", update);
+    const label = control.closest("label");
+    label.addEventListener("focusin", () => label.removeAttribute("data-hint-dismissed"));
+  }
   for (const event of ["loadedmetadata", "emptied", "error"]) video.addEventListener(event, update);
   video.addEventListener("play", schedule);
   for (const event of ["seeked", "pause", "ended"]) {
@@ -751,6 +1219,8 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   new ResizeObserver(() => paint()).observe(video);
 
   return {
+    /** Draw the pin only beside its measured time, leaving the exported overlays untouched. */
+    setInspection(target) { inspected = target; paint(); },
     exportBody(source) {
       if (!video.videoWidth || !Number.isFinite(video.duration)) {
         throw new Error(uiText("Дождись загрузки предпросмотра."));
@@ -766,6 +1236,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     /** Use the monitor renderer on a frozen source frame and return its nearby UI geometry. */
     paintSnapshot(context, width, height, stamp) {
       const boundaries = sceneCuts ?? (cuts.length ? cuts : inferredCuts);
+      frameAnalysis(context, width, height, boundaries, stamp);
       paintTechnicalFrame(context, evidence, phrases, sceneFrames, boundaries, stamp, width, height,
                           null, textFrames, lookups, undefined, panelFrames, objectTracks, visibleChanges(stamp));
       const rows = sceneFrameAt(interfaceFrames, boundaries, stamp)?.interfaces ??
@@ -779,6 +1250,12 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
           coveredByPanel(row.box, [panel], .98) && coveredByPanel(panel.box, [row], .98));
         return prior ? {...panel, elements: prior.elements, connections: prior.connections} : panel;
       });
+    },
+    /** Index the latest independent geometry and rhythm evidence without remounting the monitor. */
+    setFrameAnalysis(geometry, rhythm) {
+      geometryLayer = indexFrameAnalysis(geometry);
+      rhythmLayer = indexFrameAnalysis(rhythm);
+      update();
     },
     setSceneData(data) {
       const samples = data?.frames ?? [];
@@ -805,7 +1282,10 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
       update();
     },
     /** Replace the monitor data and reuse the object index across speech-only edits. */
-    setData(nextEvidence, nextPhrases, nextObjectClips) {
+    setData(nextEvidence, nextPhrases, nextObjectClips, refinement) {
+      refinedTracks = Array.isArray(refinement?.tracks) ? refinement.tracks.slice(0, 48).filter(track =>
+        track && Array.isArray(track.samples) && Number.isFinite(track.visibleFromMs) &&
+        Number.isFinite(track.firstObservedMs)) : [];
       if (objectClips !== nextObjectClips) {
         objectClips = nextObjectClips;
         objectTracks = indexObjectTracks(objectClips);

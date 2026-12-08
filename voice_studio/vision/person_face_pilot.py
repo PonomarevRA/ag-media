@@ -1,6 +1,6 @@
 """Sample visible people and retry YuNet on source-resolution head crops."""
 
-from voice_studio.mod_runtime import model_resource, is_replacement
+from voice_studio.mod_runtime import model_resource
 
 from collections import Counter
 import subprocess
@@ -15,6 +15,32 @@ BODY_STEP = 25
 RETRY_STEP = 5
 MAX_SOURCE_FRAMES = 16
 PERSON_SCORE = .45
+CROWD_PROPOSALS = 5
+CROWD_TILE_SCORE = .42
+CROWD_MIN_STEP = 12
+
+
+def crowd_tiles(width, height):
+    """Cover the view with six overlapping crops whose coordinates are in source pixels."""
+    xs = (0, .29, .58) if width >= height else (0, .42)
+    ys = (0, .42) if width >= height else (0, .29, .58)
+    span_x, span_y = (.42, .58) if width >= height else (.58, .42)
+    return [(round(x * width), round(y * height), round((x + span_x) * width), round((y + span_y) * height))
+            for y in ys for x in xs]
+
+
+def add_crowd_people(detector, image, baseline):
+    """Add confident crop detections after suppressing overlaps in full-frame coordinates."""
+    height, width = image.shape[:2]
+    candidates = []
+    for bounds in crowd_tiles(width, height):
+        candidates.extend(detector.detect_region(image, bounds, people=True, minimum_score=CROWD_TILE_SCORE))
+    people = list(baseline)
+    for hit in sorted(candidates, key=lambda row: row["score"], reverse=True):
+        if any(iou(hit["box"], other["box"]) >= .35 for other in people):
+            continue
+        people.append({**hit, "box": [round(value, 4) for value in hit["box"]]})
+    return people
 
 
 def head_region(box):
@@ -124,6 +150,7 @@ class PersonFacePilot:
         self.stats = Counter()
         self.regions = []
         self.next_sample = 0
+        self.next_crowd_sample = 0
         self.last_recovery = -RETRY_STEP - 1
         self.last_source_attempt = -BODY_STEP
         try:
@@ -142,9 +169,19 @@ class PersonFacePilot:
         except cv2.error:
             self.stats["bodyErrors"] += 1
             return None
-        hits = [hit for hit in hits if hit["score"] >= PERSON_SCORE]
-        self.regions = [head_region(hit["box"]) for hit in hits]
-        row = {"timeMs": sample.number * 40, "count": len(hits), "people": hits}
+        baseline = [hit for hit in hits if hit["score"] >= PERSON_SCORE]
+        # Keep the high-confidence full-view proposals for face recovery and tracking.
+        self.regions = [head_region(hit["box"]) for hit in baseline]
+        people = baseline
+        # A cut candidate can trigger extra baseline samples. Bound the expensive crop passes.
+        if len(hits) >= CROWD_PROPOSALS and sample.number >= self.next_crowd_sample:
+            self.next_crowd_sample = sample.number + CROWD_MIN_STEP
+            try:
+                people = add_crowd_people(self.people, sample.color, baseline)
+                self.stats["crowdPasses"] += 1
+            except cv2.error:
+                self.stats["crowdErrors"] += 1
+        row = {"timeMs": sample.number * 40, "count": len(people), "people": people}
         self.samples.append(row)
         return row
 

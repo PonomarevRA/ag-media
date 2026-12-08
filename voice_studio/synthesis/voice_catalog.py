@@ -34,6 +34,8 @@ def voice_catalog(profiles, recordings):
             "dubbingReady": bool(primary and metrics),
             "metrics": metrics,
         }
+        if report and (character := report.get("voiceCharacter")):
+            entry["voiceCharacter"] = character
         if style := saved_accent(profile["reference_report"]):
             entry["accentStyle"] = style
         result.append(entry)

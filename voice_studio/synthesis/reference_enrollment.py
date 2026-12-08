@@ -1,35 +1,28 @@
 """Inspect local takes and rank a clean representative for reference-based TTS."""
 
-from array import array
-from collections import defaultdict
 from hashlib import sha256
 from itertools import combinations
-from math import isfinite, log10, sqrt
+from math import isfinite, sqrt
 from pathlib import Path
 from statistics import median
 import subprocess
-import sys
 import wave
 
 from voice_paths import temporary_directory
 from voice_studio.audio.pauses import quiet_spans
+from voice_studio.audio.voice_character import FRAME_MS, characterize, pcm_samples, signal_summary, summarize_character
 from voice_studio.mod_runtime import current_snapshot
 from voice_studio.prosody.reference_script import spoken_words
 from voice_studio.speech.speaker_review import extract_embeddings
 from voice_studio.synthesis.prosody_alignment import RATE, contour_error, measured_contour, read_pcm, write_pcm
 
+from voice_studio.synthesis.reference_selection import consistent_group, order_references, reference_quality
+
 MAX_TAKES = 8
-VERSION = "reference-enrollment-v1"
-FRAME_MS = 20
-FRAME_SAMPLES = RATE * FRAME_MS // 1000
+VERSION = "reference-enrollment-v2"
 MIN_ACTIVE_MS = 1700
 MAX_REFERENCE_MS = 18_000
 EMBEDDING_MS = 3600
-
-
-def dbfs(value):
-    """Convert mean-square PCM power to dBFS with a finite reporting floor."""
-    return round(10 * log10(max(1.0, value) / 32768**2), 1)
 
 
 def inspect_take(row, path):
@@ -37,44 +30,30 @@ def inspect_take(row, path):
     pcm = read_pcm(path)
     if len(pcm) < RATE // 2 or len(pcm) % 2:
         raise ValueError("Incomplete reference PCM")
-    samples = array("h", pcm)
-    if sys.byteorder != "little":
-        samples.byteswap()
-    levels = []
-    clipped = 0
-    for start in range(0, len(samples), FRAME_SAMPLES):
-        frame = samples[start:start + FRAME_SAMPLES]
-        power = 0
-        for sample in frame:
-            power += sample * sample
-            clipped += int(sample <= -32760 or sample >= 32760)
-        levels.append(dbfs(power / len(frame)))
-    sorted_levels = sorted(levels)
-    loud = sorted_levels[9 * (len(levels) - 1) // 10]
-    threshold = max(-53, min(-32, loud - 18))
-    active = [index for index, level in enumerate(levels) if level >= threshold]
-    duration_ms = len(samples) * 1000 // RATE
-    active_ms = min(duration_ms, len(active) * FRAME_MS)
-    clipping = clipped / len(samples)
+    samples = pcm_samples(pcm)
+    signal, levels, threshold, active = signal_summary(samples)
+    duration_ms = signal["durationMs"]
     flags = []
-    if active_ms < MIN_ACTIVE_MS:
+    if signal["activeMs"] < MIN_ACTIVE_MS:
         flags.append("short-speech")
     if duration_ms > MAX_REFERENCE_MS:
         flags.append("long-take")
-    if clipping >= .001:
+    if signal["clippedFraction"] >= .001:
         flags.append("clipping")
-    if loud < -38:
+    if signal["speechDbfs"] < -38:
         flags.append("quiet")
     pitch = None if flags else measured_contour(path)
     pauses = [] if not active else quiet_spans(path, 200)
-    result = {"id": row["id"], "prompt": row.get("reference_prompt"), "durationMs": duration_ms,
-              "activeMs": active_ms, "speechDbfs": loud,
-              "quietDbfs": sorted_levels[(len(levels) - 1) // 10],
-              "clippedFraction": round(clipping, 5), "pauseCount": len(pauses),
+    result = {"id": row["id"], "prompt": row.get("reference_prompt"), **signal,
+              "qualityScore": reference_quality(signal),
+              "pauseCount": len(pauses),
               "pauseMs": round(sum(gap["end"] - gap["start"] for gap in pauses) * 1000),
               "pitchHz": pitch["pitchHz"] if pitch else None,
               "wordsPerMinute": round(len(spoken_words(row["text"])) * 60000 / duration_ms),
               "issues": flags}
+    result["clippedFraction"] = round(signal["clippedFraction"], 5)
+    if not flags and (character := characterize(samples, active)):
+        result["voiceCharacter"] = character
     windows = []
     if not flags:
         # Select the most active excerpts from distinct halves of a long take.
@@ -142,17 +121,16 @@ def batch_takes(rows, media):
 
 
 def pair_scores(takes, vectors):
-    """Expose comparable, uncalibrated cosine scores and each take's peer scores."""
-    pairs, peers = [], defaultdict(list)
-    for left, right in combinations(vectors, 2):
+    """Return comparable encoder scores and the exact reference pairs shown to the operator."""
+    pairs, scores = [], {}
+    for left, right in combinations(sorted(vectors), 2):
         a, b = vectors[left], vectors[right]
         if len(a) != len(b):
             continue
         score = max(-1.0, min(1.0, sum(x * y for x, y in zip(a, b, strict=True))))
-        peers[left].append(score)
-        peers[right].append(score)
+        scores[(left, right)] = score
         pairs.append({"left": takes[left]["id"], "right": takes[right]["id"], "cosine": round(score, 3)})
-    return pairs, peers
+    return pairs, scores
 
 
 def check_references(rows, media):
@@ -172,19 +150,17 @@ def check_references(rows, media):
                            if (vector := mean_embedding(values)) is not None}
             except (OSError, ValueError, subprocess.SubprocessError):
                 pass
-    pairs, peers = pair_scores(takes, vectors)
-    ranked = sorted(peers, key=lambda key: (-median(peers[key]), -min(peers[key]), key))
-    # Let the medoid use an unmarked take. Prefer neutral only within comparable agreement.
-    neutral = next((key for key in ranked if takes[key]["prompt"] in {"neutral-a", "neutral-b"}
-                    and median(peers[key]) >= median(peers[ranked[0]]) - .04), None)
-    if neutral is not None:
-        ranked.remove(neutral)
-        ranked.insert(0, neutral)
-    ordered = [takes[key]["id"] for key in ranked]
-    return {"version": VERSION, "metric": "speaker-embedding-cosine",
-            "encoderFingerprint": current_snapshot().fingerprint(["speech.embedding", "speech.embedding-resource"]),
-            "status": "compared" if peers else "insufficient-evidence",
-            "takes": takes, "pairs": pairs, "referenceIds": ordered}
+    pairs, scores = pair_scores(takes, vectors)
+    cluster = consistent_group(takes, scores)
+    ranked = order_references(takes, cluster, scores, [row["text"] for row in rows])
+    order = [takes[index]["id"] for index in ranked]
+    status = "compared" if order else "inconsistent" if pairs else "insufficient-evidence"
+    report = {"version": VERSION, "metric": "speaker-embedding-cosine",
+              "encoderFingerprint": current_snapshot().fingerprint(["speech.embedding", "speech.embedding-resource"]),
+              "status": status, "takes": takes, "pairs": pairs, "referenceIds": order}
+    if character := summarize_character([takes[index] for index in ranked]):
+        report["voiceCharacter"] = character
+    return report
 
 
 def delivery_comparison(original, generated):

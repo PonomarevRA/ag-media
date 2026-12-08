@@ -1,3 +1,5 @@
+import {mountAnalysisInspector} from "./analysis-inspector.js";
+import {mountAnalysisReview} from "./analysis-review.js";
 import {mountAnalysisStageSelection, stageSelectionQuery, retainedSpeakerEdits, speakerEditKey} from "./analysis-stage-selection.js";
 import {buildSpeakerGaze} from "./speaker-gaze.js";
 import {mountSpeakerProfileDialog} from "./speaker-profile-dialog.js";
@@ -6,7 +8,7 @@ import {mountTranscriptOcrChecks} from "./transcript-ocr-checks.js";
 import {mountTranscriptSrt} from "./transcript-srt.js";
 import {mountVideoShortcuts} from "./video-shortcuts.js";
 import {apiText, textFor, uiText} from "./i18n.js";
-import {mountVideoTimeline} from "./video-timeline.js";
+import {countDepthSamplesInPlan, mountVideoTimeline} from "./video-timeline.js";
 import {effectiveSpeaker, mixedSpeakerLabel} from "./speaker-label.js";
 import {mountTranscriptEditor, mountCueEditor} from "./transcript-editor.js";
 import {mergeAnalysisPartial, mountMediaAnalysis} from "./video-analysis.js";
@@ -68,7 +70,7 @@ export function mountTranscriptJSONDownload(button, currentReport) {
 
 /** Restore complete video/scene layers through the same setters for saved reports and live analysis. */
 export function applyReportEvidenceLayers(report, current, setters) {
-  for (const key of ["videoEvidence", "sceneEvidence"]) {
+  for (const key of Object.keys(setters)) {
     const value = report[key] ?? null;
     if (current[key] !== value) {
       current[key] = value;
@@ -111,6 +113,7 @@ function mountPreparationTabs(find) {
 export function mountMediaTranscript(request, currentLanguage) {
   const find = id => document.getElementById(id);
   const input = find("media-upload");
+  const cancelFile = find("media-analysis-cancel");
   const status = find("media-status");
   const playback = find("media-preview");
   const referenceComparison = mountReferenceComparison(find, playback);
@@ -121,17 +124,24 @@ export function mountMediaTranscript(request, currentLanguage) {
   const openProfile = (target, button) => profileDialog.open(typeof target === "object"
     ? faceProfile(target.faceId, displayedEvidence, exportData?.speakerProfileIndex, exportData?.durationMs)
     : activeProfiles.find(profile => profile.number === target), button, displayedEvidence);
+  const technicalLayer = find("media-overlay-toggle");
+  const updateFrameDetails = mountFrameDetails(find("media-frame-details"), inspectFrame);
   const overlay = mountVideoOverlay(playback, find("media-overlay"), find("media-overlay-options"),
-    find("media-overlay-toggle"), mountFrameDetails(find("media-frame-details"),
-      (...args) => frameInspection.open(...args)), find("media-change-toggle"));
-  const editorTimeline = mountVideoTimeline(find, playback, openProfile, overlay.paintSnapshot);
+    technicalLayer, updateFrameDetails, find("media-change-toggle"),
+    (kind, frame, mark) => inspectFrame(kind, null, frame, playback, mark), {
+      edges: find("media-edges-toggle"),
+      perspective: find("media-perspective-toggle"),
+      rhythm: find("media-rhythm-toggle"),
+    });
+  const editorTimeline = mountVideoTimeline(find, playback, openProfile, overlay.paintSnapshot, selectInspection);
   const frameInspection = mountFrameInspection(find, playback, {
     paint: overlay.paintSnapshot, openObject: editorTimeline.inspectFrameObject, openProfile,
     getSourceDigest: () => exportData?.sourceDigest,
+    countDepthSamples: stamp => countDepthSamplesInPlan(exportData, stamp),
   });
   mountVideoShortcuts(playback, find("media-panel"), () => displayedEvidence?.timeline?.stepMs ?? 40);
   const scene = mountVideoScene(find, playback, overlay, (number, timeMs, trigger) =>
-    frameInspection.open("shot", uiText("План"), {shot: number, timeMs}, trigger));
+    inspectFrame("shot", uiText("План"), {shot: number, timeMs}, trigger));
   const analysis = mountMediaAnalysis(find, rerunMediaStages);
   const stageSelection = mountAnalysisStageSelection(find, rerunMediaStages);
   const music = mountMusicSample(find, playback, request);
@@ -142,7 +152,43 @@ export function mountMediaTranscript(request, currentLanguage) {
   const result = find("media-result");
   const images = mountImageAnalysis(find, request, {onOpen: reset, setBusy: busy,
     workbench: find("media-panel").querySelector(".editor-workbench")});
-  mountTranscriptPanel(result, find("editor-inspector-toggle"));
+  const disclosure = mountTranscriptPanel(result, find("editor-inspector-toggle"));
+  const inspector = mountAnalysisInspector(find, {
+    expanded: disclosure.reveal, seek: seekInspection,
+    onChange: target => {
+      editorTimeline.setInspection?.(target);
+      overlay.setInspection(target);
+    },
+  });
+  /** Update the pinned result's seek action as the media becomes playable. */
+  function updateInspectorSource() {
+    inspector.setMedia(!playback.hidden && Number.isFinite(playback.duration));
+  }
+  for (const event of ["loadedmetadata", "emptied", "error"]) {
+    playback.addEventListener(event, updateInspectorSource);
+  }
+  updateInspectorSource();
+
+  /** Seek by the source clock on media, keeping the pinned report visible on a saved transcript. */
+  function seekInspection(timeMs) {
+    if (playback.hidden || !Number.isFinite(playback.duration)) return;
+    playback.pause();
+    const time = Math.min(timeMs / 1000, playback.duration);
+    if (Math.abs(playback.currentTime - time) >= .008) playback.currentTime = time;
+  }
+
+  /** Coordinate explicit selection across the evidence frame, transcript and timeline. */
+  function selectInspection(target) {
+    if (target?.kind === "shot" && target.shot !== undefined && !target.openDetails) {
+      target = {...target, openDetails: opener => frameInspection.open("shot", uiText("План"), target, opener)};
+    }
+    return inspector.select(target);
+  }
+
+  /** Open the exact mark's existing card, or list alternatives for an aggregate row. */
+  function inspectFrame(kind, label, frame, trigger, mark) {
+    frameInspection.open(kind, mark?.label ?? label ?? uiText("Данные кадра"), mark?.frame ?? frame, trigger);
+  }
   const sourceName = find("editor-source-name");
   const selectPreparationTab = mountPreparationTabs(find);
   const list = find("media-segments");
@@ -186,6 +232,9 @@ export function mountMediaTranscript(request, currentLanguage) {
   const bodyLayer = find("media-body");
   const gazeLayer = find("media-gaze");
   const sceneOption = find("media-scene");
+  const geometryOption = find("media-geometry");
+  const backtrackOption = find("media-backtrack");
+  const rhythmOption = find("media-rhythm");
   const layerCount = find("media-layer-count");
   const objectOptions = find("media-object-options");
   const objectSampling = find("media-object-sampling");
@@ -194,6 +243,8 @@ export function mountMediaTranscript(request, currentLanguage) {
   let videoEvidence;
   let displayedEvidence;
   let sceneEvidence;
+  let frameGeometry;
+  let visualRhythm;
   const start = find("capture-start");
   const stopButton = find("capture-stop");
   let mediaUrl;
@@ -225,11 +276,23 @@ export function mountMediaTranscript(request, currentLanguage) {
   const editing = mountTranscriptEditor(find, request, {
     current: () => exportData, title: () => draftTitle || uiText("Транскрипция"), apply: showMaterial,
     showDrafts: () => selectPreparationTab(find("media-drafts-tab")),
+    applyDraftText: data => {
+      replaceAnalysisCues(data.segments);
+      refreshSpeakerExport(data);
+      exportTranscript(data, true);
+    },
   });
   let monitor = null;
   let outputDevices = new Map();
   let latencyMs = null;
   let working = false;
+  let activeFileAnalysis = null;
+  const review = mountAnalysisReview(find, {
+    current: () => exportData, revision: () => uiContextRevision,
+    enabled: () => location.pathname === "/tools" && !find("tools-transcript").hidden,
+    position: () => Math.round(playback.currentTime * 1000),
+    select: selectInspection, apply: (edits, originals) => editing.patchTextBatch(edits, originals),
+  });
   /** An exact count takes precedence over the optional clustering threshold. */
   function speakerControls() {
     speakerCount.disabled = working || !distinguish.checked;
@@ -268,7 +331,8 @@ export function mountMediaTranscript(request, currentLanguage) {
   /** Replace an unsupported video with a temporary WebM on the same playback clock. */
   async function compatiblePreview() {
     const audioOnlyPlayback = playback.readyState >= 1 && !playback.videoWidth;
-    const hasVideoAnalysis = videoEvidence?.timeline || sceneEvidence?.frames?.length;
+    const hasVideoAnalysis = videoEvidence?.timeline || sceneEvidence?.frames?.length ||
+      frameGeometry?.samples?.length || visualRhythm?.samples?.length;
     if ((!playback.error && !audioOnlyPlayback) || !previewUpload || !hasVideoAnalysis) return;
     const source = previewUpload;
     previewUpload = null;
@@ -292,6 +356,7 @@ export function mountMediaTranscript(request, currentLanguage) {
 
   /** Free the last local media URL and reset the visible transcript. */
   function reset() {
+    if (disconnectFileAnalysis()) busy(false);
     images.clear();
     referenceComparison.reset();
     uiContextRevision++;
@@ -299,12 +364,14 @@ export function mountMediaTranscript(request, currentLanguage) {
     music.setSource(null);
     dubbing.setData(null, null);
     scene.setData(null);
+    overlay.setFrameAnalysis(null, null);
     overlay.setData(null, []);
     editorTimeline.setData(null);
     playback.pause();
     playback.removeAttribute("src");
     playback.load();
     playback.hidden = true;
+    updateInspectorSource();
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     mediaUrl = null;
     previewUpload = null;
@@ -322,9 +389,13 @@ export function mountMediaTranscript(request, currentLanguage) {
     list.replaceChildren();
     videoEvidence = null;
     displayedEvidence = null;
-    sceneEvidence = null;
+    sceneEvidence = frameGeometry = visualRhythm = null;
     evidenceStatus.hidden = true;
     exportData = null;
+    inspector.reset();
+    editorTimeline.setInspection?.(null);
+    overlay.setInspection(null);
+    review.reset();
     dialogueAudit.update(null);
     chat.reset();
     statistics.setData(null);
@@ -340,7 +411,7 @@ export function mountMediaTranscript(request, currentLanguage) {
     result.hidden = true;
   }
 
-  const videoLayers = [visual, peopleCount, bodyLayer, gazeLayer, sceneOption];
+  const videoLayers = [visual, peopleCount, bodyLayer, gazeLayer, sceneOption, geometryOption, rhythmOption, backtrackOption];
 
   /** Reflect the enabled layers and enforce their shared face-tracking dependency. */
   function syncVideoLayers(event) {
@@ -365,10 +436,11 @@ export function mountMediaTranscript(request, currentLanguage) {
     analysis.setAvailable(!active && Boolean(originalUpload));
     objectReconciliation.disabled = active;
     editing.setBusy(active);
-    input.disabled = kind.disabled = start.disabled = distinguish.disabled = active;
+    input.disabled = active && !activeFileAnalysis;
+    kind.disabled = start.disabled = distinguish.disabled = active;
     speechLanguage.disabled = audioClassifier.disabled = quality.disabled = visual.disabled = sceneOption.disabled = active;
     syncVideoLayers();
-    bodyLayer.disabled = gazeLayer.disabled = active;
+    bodyLayer.disabled = gazeLayer.disabled = geometryOption.disabled = rhythmOption.disabled = backtrackOption.disabled = active;
     speakerControls();
     recording.disabled = denoise.disabled = runTranscript.disabled = monitorButton.disabled = output.disabled = active;
     transcribeRecording.disabled = active || !recording.value;
@@ -392,17 +464,17 @@ export function mountMediaTranscript(request, currentLanguage) {
     for (const segment of segments) {
       const item = document.createElement("li");
       item.dataset.cueStart = String(segment.startMs);
+      item.dataset.cueEnd = String(segment.endMs);
       const stamp = Math.floor(segment.startMs / 1000);
       const clock = `${Math.floor(stamp / 60)}:${String(stamp % 60).padStart(2, "0")}`;
       const label = document.createElement(playback.hidden ? "span" : "button");
       label.textContent = clock;
+      label.className = "media-cue-stamp";
       if (!playback.hidden) {
         label.type = "button";
         label.setAttribute("aria-label", uiText("Перейти к ") + clock);
-        label.onclick = () => {
-          playback.currentTime = segment.startMs / 1000;
-          playback.play().catch(() => {});
-        };
+        label.onclick = () => selectInspection({kind: "speech", timeMs: segment.startMs,
+          startMs: segment.startMs, endMs: segment.endMs, text: segment.text}, label);
       }
       const words = document.createElement("div");
       words.dataset.agWidth = "content";
@@ -595,10 +667,11 @@ export function mountMediaTranscript(request, currentLanguage) {
     // Every publisher has applied a report mutation, including metadata-only refinements.
     uiContextRevision++;
     exportData = data;
+    review.update();
     stageSelection.setReport(data);
     dialogueAudit.update(data);
     displayedEvidence = editorFaceBindings(videoEvidence, data.segments);
-    overlay.setData(displayedEvidence, data.segments, data.objectTimeline);
+    overlay.setData(displayedEvidence, data.segments, data.objectTimeline, data.trackRefinement);
     const duration = Math.max(data.durationMs ?? 0, displayedEvidence?.editorTimeline?.durationMs ?? 0);
     const gazes = buildSpeakerGaze(displayedEvidence, duration);
     activeProfiles = speakerProfiles(data.segments, displayedEvidence, data.speakerProfileIndex, gazes);
@@ -621,6 +694,7 @@ export function mountMediaTranscript(request, currentLanguage) {
     json.hidden = false;
     videoExport.hidden = data.analysisComplete === false || !originalUpload || !(videoEvidence?.timeline || playback.videoWidth);
     result.hidden = false;
+    inspector.syncCues(false, data.segments);
   }
 
   playback.addEventListener("loadedmetadata", () => {
@@ -701,7 +775,9 @@ export function mountMediaTranscript(request, currentLanguage) {
 
   /** Keep one canonical visual-layer application path before cues, profiles, overlays and exports. */
   function applyVisualReport(data) {
-    applyReportEvidenceLayers(data, {videoEvidence, sceneEvidence}, {
+    const previousGeometry = frameGeometry;
+    const previousRhythm = visualRhythm;
+    applyReportEvidenceLayers(data, {videoEvidence, sceneEvidence, frameGeometry, visualRhythm}, {
       videoEvidence(value) {
         videoEvidence = value;
         updateVideoEvidenceStatus();
@@ -712,7 +788,13 @@ export function mountMediaTranscript(request, currentLanguage) {
         scene.setData(value);
         compatiblePreview();
       },
+      frameGeometry(value) { frameGeometry = value; },
+      visualRhythm(value) { visualRhythm = value; },
     });
+    if (previousGeometry !== frameGeometry || previousRhythm !== visualRhythm) {
+      overlay.setFrameAnalysis(frameGeometry, visualRhythm);
+      compatiblePreview();
+    }
   }
 
   /** Apply one report view. Audio and scene patches leave the current cue controls intact. */
@@ -738,27 +820,56 @@ export function mountMediaTranscript(request, currentLanguage) {
     return ["default", "auto", "ru", "en"].includes(language) ? language : "auto";
   }
 
+  /** Detach the current upload before cancelling its transport and any identified server job. */
+  function disconnectFileAnalysis() {
+    const run = activeFileAnalysis;
+    if (!run) return false;
+    activeFileAnalysis = null;
+    uploadSpeakerEdits = undefined;
+    run.controller.abort();
+    if (run.runId) request("analysis-cancel", {id: run.runId}).catch(() => {});
+    return true;
+  }
+
+  /** Release source controls immediately while preserving the measurements already displayed. */
+  cancelFile.onclick = () => {
+    if (!disconnectFileAnalysis()) return;
+    analysis.cancel();
+    status.textContent = "";
+    busy(false);
+  };
+
   /** Run the shared single-request path for uploads and fixed-length URL captures. */
   async function transcribe(route, payload, message, query = {}, retained = null) {
+    const tracked = route === "transcribe-media";
+    const run = tracked ? {controller: new AbortController(), runId: null} : null;
+    if (run) activeFileAnalysis = run;
     busy(true);
     status.textContent = message;
-    const tracked = route === "transcribe-media";
     let partial = null;
+    // A source-local rerun can return just its new layers. Keep previously measured optional layers.
+    const retainedLayers = {};
+    for (const key of ["frameGeometry", "visualRhythm", "trackRefinement"]) {
+      if (retained?.[key]) retainedLayers[key] = retained[key];
+    }
     if (tracked) {
       uploadSpeakerEdits = retainedSpeakerEdits(retained);
       analysis.start(query);
     }
     try {
       const options = {speech_lang: tracked ? speechLanguage.value : captureSpeechLanguage(), ...query};
-      if (tracked) {
+      if (run) {
+        options.signal = run.controller.signal;
         options.onProgress = event => {
+          if (activeFileAnalysis !== run) return;
+          if (typeof event.runId === "string") run.runId = event.runId;
           if (!event.partial) {
             analysis.update(event);
             return;
           }
           const next = mergeAnalysisPartial(partial, event.partial);
           if (next === partial) return;
-          displayAnalysisReport(next, next.segments !== partial?.segments, partial !== null);
+          displayAnalysisReport({...retainedLayers, ...next}, next.segments !== partial?.segments, partial !== null);
           if (!partial && !["pending", "invalidated"].includes(next.analysisStages?.speech?.state)) {
             status.textContent = uiText("Основной анализ готов. Дополнительные слои загружаются…");
           }
@@ -766,7 +877,8 @@ export function mountMediaTranscript(request, currentLanguage) {
         };
       }
       const final = await request(route, payload, options);
-      const data = displayAnalysisReport(final, true, partial !== null);
+      if (run && activeFileAnalysis !== run) return;
+      const data = displayAnalysisReport({...retainedLayers, ...final}, true, partial !== null);
       if (tracked) {
         analysis.finish(undefined, data.analysisStages, data.pipeline);
       }
@@ -787,15 +899,25 @@ export function mountMediaTranscript(request, currentLanguage) {
         + (data.speakerProfileWarning ? " · " + apiText(data.speakerProfileWarning) : "");
       return data;
     } catch (error) {
-      if (tracked) analysis.finish(error.message);
-      status.textContent = partial ? uiText`Основной результат доступен. Анализ слоёв прерван: ${error.message}` : error.message;
+      if (run && activeFileAnalysis !== run) return;
+      if (run && error.name === "AbortError") {
+        analysis.cancel();
+        status.textContent = "";
+      } else {
+        if (tracked) analysis.finish(error.message);
+        status.textContent = partial ? uiText`Основной результат доступен. Анализ слоёв прерван: ${error.message}` : error.message;
+      }
     } finally {
-      uploadSpeakerEdits = undefined;
-      busy(false);
+      if (!run || activeFileAnalysis === run) {
+        if (run) activeFileAnalysis = null;
+        uploadSpeakerEdits = undefined;
+        busy(false);
+      }
     }
   }
 
   input.onchange = () => {
+    if (working && !activeFileAnalysis) return;
     const files = Array.from(input.files);
     const file = files[0];
     if (!file) return;
@@ -841,6 +963,9 @@ export function mountMediaTranscript(request, currentLanguage) {
       query.people_count = peopleCount.checked && visual.checked ? "1" : "0";
       if (bodyLayer.checked) query.body = "1";
       if (gazeLayer.checked) query.gaze = "1";
+      if (geometryOption.checked) query.geometry = "1";
+      if (rhythmOption.checked) query.rhythm = "1";
+      if (backtrackOption.checked) query.backtrack = "1";
       if (sceneOption.checked) {
         query.scene = "1";
         query.object_sampling = objectSampling.value;
@@ -854,7 +979,17 @@ export function mountMediaTranscript(request, currentLanguage) {
   async function rerunMediaStages(ids, force) {
     if (working || !originalUpload) return;
     try {
-      const query = {...uploadQuery(originalUpload), ...stageSelectionQuery(ids, force)};
+      const query = uploadQuery(originalUpload);
+      if (ids.length === 1 && ["geometry", "rhythm", "backtrack"].includes(ids[0])) {
+        query.selected_stages = "";
+        delete query.force_stages;
+        delete query.geometry;
+        delete query.rhythm;
+        delete query.backtrack;
+        query[ids[0]] = "1";
+      } else {
+        Object.assign(query, stageSelectionQuery(ids, force));
+      }
       await transcribe("transcribe-media", originalUpload, uiText("Выполняем выбранные этапы…"), query, exportData);
     } catch (error) {
       status.textContent = error.message;
@@ -1147,7 +1282,7 @@ export function mountMediaTranscript(request, currentLanguage) {
   }
   addEventListener("pagehide", closeCapture);
   return {
-    openMaterial: editing.open, stopCapture: closeCapture,
+    openMaterial: editing.open, stopCapture: closeCapture, review,
     /** Read or update the saved preference for future video uploads. */
     peopleCount(enabled) {
       if (enabled === undefined) return {people_count: peopleCount.checked, available: visual.checked};

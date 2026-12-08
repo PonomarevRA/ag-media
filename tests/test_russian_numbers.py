@@ -46,7 +46,7 @@ class RussianNumberTests(TestCase):
 
     def test_identifiers_and_ambiguous_versions_are_preserved(self):
         examples = ("GW150914 и 86-X1", "IPv4 10.1.0.7", "версия 2.5", "SDK v1.2.3",
-                    "https://x.test/2015", "@".join(("a12", "example.com")), "+7 (912) 123-45-67")
+                    "https://x.test/2015", "a12@" "example.com", "+7 (912) 123-45-67")
         self.check_examples({text: text for text in examples})
 
     def check_examples(self, examples):

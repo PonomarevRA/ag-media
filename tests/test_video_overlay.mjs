@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {frameAnnotation, paintTechnicalFrame, personCountAt, previewChangeRegions, previewExportPlan, sceneFrameAt} from "../web/video-overlay.js";
+import {frameAnalysisAt, frameAnnotation, indexFrameAnalysis, paintFrameAnalysis, paintRhythmDetails, paintTechnicalFrame, personCountAt, previewChangeRegions, previewExportPlan, sceneFrameAt} from "../web/video-overlay.js";
 
 test("reviewed change regions remain inspectable briefly on the same shot", () => {
   const region = {box: [.61, .15, .30, .28], recognition: {status: "unclassified"}};
@@ -295,4 +295,123 @@ test("adjacent and reference change outlines for the same pixels appear once", (
   const repeated = {box: [.1, .5, .12, .2]};
   const separate = {box: [.8, .5, .15, .2]};
   assert.deepEqual(previewChangeRegions([main, repeated, separate], [], [], 1600), [main, separate]);
+});
+
+
+test("geometry icons independently draw measured edges, qualified links and repeating centers", () => {
+  const commands = [];
+  const ctx = {
+    save() {}, restore() {}, beginPath() {}, setLineDash() {}, moveTo() {},
+    rect: (...bounds) => commands.push(["bounds", ...bounds]),
+    clip: () => commands.push(["clip"]),
+    lineTo: (...point) => commands.push(["line", ...point]),
+    stroke() { commands.push(["stroke", this.strokeStyle]); },
+    fillRect: (...rect) => commands.push(["fill", ...rect]),
+  };
+  const geometry = {edges: [{x1: .2, y1: .2, x2: .6, y2: .2}, {x1: .68, y1: .2, x2: .8, y2: .2}],
+    guideLinks: [{points: [[.6, .2], [.68, .2]]}],
+    vanishingPoints: [{x: 1.25, y: .2, edgeIndices: [0, 1]}, {x: 1e99, y: 1e99}]};
+  const rhythm = {rhythms: [{points: [{x: .2, y: .6}, {x: .4, y: .6}, {x: .6, y: .6}]}]};
+  paintFrameAnalysis(ctx, 200, 100, geometry, rhythm, {});
+  assert.deepEqual(commands, []);
+  paintFrameAnalysis(ctx, 200, 100, geometry, rhythm, {edges: true});
+  assert.deepEqual(commands.splice(0), [["bounds", 0, 0, 200, 100], ["clip"], ["line", 120, 20],
+    ["line", 160, 20], ["stroke", "#f7dfad"], ["line", 136, 20], ["stroke", "#7cd9ff"]]);
+  paintFrameAnalysis(ctx, 200, 100, geometry, rhythm, {perspective: true});
+  assert.deepEqual(commands.splice(0), [["bounds", 0, 0, 200, 100], ["clip"], ["line", 120, 20],
+    ["line", 160, 20], ["stroke", "#7cd9ff"], ["line", 136, 20], ["stroke", "#7cd9ff"]]);
+  paintFrameAnalysis(ctx, 200, 100, geometry, rhythm, {rhythm: true});
+  assert.deepEqual(commands.filter(command => command[0] === "fill"),
+    [["fill", 38, 58, 4, 4], ["fill", 78, 58, 4, 4], ["fill", 118, 58, 4, 4]]);
+});
+
+test("perspective draws local texture directions only under the perspective toggle", () => {
+  const lines = [];
+  const ctx = {save() {}, restore() {}, beginPath() {}, setLineDash() {}, rect() {}, clip() {}, stroke() {},
+    moveTo: (...point) => lines.push(point), lineTo: (...point) => lines.push(point)};
+  const surface = {kind: "road", axis: [[.5, .85], [.5, .3]],
+    textureDirections: [{points: [[.5, .8], [.5, .6]], angleDeg: 0, support: 4, basis: "gabor-texture"}]};
+  paintFrameAnalysis(ctx, 100, 100, {surfaces: [surface]}, null, {perspective: true});
+  assert.deepEqual(lines.map(point => point.map(Math.round)), [[40, 70], [60, 70]]);
+  paintFrameAnalysis(ctx, 100, 100, {surfaces: [surface]}, null, {});
+  assert.equal(lines.length, 2);
+});
+
+test("camera inspector reports only accepted image motion with the correct roll sign", async () => {
+  const {cameraMotionLabel} = await import("../web/video-frame-details.js");
+  const motion = {status: "ok", rollDeg: -3.42, shiftX: .017, shiftY: .015, confidence: .843, support: 76};
+  assert.equal(cameraMotionLabel(motion), "Наклон кадра 3.4° против часовой стрелки · Сдвиг кадра ↘ · Опорные точки: 76");
+  assert.equal(cameraMotionLabel({...motion, status: "insufficient"}), "");
+  assert.equal(cameraMotionLabel({status: "ok", shiftX: .017, shiftY: .015}), "");
+});
+
+test("playback dots stay separate from numbered rhythm details and perspective motion", () => {
+  const boxes = [], groups = [], lines = [];
+  const ctx = {
+    save() {}, restore() {}, beginPath() {}, setLineDash() {}, moveTo() {}, rect() {}, clip() {}, stroke() {}, fillRect() {},
+    strokeRect: (...box) => boxes.push(box), fillText: (...label) => groups.push(label),
+    lineTo: (...line) => lines.push(line),
+  };
+  const rhythm = {rhythms: [{id: 1, points: [{x: .2, y: .6}, {x: .4, y: .6}, {x: .6, y: .6}],
+    motifBoxes: [[.15,.55,.1,.1], [.35,.55,.1,.1], [.55,.55,.1,.1]]}]};
+  const geometry = {objectMotion: [{from: [.5, .7], to: [.6, .7]}]};
+  paintFrameAnalysis(ctx, 200, 100, geometry, rhythm, {rhythm: true});
+  assert.equal(boxes.length, 0);
+  assert.equal(groups.length, 0);
+  assert.equal(lines.length, 0);
+  paintRhythmDetails(ctx, rhythm.rhythms, 200, 100);
+  assert.equal(boxes.length, 3);
+  assert.equal(groups[0][0], "#1");
+  lines.length = 0;
+  paintFrameAnalysis(ctx, 200, 100, geometry, rhythm, {perspective: true});
+  assert.deepEqual(lines[0], [120, 70]);
+  assert.equal(lines.length, 3);
+});
+
+test("optional overlays respect native shot cuts and analyzed source windows", () => {
+  const first = {timeMs: 100, edges: []};
+  const second = {timeMs: 1070, edges: []};
+  const layer = indexFrameAnalysis({
+    samples: [second, first], shotStartsMs: [500],
+    windows: [{startMs: 0, endMs: 400, status: "ok"}, {startMs: 1000, endMs: 1300, status: "ok"}],
+  });
+  assert.equal(frameAnalysisAt(layer, [], 390), first);
+  assert.equal(frameAnalysisAt(layer, [], 450), null);
+  assert.equal(frameAnalysisAt(layer, [], 1030), second);
+  assert.equal(frameAnalysisAt(layer, [], 1300), null);
+  const withCut = indexFrameAnalysis({samples: [first, second], shotStartsMs: [500]});
+  assert.equal(frameAnalysisAt(withCut, [], 400), first);
+  assert.equal(frameAnalysisAt(withCut, [], 500), second);
+  const unknownCuts = indexFrameAnalysis({samples: [first, second]});
+  assert.equal(frameAnalysisAt(unknownCuts, [], 400), null);
+  assert.equal(frameAnalysisAt(unknownCuts, [], 100.4), first);
+});
+
+test("perspective stops at measured endpoints and depicts a lower corner independently of edges", () => {
+  const flows = [], fills = [];
+  const context = {
+    save() {}, restore() {}, beginPath() {}, setLineDash() {}, moveTo() {}, rect() {}, clip() {}, stroke() {},
+    lineTo: (...point) => flows.push(point),
+    fillRect: (...bounds) => fills.push(bounds),
+  };
+  const edges = Array.from({length: 8}, (_, index) => ({x1: .1, y1: .2 + index * .001, x2: .7, y2: .2}));
+  const geometry = {
+    edges,
+    vanishingPoints: [{x: 1.1, y: .2, edgeIndices: [0, 1, 2, 3, 4, 5, 6]}],
+    corners: [{x: .7, y: .8, edgeIndices: [0, 1]}],
+  };
+  paintFrameAnalysis(context, 100, 100, geometry, null, {perspective: true});
+  assert.equal(flows.filter(([x, y]) => x === 70 && y === 20).length, 3);
+  assert.ok(flows.every(([x]) => x <= 100));
+  assert.deepEqual(fills, [[68, 78, 4, 4]]);
+});
+
+test("backtracked positions appear only on the individually verified earlier intervals", async () => {
+  const {refinedTracksAt} = await import("../web/video-overlay.js");
+  const track = {kind: "text", label: "Sign", visibleFromMs: 100, firstObservedMs: 220, readingMs: 260,
+    samples: [{timeMs: 100, endMs: 140, box: [.1, .2, .3, .1]}, {timeMs: 180, endMs: 220, box: [.15, .2, .3, .1]}]};
+  assert.equal(refinedTracksAt([track], 100)[0].readingMs, 260);
+  assert.deepEqual(refinedTracksAt([track], 141), []);
+  assert.equal(refinedTracksAt([track], 190)[0].sample.timeMs, 180);
+  assert.deepEqual(refinedTracksAt([track], 220), []);
 });

@@ -43,6 +43,14 @@ test("NDJSON propagates server errors and rejects truncated results", async () =
   await assert.rejects(readAnalysisStream(stream(bytes('{"result":')), () => {}), /прервался/);
 });
 
+test("external analysis cancellation is a terminal abort with retained stage details", async () => {
+  const pipeline = {status: "cancelled", elapsedMs: 450, stages: [{stage: "geometry", state: "cancelled"}]};
+  const payload = new TextEncoder().encode(JSON.stringify({cancelled: true, pipeline}) + "\n");
+  const events = [];
+  await assert.rejects(readAnalysisStream(stream(payload), event => events.push(event)), {name: "AbortError"});
+  assert.deepEqual(events, [{pipeline}]);
+});
+
 test("an optional step error reaches the inspector without stopping the stream", async () => {
   const step = {stage: "scene", state: "failed", error: {message: "OCR timed out", type: "TimeoutError"}};
   const payload = new TextEncoder().encode([step, {result: {segments: []}}].map(JSON.stringify).join("\n") + "\n");
@@ -145,4 +153,21 @@ test("checkpoint hits, shared inference and real recomputation have distinct tru
   const reason = "Одна голосовая группа, коротких реплик для проверки нет";
   assert.equal(analysisStageStatus({state: "skipped", reason}), `Пропущен · ${reason}`);
   assert.equal(analysisStageStatus({state: "skipped", cacheHit: true, reason}), `Из кэша · пропущен · ${reason}`);
+});
+
+
+test("independent geometry and rhythm progress patches retain loaded speech and scene evidence", () => {
+  const segments = [{startMs: 0, endMs: 40, text: "Текст"}];
+  const sceneEvidence = {status: "ok", frames: []};
+  const frameGeometry = {status: "ok", samples: [{timeMs: 0, edges: []}]};
+  const visualRhythm = {status: "ok", samples: [{timeMs: 0, rhythms: []}]};
+  const base = mergeAnalysisPartial(null, {phase: "base", report: {segments, sceneEvidence}});
+  const geometry = mergeAnalysisPartial(base, {phase: "detail", layer: "geometry",
+    report: {frameGeometry, visualRhythm: null, segments: []}});
+  const rhythm = mergeAnalysisPartial(geometry, {phase: "detail", layer: "rhythm",
+    report: {visualRhythm, frameGeometry: null, sceneEvidence: null}});
+  assert.equal(rhythm.segments, segments);
+  assert.equal(rhythm.sceneEvidence, sceneEvidence);
+  assert.equal(rhythm.frameGeometry, frameGeometry);
+  assert.equal(rhythm.visualRhythm, visualRhythm);
 });

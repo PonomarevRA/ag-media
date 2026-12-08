@@ -11,6 +11,7 @@ import sys
 from voice_paths import model_path
 from voice_studio.core.worker_process import worker_command
 from voice_studio.synthesis.engines import bounded_timeout, python_for, research_enabled
+from voice_studio.synthesis.russian_numbers import normalize_russian_numbers
 from voice_studio.speech.recognition import transcribe
 
 
@@ -24,7 +25,7 @@ def speaker_encoder():
 
 def scoring_version():
     """Identify which speaker scale the scores use."""
-    return f"{speaker_encoder()}60-whisper40-v1"
+    return f"{speaker_encoder()}60-whisper40-v2"
 
 
 def scorer_ready():
@@ -34,8 +35,11 @@ def scorer_ready():
     return model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', ERES2NET).is_file() and importlib.util.find_spec('sherpa_onnx') is not None
 
 
-def word_error_rate(expected, actual):
-    """Compute word edit distance divided by the number of expected words."""
+def word_error_rate(expected, actual, *, language=None):
+    """Compute word edit distance with equivalent Russian numeric spellings when requested."""
+    if language == "ru":
+        expected = normalize_russian_numbers(expected)
+        actual = normalize_russian_numbers(actual)
     reference = re.findall(r"\w+", expected.casefold().replace("ё", "е"))
     hypothesis = re.findall(r"\w+", actual.casefold().replace("ё", "е"))
     if not reference:
@@ -55,7 +59,7 @@ def measure(root, language, text, original, candidate, *, deadline=None):
     metrics = {}
     try:
         transcript = transcribe(root, language, candidate.read_bytes(), deadline=deadline)
-        rate = word_error_rate(text, transcript)
+        rate = word_error_rate(text, transcript, language=language)
         if rate is not None:
             metrics["whisper_word_error_rate"] = rate
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

@@ -10,6 +10,9 @@ VERSIONS = (
     frozenset(("baseline", "level", "expression")),
     frozenset(("baseline", "static-eq", "dynamic-eq")),
     frozenset(("baseline", "spectral-balance", "adaptive-resonance")),
+    frozenset(("baseline", "fixed-voices", "fixed-voices-pitch")),
+    frozenset(("continuous-bed", "cue-windows", "speech-windows")),
+    frozenset(("cue-windows", "speech-windows", "stereo-residual")),
 )
 KEY = re.compile(r"[0-9a-f]{32}")
 AUDIO_ROUTE = re.compile(r"/dub-comparison/([0-9a-f]{32})/(original|a|b|c)\.wav")

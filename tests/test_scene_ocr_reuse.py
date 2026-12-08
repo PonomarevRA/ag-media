@@ -47,6 +47,24 @@ class SceneOCRReuseTests(TestCase):
                                                      "cacheEntries")},
                          {"requested": 3, "dispatched": 1, "reused": 2, "dropped": 0, "batches": 1, "cacheEntries": 1})
 
+    def test_recovered_line_does_not_overwrite_an_overlapping_primary_read(self):
+        primary = {**READ, "score": .72, "text": "Primary"}
+        conflict = {**primary, "score": .99, "text": "Different", "adaptiveRead": True}
+        additional = {**conflict, "box": [.6, .2, .2, .25], "text": "Additional"}
+        self.assertEqual([row["text"] for row in scene_ocr.merge_lines([conflict, primary, additional])],
+                         ["Primary", "Additional"])
+        self.assertEqual([row["text"] for row in scene_ocr.merge_lines([primary, additional], line_limit=1)],
+                         ["Primary"])
+
+    def test_corrected_crops_share_the_global_limit_and_normal_reserve(self):
+        with scene_ocr.scene_ocr_scope(5, reserve=2) as work:
+            work.dispatched = work.normal_dispatched = 2
+            self.assertEqual(work.reserve_adaptive(2), 1)
+            with work.targeted():
+                self.assertEqual(work.reserve_adaptive(3), 2)
+            self.assertEqual(work.available(1), 0)
+            self.assertEqual(work.summary()["adaptiveCrops"], 3)
+
     def test_distinct_pixels_dimensions_and_psm_are_independent(self):
         """A new glyph, raster dimension or OCR page mode gets a fresh read."""
         first = self.job(0, "a")

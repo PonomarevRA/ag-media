@@ -14,6 +14,8 @@ export function voiceProfileLabel(profile) {
 /** Show comparison evidence without interpreting cosine as a percentage. */
 export function voiceProfileSummary(profile) {
   const parts = [uiText`Записей: ${profile.recordingCount}`];
+  const f0 = profile.voiceCharacter?.medianF0Hz;
+  if (Number.isFinite(f0)) parts.push(uiText`Медиана F0 ${f0} Гц`);
   if (profile.accentStyle) {
     parts.push(accentStyleLabel(profile.accentStyle));
     if (profile.metrics?.activeSeconds != null) {

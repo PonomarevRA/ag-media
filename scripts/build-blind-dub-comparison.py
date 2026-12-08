@@ -14,6 +14,8 @@ from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from voice_studio.audio.dub_eq import match_loudness, render_eq
+from voice_studio.audio.pauses import quiet_spans
+from voice_studio.audio.speech_cuts import plan_excerpts
 from voice_studio.synthesis.dub_phrase_prosody import render_phrase_prosody
 from voice_studio.synthesis.dub_acoustics import periodic_grain, phonation_profile, transfer_pause
 from voice_studio.synthesis.expressive_dub import derive_expression_tracks
@@ -176,6 +178,44 @@ def equalizer_tracks(source, baseline, intervals, folder, *, broad_balance=False
     return adjusted, gains, [start for start, _ in intervals]
 
 
+def pause_bounds(path):
+    """Measure candidate pauses on an isolated track and return milliseconds."""
+    return [(round(row["start"] * 1000), round(row["end"] * 1000))
+            for row in quiet_spans(path, min_duration_ms=80, include_edges=True)]
+
+
+def source_cue_bounds(transcript, duration_ms):
+    """Read original Studio transcript cues, including speech omitted from the dub."""
+    data = json.loads(transcript.read_text(encoding="utf-8"))
+    rows = data.get("segments") if isinstance(data, dict) else None
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("The source transcript must contain timed segments on the video clock.")
+    for row in rows:
+        start, end = (row.get("startMs"), row.get("endMs")) if isinstance(row, dict) else (None, None)
+        if type(start) is not int or type(end) is not int or not 0 <= start < end <= duration_ms:
+            raise ValueError("The source transcript must match the comparison duration and clock.")
+    return [{"startMs": row["startMs"], "endMs": row["endMs"]} for row in rows]
+
+
+def cut_comparison(tracks, source, baseline, report, requests, folder, *, source_transcript=None):
+    """Cut every variant at identical speech-safe positions and mark clip starts."""
+    aligned = folder / "aligned-source-for-cuts.wav"
+    write_pcm(aligned, source)
+    duration = report["durationMs"]
+    cues = report["cues"]
+    if source_transcript is not None:
+        cues = [*cues, *source_cue_bounds(source_transcript, duration)]
+    ranges = plan_excerpts(requests, cues, duration,
+                           source_pauses=pause_bounds(aligned), dub_pauses=pause_bounds(baseline))
+    slices = [slice(byte_index(start), byte_index(end)) for start, end in ranges]
+    excerpts = {key: b"".join(pcm[part] for part in slices) for key, pcm in tracks.items()}
+    markers, clock = [], 0
+    for start, end in ranges:
+        markers.append(clock)
+        clock += end - start
+    return excerpts, clock, markers, ranges
+
+
 def build(args):
     """Write a complete pack atomically with shuffled letters and a separate audit."""
     baseline = read_pcm(args.baseline)
@@ -217,6 +257,15 @@ def build(args):
             adjusted = tracks
         else:
             adjusted, gains = level_match(tracks, shared_synthesis_gain=args.mode != "acoustic")
+        duration = report["durationMs"]
+        if requests := getattr(args, "excerpt", None):
+            adjusted, duration, markers, ranges = cut_comparison(
+                adjusted, source, args.baseline, report, requests, scratch,
+                source_transcript=getattr(args, "source_transcript", None),
+            )
+            details.update(requestedExcerptsMs=requests, actualExcerptsMs=ranges)
+            if len({sha256(pcm).digest() for pcm in adjusted.values()}) != len(adjusted):
+                raise ValueError("The selected audio did not yield four distinct comparison tracks.")
         versions = list(tracks)[1:]
         SystemRandom().shuffle(versions)
         labels = dict(zip(("a", "b", "c"), versions, strict=True))
@@ -227,7 +276,7 @@ def build(args):
         write_pcm(output / "original.wav", adjusted["original"])
         for key, version in labels.items():
             write_pcm(output / f"{key}.wav", adjusted[version])
-        manifest = {"version": 1, "id": uuid4().hex, "title": args.title, "durationMs": report["durationMs"],
+        manifest = {"version": 1, "id": uuid4().hex, "title": args.title, "durationMs": duration,
                     "markers": markers, "labels": labels}
         audit = {"baselinePcmSha256": sha256(baseline).hexdigest(), "cueCount": len(intervals),
                  "gainDb": gains, **details}
@@ -246,6 +295,10 @@ def main():
     parser.add_argument("--title", required=True)
     parser.add_argument("--mode", choices=("acoustic", "expressive", "phrase-blocks", "equalizer", "spectral-balance"), default="acoustic")
     parser.add_argument("--source-offset-ms", type=int, default=0)
+    parser.add_argument("--excerpt", action="append", nargs=2, type=int, metavar=("START_MS", "END_MS"),
+                        help="extract a range, expanding its boundaries to keep whole phrases; repeat for a montage")
+    parser.add_argument("--source-transcript", type=Path,
+                        help="Studio analysis JSON on the same video clock, to protect lines skipped by the dub")
     parser.add_argument("--output", type=Path, required=True, help="new destination directory")
     args = parser.parse_args()
     if not 1 <= len(args.title) <= 160 or abs(args.source_offset_ms) > 900_000:

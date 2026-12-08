@@ -20,16 +20,17 @@ from voice_studio.core.storage_cache import use_cache
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver, analysis_fingerprint, file_identity, result_fingerprint
 from voice_studio.graph.frame_change_graph import pilot_ocr_incomplete
 from voice_studio.graph.media_stage_selection import StageSelection
+from voice_studio.vision.recognition_input_policy import RECOGNITION_INPUT_ENV
 
 LAYER_ENV = {
-    "object_review": (),
+    "object_review": (RECOGNITION_INPUT_ENV,),
     "voice": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
     "speaker-review": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
     "speech": ("VOICE_ASR_PARALLEL",),
     "audio": ("VOICE_AUDIO_CLASSIFIER", "VOICE_PITCH_BACKEND", "VOICE_SOUND_STREAM_CHUNK_MS"),
-    "visual": ("VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE"),
-    "people": ("VOICE_CLOTHING_PROFILE",),
-    "scene": ("VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL"),
+    "visual": ("VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV),
+    "people": ("VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV),
+    "scene": ("VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL", RECOGNITION_INPUT_ENV),
 }
 
 
@@ -70,6 +71,11 @@ class IncrementalStages:
             from voice_studio.speech.gigaam import gigaam_ready
 
             environment["gigaamReady"] = gigaam_ready()
+        if name == "scene":
+            from voice_studio.vision.depth_anything import model_stamp
+
+            if (depth := model_stamp()) is not None:
+                environment["depthAnything"] = depth
         if name in {"visual", "people"}:
             # Installing MediaPipe also enables hair and appearance sampling in the face pass.
             marker = runtime_path("mediapipe") / ".studio-ready"
@@ -185,7 +191,9 @@ def incremental_stages(root, source, revolver=None, selection=None):
         revolver = AnalysisRevolver(directory)
     # Unknown resource/environment switches are conservative shared dependencies.
     layer_keys = {key for keys in LAYER_ENV.values() for key in keys}
-    common_keys = sorted(key for key in os.environ if key.startswith(("VOICE_", "AG_PRIVACY_")) and key not in layer_keys)
+    # The delay only schedules the same scan; changing it leaves completed evidence valid.
+    common_keys = sorted(key for key in os.environ if key.startswith(("VOICE_", "AG_PRIVACY_"))
+                         and key not in layer_keys and key != "VOICE_SCENE_SCAN_DELAY")
     revision = analysis_fingerprint("short-v1", {}, environment_names=common_keys)
     if revolver.directory is None:
         yield IncrementalStages(revolver, revision, selection)
@@ -225,6 +233,7 @@ def usable_scene(result):
     changes = result.get("frameChanges") or {}
     return (result.get("status") == "ok" and result.get("interfaceStatus", "ok") == "ok"
             and workers_complete and not pilot_ocr_incomplete(result)
+            and (result.get("depthAssist") or {}).get("status") not in ("failed", "partial")
             and changes.get("status", "ok") == "ok"
             and (result.get("frameChangeObjects") or {}).get("status", "ok") == "ok")
 

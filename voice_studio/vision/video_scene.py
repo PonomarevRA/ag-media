@@ -2,7 +2,7 @@
 
 from voice_studio.core.analysis_stages import ignore_progress, queued_stage_slot
 from voice_studio.core.process_usage import process_usage
-from voice_studio.mod_runtime import current_snapshot, model_provider, is_replacement
+from voice_studio.mod_runtime import current_snapshot, model_provider, is_replacement, submit_with_context
 from voice_studio.mods.errors import ModError
 
 from bisect import bisect_left
@@ -15,10 +15,16 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from threading import Event, Lock
 from time import perf_counter
 
 from voice_studio.synthesis.engines import ROOT, ffmpeg
+from voice_studio.vision.scene.clock import (
+    CLOCK_FILTER, LOW_CONTRAST_CUT, SCENE_CUT_THRESHOLD, SCENE_FRAME,
+    merge_shot_cuts, read_frame_clock, scene_cuts,
+)
+from voice_studio.vision.scene.selection import SCROLL_SAMPLE_MS, frame_selection, scene_source_inputs, scroll_clock
 from voice_studio.vision.scene_sampling import DEFAULT_OBJECT_SAMPLING, evenly_spaced, label_visible_faces, sample_plan
 from voice_studio.vision.video_colors import hex_rgb, mean_rgb
 from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, probe_video, run_worker
@@ -26,19 +32,44 @@ from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, probe_video,
 from voice_paths import model_path, temporary_directory
 MAX_OCR_REGIONS = 128
 MAX_SCROLL_FRAMES = 320
-SCROLL_SAMPLE_MS = 65
 PANEL_SAMPLE_MS = 400
 PILOT_OCR_BUDGET = 256
-SCENE_CUT_THRESHOLD = 0.30
-LOW_CONTRAST_CUT = 0.16
-CLOCK_FILTER = ("scale=112:112:force_original_aspect_ratio=decrease,"
-                "select='gte(scene,0)',metadata=mode=print:key=lavfi.scene_score:file=frames.log")
-SCENE_FRAME = re.compile(r"^frame:(\d+)\s+pts:\S+\s+pts_time:(\S+)")
+EARLY_SCAN_SLOT = Lock()
+
+
+@contextmanager
+def prepare_scene_during_faces(source, formats, delay):
+    """Scan source geometry after a head start, with the same frozen model settings."""
+    face_done = Event()
+
+    def prepare():
+        """Skip the extra worker if faces already finished; fall back on scan failure."""
+        if face_done.wait(delay) or not EARLY_SCAN_SLOT.acquire(blocking=False):
+            return None
+        started = perf_counter()
+        try:
+            with temporary_directory() as folder:
+                inputs = scene_source_inputs(Path(source).resolve(), formats)
+                scan = scan_scene(inputs, Path(folder), colors_only=False)
+            return scan, round((perf_counter() - started) * 1000)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            logging.getLogger(__name__).warning("Early scene scan failed; the scene stage will retry.", exc_info=True)
+            return None
+        finally:
+            EARLY_SCAN_SLOT.release()
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-scan") as worker:
+        pending = submit_with_context(worker, prepare)
+        try:
+            yield face_done.set, pending.result
+        finally:
+            face_done.set()
 
 
 @model_provider('vision.scene-batch', 'builtin.scene-batch')
 def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAULT_OBJECT_SAMPLING, window=None, colors_only=False,
-                 publish_mosaic=None, emit=ignore_progress, publish_preview=ignore_progress):
+                 publish_mosaic=None, emit=ignore_progress, publish_preview=ignore_progress,
+                 prepared_scan=ignore_progress):
     """Analyze the scene and optionally publish measured change geometry before recognition."""
     source = Path(source).resolve()
     if probe_video(source, formats) is False:
@@ -48,12 +79,12 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
             started = perf_counter()
             root = Path(folder)
             evidence = evidence or {}
-            inputs = ["-protocol_whitelist", "file,pipe", "-format_whitelist", formats]
-            if window is not None:
-                start, end = window
-                inputs.extend(["-ss", f"{start / 1000:.3f}", "-t", f"{(end - start) / 1000:.3f}"])
-            inputs.extend(["-i", str(source)])
-            frames, native_cuts, changes = scan_scene(inputs, root, colors_only=colors_only)
+            inputs = scene_source_inputs(source, formats, window)
+            prepared = prepared_scan() if prepared_scan is not ignore_progress else None
+            if prepared is None:
+                frames, native_cuts, changes = scan_scene(inputs, root, colors_only=colors_only)
+            else:
+                (frames, native_cuts, changes), early_scan_ms = prepared
             supplied_cuts = evidence.get("editorTimeline", {}).get("shots", [])
             cuts = merge_shot_cuts(frames, native_cuts, supplied_cuts)
             shot_starts = [frames[index][1] for index in sorted(cuts) if 0 < index < len(frames)]
@@ -124,6 +155,8 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
                 shot["startMs"] = starts[shot.pop("shot")]
             result["decodeMs"] = round((decoded - started - preview_seconds) * 1000)
             result["elapsedMs"] = round((perf_counter() - started) * 1000)
+            if prepared is not None:
+                result["earlyScanMs"] = early_scan_ms
             return result
     except (BrokenPipeError, ConnectionResetError):
         raise
@@ -195,98 +228,24 @@ def scan_frames(inputs, folder):
     return read_frame_clock(folder)
 
 
-def read_frame_clock(folder):
-    """Read the same low-resolution cut scores for either scan path."""
-    frames, scores = [], []
-    with (folder / "frames.log").open() as lines:
-        for line in lines:
-            match = SCENE_FRAME.match(line)
-            if match:
-                frame, pts = match.groups()
-                frames.append((int(frame), round(float(pts) * 1000)))
-                scores.append(0)
-            elif frames and line.startswith("lavfi.scene_score="):
-                scores[-1] = float(line.partition("=")[2])
-    return frames, scene_cuts(scores)
-
-
-def scene_cuts(scores):
-    """Recover isolated hard transitions whose low contrast hides them from the main threshold."""
-    cuts = []
-    for index, score in enumerate(scores):
-        if score > SCENE_CUT_THRESHOLD:
-            cuts.append(index)
-        elif index and score >= LOW_CONTRAST_CUT:
-            surrounding = scores[max(0, index - 3):index] + scores[index + 1:index + 4]
-            if surrounding and score > 3 * max(surrounding):
-                cuts.append(index)
-    return cuts
-
-
-def merge_shot_cuts(frames, native_cuts, supplied_cuts):
-    """Keep native cuts precise and use the shared visual timeline to recover additional cuts."""
-    stamps = [stamp for _, stamp in frames]
-    native_stamps = sorted(stamps[index] for index in native_cuts)
-    cuts = set(native_cuts)
-    for row in supplied_cuts:
-        stamp = row["startMs"]
-        closest = bisect_left(native_stamps, stamp - 80)
-        if closest < len(native_stamps) and native_stamps[closest] <= stamp + 80:
-            continue
-        cuts.add(bisect_left(stamps, stamp))
-    return cuts
-
-
-def frame_selection(plan):
-    """Encode adjacent arithmetic runs compactly for FFmpeg's source-frame selector."""
-    indices = [row["sourceFrame"] for row in plan]
-    terms = []
-    start = 0
-    while start < len(indices):
-        first = indices[start]
-        if start + 1 == len(indices):
-            terms.append(f"eq(n\\,{first})")
-            break
-        stride = indices[start + 1] - first
-        end = start + 1
-        while end + 1 < len(indices) and indices[end + 1] - indices[end] == stride:
-            end += 1
-        band = f"between(n\\,{first}\\,{indices[end]})"
-        if stride > 1:
-            band += f"*not(mod(n-{first}\\,{stride}))"
-        terms.append(band)
-        start = end + 1
-    return "+".join(terms)
-
-
-def decode_samples(inputs, folder, plan, *, thumbnails=False, native=False, timeout=900):
-    """Extract only the planned frames, retaining detail for small background text."""
+def decode_samples(inputs, folder, plan, *, thumbnails=False, native=False, lossless=False,
+                   max_side=1920, timeout=900):
+    """Extract selected frames, optionally preserving low-contrast contours in bounded PNGs."""
     expression = frame_selection(plan)
-    limit = 48 if thumbnails else 1920
+    limit = 48 if thumbnails else max_side
     filters = f"select='{expression}'"
     if not native:
         filters += f",scale='min({limit},iw)':'min({limit},ih)':force_original_aspect_ratio=decrease"
     filter_file = folder / "frames.filter"
     filter_file.write_text(filters, encoding="utf-8")
-    encoding = ["-pix_fmt", "rgb24"] if native else ["-q:v", "3"]
-    output = "%04d.png" if native else "%04d.jpg"
+    png = native or lossless
+    encoding = ["-pix_fmt", "rgb24"] if png else ["-q:v", "3"]
+    if lossless:
+        encoding.extend(["-compression_level", "2"])
+    output = "%04d.png" if png else "%04d.jpg"
     ffmpeg([*inputs, "-map", "0:V:0", "-an", "-sn", "-filter_threads", "2", "-filter_script:v", str(filter_file),
             "-fps_mode", "passthrough", "-start_number", "0", *encoding, "-threads:v", "2",
             "-frames:v", str(len(plan)), str(folder / output)], timeout=timeout)
-
-
-def scroll_clock(frames, cuts):
-    """Keep native frame ordinals for a potential high-rate UI pass within each shot."""
-    clock = []
-    shot, previous = -1, float("-inf")
-    for index, (source_frame, stamp) in enumerate(frames):
-        if index == 0 or index in cuts:
-            shot += 1
-            previous = float("-inf")
-        if stamp - previous >= SCROLL_SAMPLE_MS:
-            clock.append((shot, stamp, source_frame))
-            previous = stamp
-    return clock
 
 
 def dense_scroll_samples(folder, request, candidates):
@@ -440,16 +399,18 @@ def ocr_jobs(image, path, sample, history):
         return []
     jobs = []
     for number, region in enumerate(regions):
-        crop, bounds = pixel_view(image, region)
-        signature = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (24, 24), interpolation=cv2.INTER_AREA)
         key = sample["shot"], region
         previous = history.get(key)
         if previous is not None:
             prior_stamp, prior = previous
-            # Throttle moving scenes and skip static sectors for the rest of the shot.
             cooldown = 1700 if close_face and region == BOTTOM else 350
-            if stamp - prior_stamp < cooldown or cv2.mean(cv2.absdiff(signature, prior))[0] < 5:
+            # Frames inside the cooldown cannot schedule OCR, so skip pixel work entirely.
+            if stamp - prior_stamp < cooldown:
                 continue
+        crop, bounds = pixel_view(image, region)
+        signature = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (24, 24), interpolation=cv2.INTER_AREA)
+        if previous is not None and cv2.mean(cv2.absdiff(signature, prior))[0] < 5:
+            continue
         if region == FULL:
             target = path
         else:
@@ -492,6 +453,15 @@ def analyze_frames(folder):
     request = json.loads((folder / "samples.json").read_bytes())
     if request.get("colorsOnly"):
         return read_shot_colors(folder, request["samples"], cv2)
+    from voice_studio.vision.recognition_input_policy import recognition_input_run
+
+    with recognition_input_run() as recognition:
+        result = analyze_scene_request(folder, request, cv2)
+    return {**result, "recognitionPreprocessing": recognition.summary()}
+
+
+def analyze_scene_request(folder, request, cv2):
+    """Apply the original OCR sampling and cache policy within the measured scene."""
     pilot = request.get("ocrPilot")
     if not pilot:
         return analyze_scene_frames(folder, request, cv2)
@@ -542,6 +512,7 @@ def analyze_scene_frames(folder, request, cv2, *, ocr=None):
 def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
     """Run whole-frame, panel, and targeted recognition under one optional OCR policy."""
     from voice_studio.vision.camera_motion import CameraMotion
+    from voice_studio.vision.depth_scene import annotate_depth
     from voice_studio.vision.frame_change_objects import review_change_objects
     from voice_studio.vision.frame_change_recognition import recognize_change_regions
     from voice_studio.vision.object_appearance import ObjectAppearance, retain_confirmed_matches
@@ -723,8 +694,9 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
     screen_complete = screen_complete and not any(
         stages.get(feature) in ("failed", "partial") for feature in ("interfaceStateOcr", "smallUiControls")
     )
+    depth_assist = annotate_depth(frames, request["samples"], folder, cv2)
     cpu_ms, peak_mib = process_usage()
-    return {"status": "ok", "stages": {**stages, **ocr_stages}, "sampling": request["sampling"], **pilot_results,
+    return {"status": "ok", "depthAssist": depth_assist, "stages": {**stages, **ocr_stages}, "sampling": request["sampling"], **pilot_results,
             **({"objectTiledShots": sorted(tiled_shots)} if request["objectSampling"] == "shot-tiles" else {}),
             **({"smallObjectPass": small_report} if small_report is not None else {}),
             "objectSampling": request["objectSampling"], "objectChecksByShot": list(checks_by_shot.values()),

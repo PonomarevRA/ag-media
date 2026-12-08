@@ -1,6 +1,8 @@
 const paths = {
   edit: "m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4",
   check: "m5 12 4 4L20 5",
+  search: "M16 16l5 5m-3-10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z",
+  "clipboard-check": "M8 5H5v16h14V5h-3m-8-2h8v4H8Zm0 11 3 3 5-6",
   save: "M4 3h13l3 3v15H4Zm3 0v6h9V3M7 21v-7h10v7",
   "verified-save": "M4 3h13l3 3v15H4Zm3 0v6h9V3m-8 12 2 2 5-5",
   archive: "M3 4h18v5H3Zm2 5v11h14V9m-10 4h6",
@@ -24,6 +26,9 @@ const paths = {
   book: "M12 6v15M3 4q5-2 9 2 4-4 9-2v15q-5-2-9 2-4-4-9-2Z",
   download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   "frame-changes": "M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m4-4h3l2-3 2 6 2-3h1",
+  "frame-edges": "M3 19V6h10l8 5v8H3Zm10-13v13m-10-7h10",
+  "frame-perspective": "M3 5h18v14H3Zm0 0 9 7 9-7M3 19l9-7 9 7",
+  "frame-rhythm": "M4 6v12m5-9v6m6-9v12m5-9v6",
   technical: "M3 8V3h5m8 0h5v5m0 8v5h-5m-8 0H3v-5m5-8h8v8H8Z",
   sparkles: "m9 7 1.8 5.2L16 14l-5.2 1.8L9 21l-1.8-5.2L2 14l5.2-1.8ZM18 2l1.1 3.9L23 7l-3.9 1.1L18 12l-1.1-3.9L13 7l3.9-1.1ZM4 2l.7 2.3L7 5l-2.3.7L4 8l-.7-2.3L1 5l2.3-.7Z",
   settings: "M4 7h3m4 0h9M4 12h9m4 0h3M4 17h3m4 0h9M7 5v4m6 1v4m-6 1v4",
@@ -44,6 +49,77 @@ const paths = {
   trash: "M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7",
 };
 
+const openHelp = new WeakMap();
+
+/** Show a full explanatory note after sustained hover or focus. Click keeps it open. */
+function attachStudioHelp(node) {
+  const note = node.popoverTargetElement;
+  if (!note || typeof note.showPopover !== "function") return;
+  node.setAttribute("aria-describedby", note.id);
+  let timer;
+  const active = ":hover, :focus-visible";
+
+  function show(pinned) {
+    if (!node.isConnected) return;
+    if (!note.matches(":popover-open")) note.showPopover();
+    openHelp.set(note, {node, pinned});
+    const anchor = node.getBoundingClientRect();
+    const {width, height} = note.getBoundingClientRect();
+    const viewport = node.ownerDocument.documentElement;
+    const edge = 8, gap = 4;
+    const left = Math.max(edge, Math.min(anchor.left, viewport.clientWidth - width - edge));
+    const below = anchor.bottom + gap;
+    const top = below + height + edge <= viewport.clientHeight
+      ? below : Math.max(edge, anchor.top - height - gap);
+    note.style.left = `${left}px`;
+    note.style.top = `${top}px`;
+  }
+
+  function schedule() {
+    if (note.matches(":popover-open")) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (node.matches(active)) show(false); }, 250);
+  }
+
+  function leave() {
+    clearTimeout(timer);
+    setTimeout(() => {
+      const current = openHelp.get(note);
+      if (current?.node === node && !current.pinned && !node.matches(active) &&
+          note.matches(":popover-open:not(:hover)")) {
+        note.hidePopover();
+      }
+    }, 140);
+  }
+
+  node.addEventListener("pointerenter", event => { if (event.pointerType !== "touch") schedule(); });
+  node.addEventListener("pointerleave", leave);
+  node.addEventListener("focus", () => { if (node.matches(":focus-visible")) schedule(); });
+  node.addEventListener("blur", leave);
+  node.addEventListener("click", event => {
+    event.preventDefault();
+    clearTimeout(timer);
+    const current = openHelp.get(note);
+    if (current?.node === node && current.pinned && note.matches(":popover-open")) note.hidePopover();
+    else show(true);
+  });
+  node.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    clearTimeout(timer);
+    if (!note.matches(":popover-open")) return;
+    note.hidePopover();
+    event.preventDefault();
+  });
+  // The static note can have multiple anchors, including rebuilt timeline rows.
+  note.onbeforetoggle = event => { if (event.newState === "closed") openHelp.delete(note); };
+  note.onpointerleave = () => {
+    const current = openHelp.get(note);
+    if (current && !current.pinned && !current.node.matches(active) && note.matches(":popover-open")) {
+      note.hidePopover();
+    }
+  };
+}
+
 /** Attach a non-interactive icon and let the action supply its accessible name. */
 export function attachStudioIcon(node) {
   const ns = "http://www.w3.org/2000/svg";
@@ -55,7 +131,8 @@ export function attachStudioIcon(node) {
   path.setAttribute("d", paths[node.dataset.icon]);
   svg.append(path);
   node.prepend(svg);
-  if (node.hasAttribute("data-hint")) attachStudioHint(node, node.dataset.hint || node.getAttribute("aria-label"));
+  if (node.hasAttribute("data-help")) attachStudioHelp(node);
+  else if (node.hasAttribute("data-hint")) attachStudioHint(node, node.dataset.hint || node.getAttribute("aria-label"));
 }
 
 /** Display the same short label on hover and keyboard focus, with Escape dismissal. */
@@ -65,8 +142,13 @@ export function attachStudioHint(node, label = node.getAttribute("aria-label")) 
   node.addEventListener("focus", restoreHint);
   node.addEventListener("pointerenter", restoreHint);
   node.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || node.hasAttribute("data-hint-dismissed")) return;
-    if (getComputedStyle(node, "::after").display === "none") return;
+    if (event.key !== "Escape") return;
+    const popover = node.popoverTargetElement;
+    if (popover?.matches(":popover-open")) {
+      popover.hidePopover();
+    } else if (node.hasAttribute("data-hint-dismissed") || getComputedStyle(node, "::after").display === "none") {
+      return;
+    }
     node.setAttribute("data-hint-dismissed", "");
     event.preventDefault();
   });

@@ -63,6 +63,7 @@ async function mountedHost(upload = true) {
   let emitChunk, stopLiveCapture;
   const known = {...words, ...speakers, mergeAnalysisPartial, retainedSpeakerEdits, speakerEditKey,
     mountTranscriptOcrChecks, mountTranscriptSrt,
+    mountMediaAnalysis: (_find, rerun) => { retry = rerun; return panel(); },
     editorFaceBindings: () => null, speakerProfiles: () => [],
     captureAudio: async (_kind, _device, chunk, stopped) => {
       emitChunk = chunk;
@@ -70,13 +71,22 @@ async function mountedHost(upload = true) {
       return {stop: stopped};
     },
     mountAnalysisStageSelection: () => ({setSource() {}, setReport() {}, setBusy() {}, query: () => ({})})};
-  let progress, finish;
+  let progress, finish, requested, retry;
+  const runs = [], cancellations = [];
   const request = (route, body, options) => {
     if (route === "transcribe-chunk") return Promise.resolve({language: "ru", segments: [
       {startMs: 0, endMs: 1000, text: "Synthetic live cue"}], dialoguePauses: []});
+    if (route === "analysis-cancel") {
+      cancellations.push(body.id);
+      return Promise.resolve({runId: body.id, status: "cancelling"});
+    }
     assert.equal(route, "transcribe-media");
     progress = options.onProgress;
-    return new Promise(resolve => { finish = resolve; });
+    requested = options;
+    return new Promise(resolve => {
+      finish = resolve;
+      runs.push({options, resolve});
+    });
   };
   const document = {getElementById: find, createElement: tag => new Element(tag),
     createTextNode: text => ({textContent: text}), activeElement: null};
@@ -103,6 +113,7 @@ async function mountedHost(upload = true) {
     find("media-upload").onchange();
   }
   return {host, find, progress: update => progress({partial: update}), finish: report => finish(report),
+    requested: () => requested, retry, runs, cancellations,
     chunk: () => emitChunk(new Blob(["synthetic"]), 0, 1000), stop: () => stopLiveCapture()};
 }
 
@@ -162,6 +173,8 @@ async function checkHost() {
   assert.notEqual(f.host.contextRevision(), beforeReset, "source reset must advance the host epoch");
   lifecycle.abort();
   await checkLiveHost();
+  await checkGeometryHost();
+  await checkFileCancellation();
 }
 
 /** Live cues advance the same host epoch while repeated fresh-wrapper observations remain stable. */
@@ -186,6 +199,85 @@ async function checkLiveHost() {
     expiresAtMs: Date.now() + 2000}, lifecycle.signal)).result.items[0].text, "Synthetic live cue");
   await f.stop();
   lifecycle.abort();
+}
+
+
+/** Exercise the real file and retry handlers without remounting the monitor between optional layers. */
+async function checkGeometryHost() {
+  const f = await mountedHost(false);
+  const file = Object.assign(new Blob(["fixture"], {type: "video/mp4"}), {name: "example.mp4"});
+  f.find("media-upload").files = [file];
+  f.find("media-geometry").checked = true;
+  f.find("media-rhythm").checked = true;
+  f.find("media-upload").onchange();
+  assert.equal(f.requested().geometry, "1");
+  assert.equal(f.requested().rhythm, "1");
+  const report = {durationMs: 1000, segments: [], srt: "", language: "ru"};
+  f.progress({phase: "base", report});
+  const frameGeometry = {status: "ok", samples: [{timeMs: 100, edges: []}]};
+  const visualRhythm = {status: "ok", samples: [{timeMs: 100, rhythms: []}]};
+  f.progress({phase: "detail", layer: "geometry", report: {frameGeometry}});
+  f.progress({phase: "detail", layer: "rhythm", report: {visualRhythm}});
+  assert.equal(f.host.currentTranscript().frameGeometry, frameGeometry);
+  assert.equal(f.host.currentTranscript().visualRhythm, visualRhythm);
+  f.finish({...report, frameGeometry, visualRhythm});
+  await new Promise(setImmediate);
+
+  const retry = f.retry(["rhythm"], true);
+  assert.equal(f.requested().geometry, undefined);
+  assert.equal(f.requested().rhythm, "1");
+  assert.equal(f.requested().selected_stages, "");
+  f.progress({phase: "base", report});
+  assert.equal(f.host.currentTranscript().frameGeometry, frameGeometry);
+  const refreshed = {status: "unavailable", samples: []};
+  f.finish({...report, visualRhythm: refreshed});
+  await retry;
+  assert.equal(f.host.currentTranscript().frameGeometry, frameGeometry);
+  assert.equal(f.host.currentTranscript().visualRhythm, refreshed);
+}
+
+/** Exercise transport aborts, server cancellation and late replies from superseded files. */
+async function checkFileCancellation() {
+  const f = await mountedHost(false);
+  const input = f.find("media-upload");
+  const select = name => {
+    input.files = [Object.assign(new Blob(["fixture"], {type: "video/mp4"}), {name})];
+    input.onchange();
+    return f.runs.at(-1);
+  };
+  const report = (text) => ({durationMs: 1000, language: "ru", srt: "",
+    segments: [{startMs: 0, endMs: 1000, text}]});
+  const abortedUpload = select("first.mp4");
+  assert.equal(input.disabled, false, "the picker can replace an outstanding source");
+  f.find("media-analysis-cancel").onclick();
+  assert.equal(abortedUpload.options.signal.aborted, true);
+  assert.equal(f.host.isBusy(), false);
+  assert.deepEqual(f.cancellations, [], "the server has not reported an ID while uploading");
+
+  const replaced = select("second.mp4");
+  replaced.options.onProgress({stage: "upload", state: "done", runId: "run-second"});
+  f.progress({phase: "base", report: report("Second")});
+  const active = select("third.mp4");
+  assert.equal(replaced.options.signal.aborted, true);
+  assert.deepEqual(f.cancellations, ["run-second"]);
+  const staleMedia = report("Stale");
+  abortedUpload.resolve(staleMedia);
+  replaced.options.onProgress({partial: {phase: "detail", layer: "geometry", report: {frameGeometry: {status: "ok"}}}});
+  replaced.resolve(staleMedia);
+  await new Promise(setImmediate);
+  assert.equal(f.host.isBusy(), true, "stale completion must not free the latest run");
+  assert.equal(f.host.currentTranscript(), null, "stale reports must not appear after switching files");
+  assert.equal(active.options.signal.aborted, false);
+
+  active.options.onProgress({stage: "upload", state: "done", runId: "run-third"});
+  f.progress({phase: "base", report: report("Third")});
+  f.find("media-analysis-cancel").onclick();
+  assert.deepEqual(f.cancellations, ["run-second", "run-third"]);
+  assert.equal(f.host.isBusy(), false);
+  active.resolve(staleMedia);
+  await new Promise(setImmediate);
+  assert.equal(f.host.currentTranscript().segments[0].text, "Third");
+  assert.equal(f.host.currentTranscript().analysisComplete, false);
 }
 
 if (process.argv.includes("--host-fixture")) await checkHost();

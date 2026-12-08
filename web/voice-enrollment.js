@@ -14,6 +14,21 @@ function paragraph(text) {
   return node;
 }
 
+const registerLabels = {low: "Низкий регистр", middle: "Средний регистр", high: "Высокий регистр"};
+
+/** Describe measurable voice characteristics separately from the similarity table. */
+function characterLabel(profile) {
+  if (!profile || !Number.isFinite(profile.medianF0Hz)) return "";
+  const register = registerLabels[profile.register];
+  return [
+    register && uiText(register),
+    uiText`Медиана F0 ${profile.medianF0Hz} Гц`,
+    uiText`Диапазон F0 ${profile.f0RangeSemitones} полут.`,
+    uiText`Периодичность ${profile.periodicity}`,
+    uiText`Баланс спектра ${profile.spectralBalanceDb} дБ`,
+  ].filter(Boolean).join(" · ");
+}
+
 /** Keep measured waveform controls separate from the encoder similarity score. */
 export function showVoiceReferenceReport(find, report, recordings, prompts, {open = false} = {}) {
   const view = find("voice-reference-report");
@@ -38,6 +53,7 @@ export function showVoiceReferenceReport(find, report, recordings, prompts, {ope
       uiText`Уровень сигнала ${take.speechDbfs.toFixed(1)} дБFS`,
       uiText`Паузы ${take.pauseMs} мс`, uiText`${take.wordsPerMinute} слов/мин`,
       take.pitchHz && uiText`F0 ${take.pitchHz.join(" → ")} Гц`];
+    if (!take.pitchHz && take.voiceCharacter) quality.push(uiText`Медиана F0 ${take.voiceCharacter.medianF0Hz} Гц`);
     for (const issue of take.issues) quality.push(uiText(issues[issue] || issue));
     if (take.id === first) quality.push(uiText("Основной образец для синтеза"));
     else if (used.has(take.id)) quality.push(uiText("Включён в профиль"));
@@ -47,10 +63,15 @@ export function showVoiceReferenceReport(find, report, recordings, prompts, {ope
   }
   const scores = report.pairs.map(pair =>
     `${indices.get(pair.left)} ↔ ${indices.get(pair.right)} · ${pair.cosine.toFixed(3)}`);
-  status.textContent = first
-    ? uiText`Основной образец №${indices.get(first)} · в профиль входят ${used.size} записей`
-    : uiText("Для сравнения нужны два разных чистых дубля и доступный энкодер.");
-  output.replaceChildren(takes, paragraph(scores.length
+  if (first) {
+    status.textContent = uiText`Основной образец №${indices.get(first)} · в профиль входят ${used.size} записей`;
+  } else {
+    status.textContent = report.status === "inconsistent"
+      ? uiText("Согласованная группа голосовых образцов не найдена. Проверь записи.")
+      : uiText("Для сравнения нужны два разных чистых дубля и доступный энкодер.");
+  }
+  const profile = characterLabel(report.voiceCharacter);
+  output.replaceChildren(...(profile ? [paragraph(profile)] : []), takes, paragraph(scores.length
     ? uiText`Косинусная близость от −1 до +1 · ${scores.join(" · ")}`
     : uiText("Сходство пока не измерено.")));
   if (open) view.open = true;

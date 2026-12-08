@@ -14,13 +14,13 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryFile
 from threading import local
-from typing import BinaryIO
 from time import perf_counter
 import json
 
 import cv2
 import numpy as np
-from voice_studio.vision.adaptive_faces import ANCHOR_STEP, ScanFrame, detect_adaptively
+from voice_studio.vision.activity.frames import GrayFrames, source_frames
+from voice_studio.vision.adaptive_faces import ANCHOR_STEP, detect_adaptively
 from voice_studio.vision.active_speaker_changes import MAX_RECHECKS, recheck_activity
 from voice_studio.core.analysis_stages import MAX_ACTIVITY_CUES
 from voice_studio.vision.clothing_review import clothing_worker_session, review_clothing
@@ -40,31 +40,6 @@ def overlap(left, right):
     height = max(0, min(ly + lh, ry + rh) - max(ly, ry))
     intersection = width * height
     return intersection / (lw * lh + rw * rh - intersection)
-
-class GrayFrames:
-    """Keep decoded image bytes on a temporary file rather than in the worker heap."""
-
-    def __init__(self, storage: BinaryIO, width: int, height: int):
-        self.storage = storage
-        self.shape = (height, width)
-        self.frame_size = width * height
-        self.count = 0
-
-    def append(self, frame):
-        """Write one packed grayscale frame during the sequential scan."""
-        self.storage.write(memoryview(frame))
-        self.count += 1
-
-    def __len__(self):
-        return self.count
-
-    def __getitem__(self, index):
-        if not 0 <= index < self.count:
-            raise IndexError(index)
-        self.storage.seek(index * self.frame_size)
-        raw = self.storage.read(self.frame_size)
-        return np.frombuffer(raw, dtype=np.uint8).reshape(self.shape)
-
 
 @dataclass
 class FaceScan:
@@ -117,29 +92,6 @@ def group_face_previews(previews, aliases):
     photos = {face: crop for face, (_, crop, _) in chosen.items()}
     attributes = {face: data for face, (_, _, data) in chosen.items() if data}
     return photos, attributes
-
-
-def source_frames(video, frames, height):
-    """Decode the original frame clock and check cuts even when skipping YuNet."""
-    previous = None
-    while True:
-        success, frame = video.read()
-        if not success:
-            return
-        number = len(frames)
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        frames.append(gray)
-        # On a vertical repost the UI can stay static while the central shot changes.
-        reduced = cv2.resize(gray[height // 4:height * 7 // 10], (32, 32), interpolation=cv2.INTER_AREA)
-        cut, suspect = number == 0, False
-        if previous is not None:
-            difference = cv2.absdiff(reduced, previous)
-            large_change = np.mean(difference > 45)
-            mean_change = np.mean(difference)
-            cut = large_change >= .39 and mean_change >= 34
-            suspect = not cut and large_change >= .22 and mean_change >= 24
-        previous = reduced
-        yield ScanFrame(number, frame, cut, suspect, gray)
 
 
 def load_frames(video_path, yunet_path, signatures, storage, sampling="dense", pilot=None, expressions=None):
@@ -299,8 +251,11 @@ def build_features(frames, track, samples):
     # Only retain the model's 112px crop and reuse one resize buffer.
     crops = np.empty((count, 112, 112), dtype=np.uint8)
     resized = np.empty((224, 224), dtype=np.uint8)
+    frame = np.empty(frames.shape, dtype=np.uint8)
+    writable_frame = memoryview(frame).cast("B")
     for index in range(count):
-        crop = mouth_crop(frames[frame_indices[index]], sizes[index], centers_x[index], centers_y[index])
+        frames.read_into(frame_indices[index], writable_frame)
+        crop = mouth_crop(frame, sizes[index], centers_x[index], centers_y[index])
         cv2.resize(crop, (224, 224), dst=resized)
         crops[index] = resized[56:168, 56:168]
     return crops, mfcc[:count * 4]

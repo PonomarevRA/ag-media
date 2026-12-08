@@ -90,6 +90,23 @@ class VoiceEnrollmentTests(TestCase):
             self.assertEqual(report["takes"][1]["pauseMs"], 300)
             self.assertGreater(report["pairs"][0]["cosine"], .98)
 
+    def test_excludes_a_similar_register_with_conflicting_encoder_evidence(self):
+        """Acoustic similarity cannot override an independently mismatched voice."""
+        with TemporaryDirectory() as raw:
+            root = Path(raw)
+            rows = [{"id": key, "text": "Один полный пример.", "reference_prompt": None}
+                    for key in ("a", "b", "other")]
+            for index, key in enumerate(("a", "b", "other")):
+                synthetic_take(root / f"{key}.wav", hz=150 + index, amplitude=3900 + 200 * index)
+            vectors = {0: [[1, 0]], 1: [[.98, .16]], 2: [[-.1, 1]]}
+            with patch("voice_studio.synthesis.reference_enrollment.extract_embeddings", return_value=vectors):
+                report = check_references(rows, root)
+            self.assertEqual(set(report["referenceIds"]), {"a", "b"})
+            self.assertEqual(len(report["pairs"]), 3)
+            self.assertEqual(report["voiceCharacter"]["takeCount"], 2)
+            self.assertAlmostEqual(report["voiceCharacter"]["medianF0Hz"], 150.5, delta=2)
+            self.assertEqual(report["voiceCharacter"]["register"], "middle")
+
     def test_holdout_measures_duration_and_pause(self):
         with TemporaryDirectory() as raw:
             left, right = (Path(raw) / name for name in ("left.wav", "right.wav"))

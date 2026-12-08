@@ -10,8 +10,8 @@ LONG_PAUSE_MS = 800
 WINDOW = 0.02
 
 
-def quiet_spans(path, min_duration_ms=MIN_PAUSE_MS):
-    """Detect internal quiet intervals at or above a minimum duration in milliseconds."""
+def quiet_spans(path, min_duration_ms=MIN_PAUSE_MS, *, include_edges=False):
+    """Detect quiet intervals, optionally including track heads and tails."""
     with wave.open(str(path)) as wav:
         rate = wav.getframerate()
         samples = array("h", wav.readframes(wav.getnframes()))
@@ -23,14 +23,13 @@ def quiet_spans(path, min_duration_ms=MIN_PAUSE_MS):
         window = samples[start:start + width]
         mean_power = sum(value * value for value in window) / len(window)
         levels.append(10 * log10(max(1, mean_power) / 32768**2))
-    if not levels or max(levels) < -50:
+    if not levels or (not include_edges and max(levels) < -50):
         return []
     sorted_levels = sorted(levels)
     threshold = max(-55, min(-32, sorted_levels[int(0.9 * (len(levels) - 1))] - 20))
     pauses = []
     silence_start = None
-    # Ignore leading quiet and quiet that never returns to speech.
-    heard_signal = False
+    heard_signal = include_edges
     for index, level in enumerate(levels):
         if level <= threshold:
             if heard_signal and silence_start is None:
@@ -43,6 +42,11 @@ def quiet_spans(path, min_duration_ms=MIN_PAUSE_MS):
                 pauses.append({"start": round(start, 3), "end": round(end, 3)})
             silence_start = None
         heard_signal = True
+    if include_edges and silence_start is not None:
+        start = silence_start * width / rate
+        end = len(samples) / rate
+        if round((end - start) * 1000) >= min_duration_ms:
+            pauses.append({"start": round(start, 3), "end": round(end, 3)})
     return pauses
 
 

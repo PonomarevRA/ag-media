@@ -21,6 +21,8 @@ from voice_studio.speech.voice_profile_public import public_voice_evidence
 
 MAX_DOCUMENT_BYTES = MAX_TRANSCRIPT_BYTES
 MAX_DURATION_MS = MAX_SOURCE_MS
+MAX_REVIEW_EDITS = 8
+MAX_REVIEW_BODY_BYTES = 512 * 1024
 
 
 class RevisionConflict(ValueError):
@@ -163,9 +165,9 @@ class TranscriptEditor:
                 cue["speakerProfileId"] = by_number[number]
 
     def patch(self, language, data):
-        """Apply one per-cue edit atomically and retain both the raw cue and its evidence."""
-        key, revision, start = data.get("id"), data.get("revision"), data.get("startMs")
-        if type(revision) is not int or revision < 1 or type(start) is not int:
+        """Apply a single cue edit or an approved text batch to one material revision."""
+        key, revision = data.get("id"), data.get("revision")
+        if type(revision) is not int or revision < 1:
             raise ValueError("Укажи версию материала и начало реплики в миллисекундах.")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -173,17 +175,51 @@ class TranscriptEditor:
             if row["revision"] != revision:
                 raise RevisionConflict("Материал уже изменён. Открой свежую версию перед правкой.")
             cues = {cue["startMs"]: cue for cue in json.loads(row["cues"])}
-            if start not in cues:
-                raise ValueError("Реплика с таким таймкодом не найдена.")
             edits = json.loads(row["edits"])
-            previous = edits.get(str(start), {})
-            edited = apply_edit(cues, start, previous, edits, data)
-            if edited != previous:
-                edits[str(start)] = edited
+            changed = apply_batch(cues, edits, data["edits"]) if "edits" in data else apply_cue(cues, edits, data)
+            if changed != edits:
                 db.execute("""UPDATE editable_transcripts SET edits=?, revision=revision+1, updated=? WHERE id=?""",
-                           (dump(edits), time(), key))
+                           (dump(changed), time(), key))
                 row = read_row(db, language, key)
         return material(row)
+
+
+def apply_cue(cues, edits, data):
+    """Resolve a supported single-cue edit against the current material."""
+    start = data.get("startMs")
+    if type(start) is not int:
+        raise ValueError("Укажи версию материала и начало реплики в миллисекундах.")
+    if start not in cues:
+        raise ValueError("Реплика с таким таймкодом не найдена.")
+    previous = edits.get(str(start), {})
+    changed = apply_edit(cues, start, previous, edits, data)
+    return {**edits, str(start): changed} if changed != previous else edits
+
+
+def apply_batch(cues, edits, batch):
+    """Validate every baseline before returning a single committable update."""
+    if not isinstance(batch, list) or not 1 <= len(batch) <= MAX_REVIEW_EDITS:
+        raise ValueError("В пакете должно быть от 1 до 8 правок.")
+    changed = dict(edits)
+    starts = set()
+    for edit in batch:
+        if not isinstance(edit, dict) or set(edit) != {"startMs", "before", "text"}:
+            raise ValueError("Некорректная правка в пакете.")
+        start = edit["startMs"]
+        if type(start) is not int or start in starts or start not in cues:
+            raise ValueError("Проверь таймкоды правок.")
+        starts.add(start)
+        previous = edits.get(str(start), {})
+        if previous.get("text", cues[start]["text"]) != edit["before"]:
+            raise RevisionConflict("Текст реплики уже изменён. Проверь свежую версию.")
+        update = apply_edit(cues, start, previous, edits, edit)
+        if update == previous:
+            continue
+        if update:
+            changed[str(start)] = update
+        else:
+            changed.pop(str(start), None)
+    return changed
 
 
 def dump(value):

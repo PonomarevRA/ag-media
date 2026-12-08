@@ -1,5 +1,6 @@
 """Index local media on its playback clock using bounded transcription windows."""
 
+from voice_studio.core.analysis_cancel import analysis_check_output, run_analysis_process
 from voice_studio.mod_runtime import analysis_run, layer_fingerprint
 
 from decimal import Decimal, InvalidOperation
@@ -15,6 +16,7 @@ import wave
 
 from voice_studio.core.analysis_stages import ignore_progress, stage
 from voice_studio.audio.audio_scene import analyze_audio_scene, clean_audio_layers
+from voice_studio.audio.timeline_envelope import ENVELOPE_VERSION
 from voice_studio.audio.dialogue_pauses import measure_dialogue_pauses, shift_dialogue_pauses
 from voice_studio.synthesis.engines import ffmpeg
 from voice_studio.vision.facial_expressions import finalize_expressions
@@ -65,7 +67,7 @@ def probe_source(source, *, timeout=15):
     if not source.is_absolute() or not source.is_file():
         raise ValueError("Укажи абсолютный путь к локальному медиафайлу.")
     try:
-        raw = subprocess.check_output(
+        raw = analysis_check_output(
             ["ffprobe", "-v", "error", *LOCAL_FORMATS, "-show_entries",
              "format=format_name,start_time,duration:stream=index,codec_type,start_time,duration,width,height:stream_disposition=attached_pic:stream_side_data=rotation",
              "-of", "json", str(source)],
@@ -158,7 +160,7 @@ def visual_clip(source, output, start, end):
 def scan_shots(source, start, end):
     """Measure coarse hard cuts from a 5 fps thumbnail stream over the entire interval."""
     lookbehind = max(0, start - 600)
-    raw = subprocess.run(
+    raw = run_analysis_process(
         ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "info", *input_window(source, lookbehind, end),
          "-map", "0:V:0", "-an", "-sn", "-filter_threads", "2",
          "-vf", "fps=5:start_time=0,scale=112:112:force_original_aspect_ratio=decrease,select='gt(scene,0.30)',showinfo",
@@ -336,6 +338,14 @@ def apply_scene_evidence(result, scene, start, end):
         if "interfaces" in row:
             row["interfaces"] = [offset_screen_panel(panel, start) for panel in row["interfaces"]]
     result["sceneEvidence"]["frames"].extend(sampled)
+    if recognition := scene.get("recognitionPreprocessing"):
+        evidence = {**recognition, "startMs": start, "endMs": end,
+                    "examples": [{**sample, **({"timeMs": sample["timeMs"] + start} if "timeMs" in sample else {})}
+                                 for sample in recognition.get("examples", [])]}
+        result["sceneEvidence"].setdefault("recognitionPreprocessing", {"windows": []})["windows"].append(evidence)
+    if depth := scene.get("depthAssist"):
+        result["sceneEvidence"].setdefault("depthAssist", {"windows": []})["windows"].append(
+            {**depth, "startMs": start, "endMs": end})
     if activity := scene.get("uiActivity"):
         target = result["sceneEvidence"].setdefault("uiActivity", {"version": activity.get('version', 1), "panels": [], "samples": []})
         target['version'] = max(target.get('version', 1), activity.get('version', 1))
@@ -786,14 +796,19 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                     return run_batch_stage(analyze_audio_scene, wav, local["segments"], offset,
                                            local.get("speechOverlaps", []), emit, audio_classifier)
 
-                layers = cache.run("audio", {"classifier": audio_classifier}, speech, measure_audio,
+                layers = cache.run("audio", {"classifier": audio_classifier, "envelope": ENVELOPE_VERSION}, speech, measure_audio,
                                    lambda value: value.get("soundAnalysisStatus") in ("done", "too-short"),
                                    emit=emit, fallback={"audioLayers": []})
                 audio_rows = clean_audio_layers(layers["audioLayers"], audio_end - start)
                 for row in audio_rows:
                     result["audioLayers"].append({**row, "startMs": row["startMs"] + start,
                                                   "endMs": row["endMs"] + start})
-                if preview is not None and audio_rows:
+                if envelope := layers.get("audioEnvelope"):
+                    result.setdefault("audioEnvelopes", []).append(
+                        {**envelope, "startMs": start + envelope["startMs"]})
+                if preview is not None and (audio_rows or envelope):
+                    if "audioEnvelopes" in result:
+                        preview["audioEnvelopes"] = result["audioEnvelopes"]
                     publish("audio", preview)
             evidence = {}
             if is_video:

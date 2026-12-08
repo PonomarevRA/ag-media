@@ -56,6 +56,48 @@ class EventClockTests(TestCase):
         events, _ = group_events(list(clock_rows(samples, frames, ())), [])
         self.assertFalse(any(event["transient"] for event in events))
 
+    def test_rgb_pool_preserves_graphic_history_and_handles_split_reads(self):
+        """Read short chunks while keeping sampled rasters alive across ring wraparound."""
+        from voice_studio.vision.frame_graphics import GraphicTracker, HISTORY_SIZE, SAMPLE_STEP
+
+        class SplitStream(BytesIO):
+            """Imitate a decoder pipe returning fewer bytes than requested."""
+
+            def readinto(self, buffer):
+                return super().readinto(buffer[:29_000])
+
+        frame_count = (HISTORY_SIZE + 3) * SAMPLE_STEP
+        stride = SIDE * SIDE * 3
+        payload = b"".join(bytes([value]) * stride for value in range(frame_count))
+        graphics = GraphicTracker()
+        stream = SimpleNamespace(stdout=SplitStream(payload))
+        samples, supplemental, wide, count, dropped = scan_pixels(stream, 12, graphics)
+        self.assertEqual((samples, supplemental, wide, count, dropped), ([], [], 0, frame_count, 0))
+        expected = list(range(0, frame_count, SAMPLE_STEP))[-HISTORY_SIZE:]
+        self.assertEqual([int(frame[0, 0, 0]) for frame in graphics.history], expected)
+
+        stream = SimpleNamespace(stdout=SplitStream(payload[:stride + 12]))
+        with self.assertRaisesRegex(ValueError, "Incomplete video pixel frame"):
+            scan_pixels(stream, 12, GraphicTracker())
+
+    def test_region_scratch_keeps_exact_pixel_bounds_and_tile_threshold(self):
+        """Diagonally joined tiles preserve tight bounds and exclude under-budget pixels."""
+        from voice_studio.vision.frame_changes import FrameChangeScratch, regions_from_mask
+
+        quiet = np.full((SIDE, SIDE), 255, dtype=np.uint8)
+        quiet[2, 1:6] = 0
+        quiet[25, 22:28] = 0
+        quiet[10, 17:21] = 0  # Only four changes in this adjacent tile.
+        quiet[65, 66:71] = 0
+        regions = [
+            {"box": [round(value / SIDE, 5) for value in (1, 2, 27, 24)], "changedPixels": 11},
+            {"box": [round(value / SIDE, 5) for value in (66, 65, 5, 1)], "changedPixels": 5},
+        ]
+        scratch = FrameChangeScratch()
+        self.assertEqual(regions_from_mask(quiet, scratch=scratch), regions)
+        self.assertEqual(regions_from_mask(np.full_like(quiet, 255), scratch=scratch), [])
+        self.assertEqual(regions_from_mask(quiet, scratch=scratch), regions)
+
     def scan(self, times, shades):
         """Analyze real pixel differences without an external decoder or timestamps."""
         images = []
