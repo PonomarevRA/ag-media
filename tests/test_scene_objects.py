@@ -69,6 +69,30 @@ class ObjectViewCacheTests(TestCase):
             self.assertEqual(model.call_count, 5)
 
 
+    def test_identical_view_cache_respects_adaptive_scope(self):
+        """A bounded raw crop must not populate the cache for ordinary adaptive recognition."""
+        from voice_studio.vision.recognition_input_policy import adaptive_inputs_enabled, suspend_adaptive_inputs
+
+        with patch("voice_studio.vision.scene_objects.cv2.dnn.readNet"):
+            detector = ObjectDetector("unused.onnx", reuse_views=True)
+        image = np.zeros((64, 64, 3), dtype=np.uint8)
+        recovered = {"label": "cup", "box": [.2, .2, .2, .2], "score": .9}
+
+        def recognize(*args):
+            """Simulate one box visible only in the adaptive recognition mode."""
+            return [recovered] if adaptive_inputs_enabled() else []
+
+        with patch.dict("os.environ", {"VOICE_RECOGNITION_PHOTOMETRY": "auto"}):
+            with patch.object(detector, "detect_recognition_view", side_effect=recognize) as model:
+                with suspend_adaptive_inputs():
+                    self.assertEqual(detector.detect_view(image), [])
+                self.assertEqual(detector.detect_view(image), [recovered])
+                self.assertEqual(detector.detect_view(image), [recovered])
+                with suspend_adaptive_inputs():
+                    self.assertEqual(detector.detect_view(image), [])
+                self.assertEqual(model.call_count, 3)
+                self.assertEqual(detector.cache_hits, 1)
+
     def test_weak_laptop_is_replaced_only_by_multiple_distinct_supported_drinkware_boxes(self):
         image = np.zeros((1000, 1000, 3), dtype=np.uint8)
         outer = {"label": "laptop", "score": .362, "box": [.46, .627, .11, .15]}

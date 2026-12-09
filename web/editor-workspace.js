@@ -2,6 +2,7 @@ import {uiText} from "./i18n.js";
 import {bindResizablePanel} from "./editor-panel-resizer.js";
 import {performVideoAction, videoActionEnabled, videoFrameStepMs} from "./video-shortcuts.js";
 import {mountMonitorActions} from "./editor-monitor-actions.js";
+import {mountMonitorFullscreen} from "./editor-monitor-fullscreen.js";
 import {attachStudioHint} from "./studio-icons.js";
 
 const HEIGHT_KEY = "voice-studio:editor-timeline-height";
@@ -203,6 +204,7 @@ export function mountEditorWorkspace(document) {
   secondary.dataset.agWidth = "fill";
   const transportRoot = document.getElementById("editor-transport");
   const monitorActions = mountMonitorActions(document, transportRoot.querySelector(".editor-transport-controls"));
+  const monitorFullscreen = mountMonitorFullscreen(preview, video, document.getElementById("editor-monitor-fullscreen"));
   while (transportRoot.nextElementSibling) secondary.append(transportRoot.nextElementSibling);
   transportRoot.after(secondary);
   const panelResize = bindResizablePanel({panel: inspector, edge: "left", minWidth: 240, maxWidth: 540,
@@ -248,7 +250,7 @@ export function mountEditorWorkspace(document) {
   focusButton.setAttribute("aria-keyshortcuts", "Escape");
   attachStudioHint(focusButton, uiText("Развернуть рабочую область"));
   const inspectorToggle = document.getElementById("editor-inspector-toggle");
-  inspectorToggle?.before(focusButton);
+  (document.getElementById("editor-monitor-fullscreen") ?? inspectorToggle)?.before(focusButton);
   let focused = false;
 
   /** Enlarge the same DOM workspace locally; playback, source URL and report remain untouched. */
@@ -267,7 +269,7 @@ export function mountEditorWorkspace(document) {
   }
   focusButton.onclick = () => setFocused(!focused);
   const escapeFocus = event => {
-    if (!focused || event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
+    if (!focused || monitorFullscreen?.active || event.key !== "Escape" || event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
     try {
       const menus = [...document.querySelectorAll(":popover-open")];
       if (menus.some(menu => menu.getAttribute("aria-hidden") !== "true")) return;
@@ -279,6 +281,7 @@ export function mountEditorWorkspace(document) {
 
   /** Recompute only layout preferences when a surface appears, collapses or changes viewport. */
   function layout() {
+    monitorFullscreen?.refresh(Boolean(workbench.clientWidth));
     if (!workbench.clientWidth) {
       if (focused) setFocused(false, false);
       transport.update();
@@ -368,6 +371,7 @@ export function mountEditorWorkspace(document) {
     panelResize.dispose();
     heightResize.dispose();
     secondary.replaceWith(...secondary.childNodes);
+    monitorFullscreen?.dispose();
     monitorActions.dispose();
     transport.dispose();
     for (const key of ["workspace", "bounded", "focused", "timelineOpen", "inspectorOpen"]) delete workbench.dataset[key];

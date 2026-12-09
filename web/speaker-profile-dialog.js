@@ -3,7 +3,7 @@ import {createMomentTimeline, momentTimecode} from "./profile-moment-timeline.js
 import {mountExpressionFramePreview} from "./expression-frame-preview.js";
 import {uiLocale, uiText} from "./i18n.js";
 import {expressionSummary} from "./facial-expression-view.js";
-import {gazeLabel} from "./speaker-gaze.js";
+import {gazeLabel, gazeTargetLabel} from "./speaker-gaze.js";
 
 const durationNumber = new Intl.NumberFormat(uiLocale, {maximumFractionDigits: 2});
 const percentage = new Intl.NumberFormat(uiLocale, {style: "percent", maximumFractionDigits: 1});
@@ -46,14 +46,20 @@ function appearance(profile) {
     group.append(term, definition);
     return definition;
   }
-  const age = observations.age ?? profile.age;
+  const age = observations.ageEvidence?.status === "conflicting" ? undefined : observations.age ?? profile.age;
   const ageFact = fact("Возраст по внешности", Number.isInteger(age) && age > 0 && age <= 120
-    ? uiText`Около ${age} лет` : uiText("Нет данных"));
-  if (observations.ageSource) ageFact.title = `${observations.ageSource} · ${observations.ageSamples ?? "?"}`;
-  const appearanceClass = observations.appearanceClass === "female" ? uiText("Женский")
-    : observations.appearanceClass === "male" ? uiText("Мужской") : "";
-  const classFact = fact("Пол по внешности", appearanceClass || uiText("Нет данных"));
-  if (observations.appearanceSource) classFact.title = `${observations.appearanceSource} · ${observations.appearanceSamples ?? "?"}`;
+    ? uiText`Около ${age} лет` : uiText(observations.ageEvidence?.status === "conflicting" ? "Кадры расходятся" : "Нет данных"));
+  if (age !== undefined && Array.isArray(observations.ageRange) && observations.ageRange.length === 2
+      && observations.ageRange.every(Number.isInteger) && observations.ageRange[0] < observations.ageRange[1]) {
+    fact("Оценки возраста по кадрам", `${observations.ageRange[0]}–${observations.ageRange[1]}`);
+  }
+  if (age !== undefined && observations.ageSource) ageFact.title = `${observations.ageSource} · ${observations.ageSamples ?? "?"}`;
+  const appearanceClass = observations.appearanceEvidence?.status === "conflicting" ? ""
+    : observations.appearanceClass === "female" ? uiText("Женский")
+      : observations.appearanceClass === "male" ? uiText("Мужской") : "";
+  const classFact = fact("Пол по внешности", appearanceClass || uiText(
+    observations.appearanceEvidence?.status === "conflicting" ? "Кадры расходятся" : "Нет данных"));
+  if (appearanceClass && observations.appearanceSource) classFact.title = `${observations.appearanceSource} · ${observations.appearanceSamples ?? "?"}`;
   const hairColor = /^#[0-9a-f]{6}$/i.test(observations.hairSwatch) ? observations.hairSwatch : "";
   const hairFact = fact("Цвет волос в кадре", hairColor || uiText("Нет данных"));
   addSwatch(hairFact, hairColor);
@@ -98,20 +104,22 @@ function gazeSummary(gaze, seek) {
   section.append(element("p", uiText`Измерено ${duration(gaze.observedMs)}. Доли рассчитаны по измеренным интервалам.`, "muted"));
   const list = document.createElement("dl");
   list.className = "speaker-profile-facts";
-  for (const direction of ["camera", "left", "right", "center"]) {
+  for (const direction of ["camera", "left", "right", "up", "down", "center"]) {
+    if ((direction === "up" || direction === "down") && !gaze.directionsMs[direction]) continue;
     const ms = gaze.directionsMs[direction] ?? 0;
     list.append(element("dt", gazeLabel(direction)),
                 element("dd", `${duration(ms)} · ${percentage.format(ms / gaze.observedMs)}`));
   }
   section.append(list, element("p", uiText("Направление к камере оценивается по положению глаз и головы."), "muted"));
-  const moments = gaze.intervals.filter(interval => interval.direction === "camera");
+  const moments = gaze.intervals.filter(interval => interval.direction === "camera" || gazeTargetLabel(interval.target));
   if (moments.length) {
     const group = document.createElement("div");
     group.className = "speaker-profile-moments";
-    group.append(element("h4", uiText("Моменты взгляда в сторону камеры")));
+    group.append(element("h4", uiText("Моменты и возможные цели взгляда")));
     const timeline = createMomentTimeline(moments.map(interval => ({...interval, timeMs: interval.startMs})), {
-      label: uiText("Моменты взгляда в сторону камеры"), className: "profile-gaze-timeline",
-      describe: entry => `${momentTimecode(entry.startMs)}–${momentTimecode(entry.endMs)} · ${uiText("В сторону камеры")}`,
+      label: uiText("Моменты и возможные цели взгляда"), className: "profile-gaze-timeline",
+      describe: entry => `${momentTimecode(entry.startMs)}–${momentTimecode(entry.endMs)} · ${gazeTargetLabel(entry.target)
+        ? uiText`Возможная цель: ${gazeTargetLabel(entry.target)}` : uiText("В сторону камеры")}`,
       onActivate: entry => seek(entry.timeMs),
     });
     group.append(timeline.element);

@@ -89,6 +89,31 @@ class MeasurementMcpTests(IsolatedAsyncioTestCase):
                     await server.call_tool("ui_measure", {**args, **delta})
             self.assertEqual(len(sent), 1)
 
+    async def test_ocr_selection_sdk_dispatch_uses_bounded_read_only_contract(self):
+        """Advertise OCR selection and send only validated arguments through the SDK."""
+        sent = []
+
+        class Opener:
+            def open(self, request, timeout):
+                sent.append(json.loads(request.data))
+                return io.BytesIO(b'{"status":"ok","result":{"kind":"screen","items":[]}}')
+
+        with TemporaryDirectory() as folder, patch("voice_studio.mcp.ui_bridge_mcp.urllib.request.build_opener", return_value=Opener()):
+            root = Path(folder)
+            server = build_server(StudioClient(1, root / "out"), studio_root=root / "studio")
+            tools = {item.name: item for item in await server.list_tools()}
+            self.assertTrue(tools["ui_ocr_frame_selection"].annotations.readOnlyHint)
+            self.assertIn("texture", tools["ui_frame_geometry"].inputSchema["properties"]["kind"]["enum"])
+            args = {"window_id": "b" * 32, "revision": "a" * 32, "kind": "screen",
+                    "start_ms": 7800, "end_ms": 8400, "limit": 3}
+            self.assertEqual(structured(await server.call_tool("ui_ocr_frame_selection", args))["status"], "ok")
+            self.assertEqual(sent[0]["name"], "ui_ocr_frame_selection")
+            self.assertEqual(sent[0]["arguments"], {"kind": "screen", "start_ms": 7800, "end_ms": 8400,
+                                                    "offset": 0, "limit": 3})
+            with self.assertRaises(Exception):
+                await server.call_tool("ui_ocr_frame_selection", {**args, "limit": 11})
+            self.assertEqual(len(sent), 1)
+
 
     async def test_frame_geometry_sdk_dispatch_is_discoverable_and_read_only(self):
         """Check typed paging and the ordinary MCP bridge command sent to the live report."""

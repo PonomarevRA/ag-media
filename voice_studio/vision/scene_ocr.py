@@ -29,6 +29,43 @@ TESSDATA = model_path("vision", "tessdata", "rus.traineddata").parent
 FULL = (0, 0, 1, 1)
 BOTTOM = (0, .40, 1, .59)
 CENTER = (.02, .23, .96, .54)
+SIGNATURE_SIZE = (24, 24)
+SIGNATURE_CHANGE = 5 * SIGNATURE_SIZE[0] * SIGNATURE_SIZE[1]
+
+
+class OcrSignatureScratch:
+    """Reuse the grayscale raster and thumbnail within one primary OCR pass."""
+
+    def __init__(self):
+        """Keep the thumbnail fixed and allocate the raster for the first crop."""
+        import numpy as np
+
+        self._buffer = None
+        self._gray = None
+        self._signature = np.empty(SIGNATURE_SIZE, dtype=np.uint8)
+
+    def prepare(self, crop, previous, cv2):
+        """Sample the crop and check the exact L1 threshold without a difference image."""
+        shape = crop.shape[:2]
+        if self._gray is None or self._gray.shape != shape:
+            height, width = shape
+            size = height * width
+            if self._buffer is None or size > self._buffer.size:
+                import numpy as np
+
+                self._buffer = np.empty(size, dtype=np.uint8)
+            self._gray = self._buffer[:size].reshape(shape)
+        cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY, dst=self._gray)
+        cv2.resize(self._gray, SIGNATURE_SIZE, dst=self._signature, interpolation=cv2.INTER_AREA)
+        # The old mean absolute difference was over the same 24 × 24 uint8 samples.
+        return previous is None or cv2.norm(self._signature, previous, cv2.NORM_L1) >= SIGNATURE_CHANGE
+
+    def remember(self, previous):
+        """Keep one independent thumbnail per history entry after a crop is accepted."""
+        if previous is None:
+            return self._signature.copy()
+        previous[:] = self._signature
+        return previous
 
 
 def parse_lines(raw, width, height):

@@ -132,6 +132,8 @@ export function mountMediaTranscript(request, currentLanguage) {
       edges: find("media-edges-toggle"),
       perspective: find("media-perspective-toggle"),
       rhythm: find("media-rhythm-toggle"),
+      rgb: find("media-rgb-grid-toggle"),
+      texture: find("media-texture-grid-toggle"),
     });
   const editorTimeline = mountVideoTimeline(find, playback, openProfile, overlay.paintSnapshot, selectInspection);
   const frameInspection = mountFrameInspection(find, playback, {

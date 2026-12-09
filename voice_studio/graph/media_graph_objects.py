@@ -8,6 +8,7 @@ from voice_studio.graph.object_reconciliation import color_conflict
 from voice_studio.vision.frame_changes import BASIS as FRAME_CHANGE_DETAIL
 from voice_studio.vision.object_tracking_contract import WEAK_CONTINUATION
 from voice_studio.vision.scene_sampling import SMALL_OBJECT_DETAIL
+from voice_studio.vision.spatial_color import grid_color_conflict
 from voice_studio.vision.vehicle_evidence import VEHICLE_LABELS
 
 MAX_GAP_MS = 1800
@@ -127,6 +128,8 @@ def measured_motion_match(previous, current, overlap_score, *, with_anchor=False
             continue
         if (match["timeMs"] != previous["startMs"] or match["label"].casefold() != label
                 or tuple(match["box"]) != box):
+            continue
+        if grid_color_conflict(match):
             continue
         inside, edges, scale = (match.get(key) for key in
                                ("objectSimilarity", "edgeSimilarity", "scaleRatio"))

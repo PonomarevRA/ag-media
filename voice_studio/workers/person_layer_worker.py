@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from voice_studio.vision.head_pose import head_pose
+from voice_studio.vision.gaze_tracking import continuous, measure_gaze, shot_starts, stabilize_tracks
 from voice_studio.vision.scene_objects import ObjectDetector
 
 cv2.setNumThreads(1)
@@ -70,37 +71,6 @@ def pixel_crop(image, box, expand=0):
     return image[top:bottom, left:right], (left, top, right, bottom)
 
 
-def eye_fraction(points, indices, shape):
-    """Measure iris position along the line between open eyelid corners."""
-    left, right, upper, lower, iris = indices
-    height, width = shape[:2]
-
-    def location(index):
-        """Convert normalized landmarks into crop pixels before projecting."""
-        return np.array((points[index].x * width, points[index].y * height))
-
-    start, end = location(left), location(right)
-    axis = end - start
-    size = float(np.linalg.norm(axis))
-    if size < 9 or np.linalg.norm(location(upper) - location(lower)) / size < .12:
-        return None
-    offset = float((location(iris) - start) @ axis) / (size * size)
-    return offset if .17 <= offset <= .83 else None
-
-
-def measure_gaze(points, shape):
-    """Return a coarse screen-relative horizontal direction from two visible irises."""
-    if len(points) < 478:
-        return None
-    left = eye_fraction(points, (33, 133, 159, 145, 468), shape)
-    right = eye_fraction(points, (362, 263, 386, 374, 473), shape)
-    if left is None or right is None or abs(left - right) > .18:
-        return None
-    average = (left + right) / 2
-    direction = "left" if average < .40 else "right" if average > .60 else "center"
-    return {"horizontal": direction, "irisFraction": round(average, 3)}
-
-
 def face_observation(model, mp, image, face):
     """Read head rotation and optional iris direction from one tracked-face inference."""
     crop, (left, top, right, bottom) = pixel_crop(image, face[1:5], .32)
@@ -122,11 +92,15 @@ def face_observation(model, mp, image, face):
         return {}
 
     observation = {}
-    if output.facial_transformation_matrixes:
-        pose = head_pose(output.facial_transformation_matrixes[0])
-        if pose:
-            observation["headPose"] = pose
-    gaze = measure_gaze(points, crop.shape)
+    matrices = output.facial_transformation_matrixes
+    pose = head_pose(matrices[0]) if matrices is not None and len(matrices) else None
+    if pose:
+        observation["headPose"] = pose
+    gaze = measure_gaze(points, (left, top, right, bottom), image.shape, pose)
+    if gaze and "origin" in gaze:
+        eye_x, eye_y = gaze["origin"]
+        if not (x <= eye_x <= x + w and y <= eye_y <= y + h):
+            gaze = None
     if gaze:
         observation["gaze"] = gaze
     return observation
@@ -225,6 +199,8 @@ def analyze(work, request, detector, mp, eyes, segmenter):
     results = []
     cache = {}
     face_times = {}
+    observations = {}
+    shots = shot_starts(timeline)
     refreshed = -1_000
     sample_width = sample_height = 0
     body_passes = face_samples = 0
@@ -255,20 +231,25 @@ def analyze(work, request, detector, mp, eyes, segmenter):
             box = body_box(cache, face)
             if box:
                 person["box"] = [round(value, 4) for value in box]
+                person["bodyBoxMeasured"] = time_ms == refreshed
                 if segmenter:
                     mask = mask_for_person(segmenter, mp, image, box, faces, face, work / f"mask-{index:06}.png")
                     if mask:
                         frame.update(mask, bodyBox=person["box"], track=track)
-            prior = face_times.get(track)
-            if eyes and needs_face_sample(face, time_ms, prior):
+            face_track = (face[6], track)
+            prior = face_times.get(face_track)
+            if eyes and (needs_face_sample(face, time_ms, prior)
+                         or not continuous(timeline, shots, face_track, prior, time_ms)):
                 person.update(face_observation(eyes, mp, image, face))
+                observations.setdefault(face_track, []).append((time_ms, person))
                 prior = time_ms
                 face_samples += 1
             if prior is not None:
-                current_times[track] = prior
+                current_times[face_track] = prior
             if len(person) > 2:
                 picked.append(person)
         face_times = current_times
+    stabilize_tracks(observations, timeline)
     return {"frames": results, "sampleWidth": sample_width, "sampleHeight": sample_height,
             "bodyPasses": body_passes, "faceSamples": face_samples}
 

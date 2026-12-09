@@ -132,7 +132,8 @@ class TranscriptEditorTests(TestCase):
         initial = analysis(1, {"age": 25, "ageSamples": 2, "appearanceClass": "male",
                                "hairSwatch": "#2d221d", "hairSource": "mediapipe-hair-mask"})
         self.editor.remember_profiles("ru", digest, initial)
-        newer = analysis(1, {"age": 26, "ageSamples": 3})
+        age_evidence = {"status": "estimated", "sampleTimesMs": [200, 400, 600]}
+        newer = analysis(1, {"age": 26, "ageSamples": 3, "ageRange": [24, 28], "ageEvidence": age_evidence})
         self.editor.remember_profiles("ru", digest, newer)
         first, = initial["speakerProfileIndex"]
         second, = newer["speakerProfileIndex"]
@@ -140,7 +141,14 @@ class TranscriptEditorTests(TestCase):
         material = self.editor.create("ru", "Исходник", newer["segments"], digest)
         saved, = self.editor.get("ru", material["id"])["speakerProfileIndex"]
         self.assertEqual(saved["appearance"], {"age": 26, "ageSamples": 3, "appearanceClass": "male",
+                                               "ageRange": [24, 28], "ageEvidence": age_evidence,
                                                "hairSwatch": "#2d221d", "hairSource": "mediapipe-hair-mask"})
+        conflict = {"status": "conflicting", "sampleTimesMs": [200, 420]}
+        updated = analysis(1, {"appearanceEvidence": conflict})
+        self.editor.remember_profiles("ru", digest, updated)
+        row, = updated["speakerProfileIndex"]
+        self.assertEqual(row["appearance"]["appearanceEvidence"], conflict)
+        self.assertNotIn("appearanceClass", row["appearance"])
         different = analysis(2, {})
         self.editor.remember_profiles("ru", digest, different)
         row, = different["speakerProfileIndex"]

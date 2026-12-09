@@ -134,6 +134,7 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/depth_anything.py` | Optional local relative-depth inference with pinned Depth Anything V2 Small weights. |
 | `voice_studio/vision/depth_scene.py` | Order existing scene detections when their exclusive regions have distinct depths. |
 | `voice_studio/vision/face_appearance.py` | Summarize sampled face appearance without using demographics to match identities. |
+| `voice_studio/vision/face_color_alignment.py` | Cheap eye-aligned source crop used solely by the colour-change sampler. |
 | `voice_studio/vision/face_reid.py` | Match separate visual tracks within one upload using bounded face signatures. |
 | `voice_studio/vision/face_speakers.py` | Bind the numbered face boxes to transcript speakers using aligned evidence. |
 | `voice_studio/vision/facial_expression_model.py` | Classify visible facial expression using the pinned OpenCV Zoo model locally. |
@@ -149,11 +150,16 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/frame_geometry.py` | Report straight edges, visible junctions, supported perspective and repeated motifs. |
 | `voice_studio/vision/frame_graphics.py` | Track candidates for screen-fixed graphics from their appearance and persistent pixels. |
 | `voice_studio/vision/frame_guides.py` | Decide whether nearby measured fragments support one guide across a gap. |
+| `voice_studio/vision/frame_landscape_grid.py` | Use bounded Lab cells to measure outdoor structure in the visible raster. |
+| `voice_studio/vision/frame_lane_paint.py` | Measure painted lane boundaries on a forward-facing camera image. |
+| `voice_studio/vision/frame_masonry_contours.py` | Trace the visible stone surface on both sides of a measured rural road. |
 | `voice_studio/vision/frame_rhythm.py` | Find visually matching motifs that also form a measured row. |
 | `voice_studio/vision/frame_road.py` | Find candidate road surfaces with widening sides and a different shoulder material. |
 | `voice_studio/vision/frame_surfaces.py` | Propose structural surfaces from measured edges and local material evidence. |
 | `voice_studio/vision/frame_texture.py` | Measure local ground and boundary directions inside visible structural regions. |
 | `voice_studio/vision/frame_trend.py` | Maintain a spatial trend while successive bands still corroborate it. |
+| `voice_studio/vision/gaze_targets.py` | Estimate candidate gaze targets from measured directions and same-shot observations. |
+| `voice_studio/vision/gaze_tracking.py` | Estimate screen-relative gaze and stabilize exact visible-track samples. |
 | `voice_studio/vision/geometry_track.py` | Measure optional scene geometry on bounded samples of the native video clock. |
 | `voice_studio/vision/head_pose.py` | Estimate screen-relative head orientation from a tracked Face Landmarker crop. |
 | `voice_studio/vision/image_input.py` | Shared bounds and decoder validation for browser image uploads and MCP screenshots. |
@@ -202,13 +208,16 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/screenshot_structure.py` | Turn OCR lines into conservative list and title-bar evidence for a still image. |
 | `voice_studio/vision/shot_moodbook.py` | Extract a compact shot palette and visible-person statistics from sampled video pixels. |
 | `voice_studio/vision/small_object_pass.py` | Add detail from production anchor crops without replacing the baseline observations. |
+| `voice_studio/vision/spatial_color.py` | Measure small spatial colour grids for routing optional visual checks. |
 | `voice_studio/vision/speaker_face_recheck.py` | Confirm a short, isolated speaking-face change from original frames. |
 | `voice_studio/vision/static_face_evidence.py` | Conservative static/frozen face-crop veto for unverified visual inferences. |
 | `voice_studio/vision/track_clarity.py` | Decode short native windows for optional late-to-early track refinement. |
 | `voice_studio/vision/track_clarity_plan.py` | Select bounded, shot-local anchors from existing detector and OCR observations. |
 | `voice_studio/vision/track_clarity_worker.py` | Extend a visual observation backwards only while its local image evidence holds. |
+| `voice_studio/vision/track_speech_refinement.py` | Verify speech on opt-in recovered head samples using the original local audio. |
 | `voice_studio/vision/track_text_verification.py` | Verify an OCR track using independent reads of its aligned native-frame crops. |
 | `voice_studio/vision/tracking.py` | Record experiment metadata in a local MLflow SQLite store. |
+| `voice_studio/vision/transient_object_recheck.py` | Select consecutive source frames and verify two-frame object detections. |
 | `voice_studio/vision/ui_activity.py` | Track sampled visual anchors without inferring speech, people, or identity. |
 | `voice_studio/vision/ui_static_regions.py` | Cheap, color-independent geometry proposals from an already decoded BGR frame. |
 | `voice_studio/vision/vehicle_body_color.py` | Measure spatially coherent vehicle color in original source frames. |
@@ -343,6 +352,7 @@ Model processes in isolated environments with bounded input/output contracts.
 | `voice_studio/workers/model_worker.py` | Run inference in the separately installed F5 or XTTS environment. |
 | `voice_studio/workers/mrx_audio_worker.py` | Run the pinned MERL three-source model in the existing TorchAudio environment. |
 | `voice_studio/workers/person_layer_worker.py` | Run body detection, head and gaze estimation, and clothing masks on decoded crops. |
+| `voice_studio/workers/track_speech_worker.py` | Rescore a few recovered head windows using aligned Light-ASD audio and crops. |
 
 ## Browser modules
 

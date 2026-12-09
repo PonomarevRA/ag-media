@@ -21,6 +21,7 @@ from voice_studio.graph.media_object_profiles import add_object_profiles
 from voice_studio.graph.speech_screen_evidence import add_speech_screen_evidence
 from voice_studio.speech.person_mentions import clean_mentions
 from voice_studio.speech.speaker_profiles import APPEARANCE_FIELDS, cue_number
+from voice_studio.vision.gaze_targets import finite_tuple
 from voice_studio.vision.frame_changes import BASIS as FRAME_CHANGE_DETAIL
 from voice_studio.vision.object_tracking_contract import WEAK_CONTINUATION, tracking_witness
 from voice_studio.vision.scene_sampling import SMALL_OBJECT_DETAIL
@@ -79,6 +80,24 @@ def compact_source_data(row, keys):
             result[key] = value[:256] if isinstance(value, str) else value
         elif type(value) is float and isfinite(value):
             result[key] = value
+    return result
+
+
+def appearance_facts(appearance):
+    """Keep profile estimates and bounded, source-clock quality evidence for graph clients."""
+    result = compact_source_data(appearance, APPEARANCE_FIELDS)
+    if age_range := finite_tuple(appearance.get("ageRange"), 2):
+        result["ageRange"] = list(age_range)
+    for key in ("ageEvidence", "appearanceEvidence"):
+        evidence = appearance.get(key)
+        if not isinstance(evidence, dict):
+            continue
+        facts = compact_source_data(evidence, ("status", "modelScore", "colorGridSamples", "maxClippedCells"))
+        times = evidence.get("sampleTimesMs")
+        if isinstance(times, list):
+            facts["sampleTimesMs"] = [stamp for stamp in times[:24] if type(stamp) is int and stamp >= 0]
+        if facts:
+            result[key] = facts
     return result
 
 
@@ -246,7 +265,7 @@ class MediaGraph:
             if isinstance(outfit, dict):
                 data["clothing"] = compact_source_data(outfit, ("swatch", "pattern", "source"))
             if isinstance(appearance := profile.get("appearance"), dict):
-                data["appearance"] = compact_source_data(appearance, APPEARANCE_FIELDS)
+                data["appearance"] = appearance_facts(appearance)
         label = f"{self.names['speaker']} {number}"
         if scope is not None:
             local = positive_id(scope.get("speakerLocalNumber"))
@@ -269,7 +288,7 @@ class MediaGraph:
         node = self.node(key, "face", f"{self.names['face']} {identity}", data={"faceId": identity})
         if isinstance(outfit, dict):
             node["data"]["clothing"] = compact_source_data(outfit, ("swatch", "pattern", "source"))
-        if isinstance(appearance, dict) and (facts := compact_source_data(appearance, APPEARANCE_FIELDS)):
+        if isinstance(appearance, dict) and (facts := appearance_facts(appearance)):
             node["data"]["appearance"] = facts
         return key
 
@@ -392,6 +411,31 @@ def bind_profiles(graph, report):
     return bindings
 
 
+def early_visible_speech(report, duration):
+    """Project earlier corroborated speech separately from primary cue and face metadata."""
+    by_cue = defaultdict(list)
+    refinement = report.get("trackRefinement")
+    tracks = refinement.get("tracks") if isinstance(refinement, dict) else None
+    if not isinstance(tracks, list):
+        return by_cue
+    for head in tracks:
+        if not isinstance(head, dict):
+            continue
+        witness = head.get("earlySpeech") if head.get("kind") == "head" else None
+        if (not isinstance(witness, dict) or witness.get("basis") != "light-asd-early-recheck"
+                or type(witness.get("cueStartMs")) is not int or not source_interval(witness, duration)):
+            continue
+        identity = str(head.get("track", "")).split(":")
+        if len(identity) != 2 or not all(value.isdecimal() and int(value) > 0 for value in identity):
+            continue
+        if (type(head.get("visibleFromMs")) is not int or witness["endMs"] != head.get("firstObservedMs")
+                or witness["startMs"] < head["visibleFromMs"] or witness["endMs"] > duration):
+            continue
+        data = compact_source_data(witness, ("startMs", "endMs", "activeFrames", "basis"))
+        by_cue[witness["cueStartMs"]].append(dict(data, track=int(identity[0]), faceId=int(identity[1])))
+    return by_cue
+
+
 def add_utterances(graph, report, track):
     """Add each transcript cue and preserve overlap participants as timed edges."""
     cues = sorted((row for row in report.get("segments") or [] if source_interval(row, graph.duration)),
@@ -402,6 +446,7 @@ def add_utterances(graph, report, track):
         if (isinstance(row, dict) and row.get("basis") == "light-asd-local"
                 and type(row.get("cueStartMs")) is int and source_interval(row, graph.duration)):
             local_activity[row["cueStartMs"]].append(row)
+    early_activity = early_visible_speech(report, graph.duration)
     at_time = Counter()
     previous = None
     for cue in cues:
@@ -427,6 +472,11 @@ def add_utterances(graph, report, track):
                    and positive_id(row.get("track")) and positive_id(row.get("faceId"))]
         if visible:
             data["visibleSpeech"] = visible
+        if not cue.get("overlap") and not cue.get("overlaps"):
+            early = [row for row in early_activity.get(start, ()) if start <= row["startMs"] < row["endMs"] <= end
+                     and cue.get("visualFace") in (None, row["faceId"])]
+            if early:
+                data["earlyVisibleSpeech"] = early
         window = cue.get("speakerAudioWindow")
         if isinstance(window, dict) and (bounds := source_interval(window, graph.duration)):
             if start <= bounds[0] < bounds[1] <= end:
@@ -561,7 +611,7 @@ def scene_observations(graph, report, *, keep_display_aliases=False):
         if owner:
             alias_id = f"object_alias:{stamp}:{index}:{source_key(label)}"
             info = {"box": box, "source": "nanodet", "sourceIndex": index,
-                    **compact_source_data(item, ("score", "basis", "detailBasis"))}
+                    **compact_source_data(item, ("score", "basis", "detailBasis", "changeTrigger"))}
             if matches := object_foreground_matches(item, stamp):
                 info["objectForegroundMatches"] = matches
             graph.node(alias_id, "object_alias", label, (stamp, stamp + 1), info)
@@ -582,8 +632,15 @@ def object_matches(item, stamp):
                 or type(scale) not in (float, int) or not isfinite(scale) or scale <= 0):
             continue
         metrics = compact_source_data(entry, ("objectSimilarity", "edgeSimilarity", "backgroundSimilarity"))
+        grid = compact_source_data(entry, ("chromaGridDistance", "gridLumaShift"))
+        cells = entry.get("colorGridCells")
+        if type(cells) is int and 6 <= cells <= 16 and len(grid) == 2 and all(type(x) in (int, float) and 0 <= x <= 1 for x in grid.values()):
+            grid["colorGridCells"] = cells
+        else:
+            grid = {}
         matches.append({"timeMs": time, "label": label.strip()[:512], "box": box, "scaleRatio": scale,
                         **({"comparisonBasis": "frame-change-anchor"} if entry.get("comparisonBasis") == "frame-change-anchor" else {}),
+                        **grid,
                         **{key: value for key, value in metrics.items()
                            if type(value) in (int, float) and -1 <= value <= 1}})
     return matches[:3]
@@ -626,7 +683,7 @@ def add_scene_observation(graph, stamp, kind, source, index, label, box, item, *
     graph.node(entity, kind, label)
     node_kind = "object_observation" if kind == "object" else "text_observation"
     observation = f"{node_kind}:{stamp}:{index}:{source_key(label)}"
-    data = {"box": box, "source": source, **compact_source_data(item, ("score", "basis", "detailBasis"))}
+    data = {"box": box, "source": source, **compact_source_data(item, ("score", "basis", "detailBasis", "changeTrigger"))}
     if kind == "object":
         if source == "nanodet":
             data["rawLabel"] = label
@@ -694,10 +751,17 @@ def person_observations(graph, report):
             if box := box_coordinates(person.get("box")):
                 data["box"] = box
             for field, keys in (("headPose", ("yawDeg", "pitchDeg", "horizontal", "vertical")),
-                                ("gaze", ("horizontal", "irisFraction"))):
+                                ("gaze", ("horizontal", "vertical", "irisFraction", "yawDeg", "pitchDeg",
+                                          "confidence", "basis")),
+                                ("gazeTarget", ("kind", "faceId", "track", "objectTrackId", "label",
+                                                "basis", "sampleTimeMs"))):
                 facts = compact_source_data(person.get(field) or {}, keys)
                 if facts:
                     data[field] = facts
+            for field, vector, size in (("gaze", "origin", 2), ("gaze", "screenVector", 2),
+                                        ("gazeTarget", "box", 4), ("gazeTarget", "supportTimesMs", 2)):
+                if field in data and (values := finite_tuple((person.get(field) or {}).get(vector), size)):
+                    data[field][vector] = list(values)
             if len(data) == 3:
                 continue
             face = graph.face(identity)
@@ -705,6 +769,9 @@ def person_observations(graph, report):
             graph.node(key, "person_observation", graph.nodes[face]["label"], (stamp, stamp + 1), data)
             graph.connect(key, "instance_of", face)
             graph.connect(key, "at_frame", graph.frame(stamp, "person-layer"))
+            target = data.get("gazeTarget") or {}
+            if target.get("kind") == "person" and (target_face := positive_id(target.get("faceId"))):
+                graph.connect(key, "gaze_candidate", graph.face(target_face))
             for shot in graph.intersecting_shots(stamp, stamp + 1):
                 graph.shot_facts[shot]["faces"].add(face)
                 graph.connect(shot, "visible_face", face)

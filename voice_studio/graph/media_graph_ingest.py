@@ -21,8 +21,12 @@ from voice_studio.audio.dialogue_pauses import measure_dialogue_pauses, shift_di
 from voice_studio.synthesis.engines import ffmpeg
 from voice_studio.vision.facial_expressions import finalize_expressions
 from voice_studio.vision.face_speakers import bind_faces
+from voice_studio.vision.face_appearance import shift_appearance_times
 from voice_studio.graph.frame_change_graph import change_coverage, scene_ocr_coverage_reason, shift_change_rows
 from voice_studio.vision.person_motion import measure_people_motion
+from voice_studio.vision.person_layers import person_layer_input
+from voice_studio.vision.gaze_targets import attach_gaze_targets
+from voice_studio.graph.media_graph_model import object_layers
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver, result_fingerprint
 from voice_studio.graph.media_stage_selection import StageSelection
 from voice_studio.core.media_resources import run_batch_stage
@@ -234,6 +238,31 @@ def face_coverage(visual, start, end, **facts):
     return []
 
 
+def append_person_layer(combined, layer, start, end, id_base):
+    """Align sampled pose and gaze to the full source without joining window-local tracks."""
+    if not layer:
+        return
+    target = combined.setdefault("personLayer", {"frames": [], "windows": [], "plan": layer.get("plan", {})})
+    rows = layer.get("frames") or ()
+    last = max((row["timeMs"] for row in rows if type(row.get("timeMs")) is int), default=-250)
+    covered = min(end, start + last + 250)
+    status = layer.get("status") or ("partial" if layer.get("gazeUnavailable") else "sampled" if rows else "unavailable")
+    target["windows"].append({"startMs": start, "endMs": end, "coveredEndMs": covered, "status": status})
+    for row in rows:
+        stamp = row.get("timeMs")
+        if type(stamp) is not int or not 0 <= stamp < end - start or not row.get("people"):
+            continue
+        people = []
+        for person in row["people"]:
+            if type(person.get("faceId")) is not int or type(person.get("track")) is not int:
+                continue
+            measured = {key: value for key, value in person.items() if key != "gazeTarget"}
+            people.append({**measured, "track": person["track"] + id_base, "faceId": person["faceId"] + id_base})
+        if people:
+            target["frames"].append({**row, "timeMs": stamp + start, "people": people,
+                                     "sampleWidth": layer.get("sampleWidth"), "sampleHeight": layer.get("sampleHeight")})
+
+
 def apply_visual_evidence(result, visual, start, end, id_base, speech_start):
     """Append face geometry on the original clock, keeping identities scoped to the window."""
     combined = result["videoEvidence"]
@@ -254,6 +283,7 @@ def apply_visual_evidence(result, visual, start, end, id_base, speech_start):
             combined["timeline"].setdefault("estimatedFrames", []).extend(
                 first + index for index in timeline["estimatedFrames"] if 0 <= index < stop - first)
     result["coverage"]["face"].extend(face_coverage(visual, start, end, windowStartMs=speech_start))
+    append_person_layer(combined, visual.get("personLayer"), start, end, id_base)
 
     for row in visual.get("visibleSpeechIntervals", ()):
         left, right = row["startMs"] + start, min(end, row["endMs"] + start)
@@ -281,12 +311,7 @@ def apply_visual_evidence(result, visual, start, end, id_base, speech_start):
         target["windows"].extend(shifted_spans(pilot["windows"], start, end))
     for key in ("faceAttributes", "clothingByFace"):
         for face, facts in source_editor.get(key, {}).items():
-            shifted = dict(facts)
-            if "timeMs" in shifted:
-                shifted["timeMs"] += start
-            if "sampleTimesMs" in shifted:
-                shifted["sampleTimesMs"] = [sample + start for sample in shifted["sampleTimesMs"]]
-            editor[key][int(face) + id_base] = shifted
+            editor[key][int(face) + id_base] = shift_appearance_times(facts, start)
     combined["simultaneousFaces"].extend(shifted_spans(visual.get("simultaneousFaces", []), start, end, id_base))
 
 
@@ -326,6 +351,14 @@ def offset_screen_panel(panel, offset):
     return shifted
 
 
+def timed_ocr_rows(rows, start, end):
+    """Rebase valid crop observations from an optional scene provider onto the source clock."""
+    if not isinstance(rows, list):
+        return []
+    return [{**row, "timeMs": start + row["timeMs"]} for row in rows
+            if isinstance(row, dict) and type(row.get("timeMs")) is int and 0 <= row["timeMs"] < end - start]
+
+
 def apply_scene_evidence(result, scene, start, end):
     """Align window-local scene facts to the source clock without changing checkpoints.
 
@@ -343,6 +376,15 @@ def apply_scene_evidence(result, scene, start, end):
                     "examples": [{**sample, **({"timeMs": sample["timeMs"] + start} if "timeMs" in sample else {})}
                                  for sample in recognition.get("examples", [])]}
         result["sceneEvidence"].setdefault("recognitionPreprocessing", {"windows": []})["windows"].append(evidence)
+    if traffic := scene.get("trafficSignalRecovery"):
+        result["sceneEvidence"].setdefault("trafficSignalRecovery", {"windows": []})["windows"].append(
+            {**traffic, "startMs": start, "endMs": end})
+    perspective = scene.get("screenPerspectiveOcr")
+    if isinstance(perspective, dict) and perspective:
+        samples = {key: timed_ocr_rows(perspective[key], start, end)
+                   for key in ("samples", "considered") if key in perspective}
+        result["sceneEvidence"].setdefault("screenPerspectiveOcr", {"windows": []})["windows"].append(
+            {**perspective, **samples, "startMs": start, "endMs": end})
     if depth := scene.get("depthAssist"):
         result["sceneEvidence"].setdefault("depthAssist", {"windows": []})["windows"].append(
             {**depth, "startMs": start, "endMs": end})
@@ -511,11 +553,14 @@ def collect_faces(clip, analysis, duration, *, people_count=None, people_origin=
 
 def scene_revolver(stages, evidence, object_sampling):
     """Bind scene reuse to the cut timestamps and occupancy, omitting face thumbnails."""
+    from voice_studio.vision.recognition_input_policy import ocr_selection_mode
+
     editor = evidence.get("editorTimeline", {})
     cuts = [row["startMs"] for row in editor.get("shots", [])]
     inputs = {"cuts": cuts, "timeline": evidence.get("timeline"),
               "shotColorsVersion": 1, "objectAppearanceVersion": 1, "interfaceVersion": 5,
-              "objectSampling": object_sampling, "providers": layer_fingerprint("scene")}
+              "objectSampling": object_sampling, "ocrFrameSelection": ocr_selection_mode(),
+              "providers": layer_fingerprint("scene")}
     return stages.child_for_input("scene-full-window", inputs)
 
 
@@ -610,7 +655,7 @@ def collect_selected_visual(source, work, window, analysis, visual, scene, cache
             run_batch_stage(attach_person_evidence, clip, work, evidence, body=body, gaze=gaze, emit=emit)
             return evidence.get("personLayer") or {}
 
-        layer = cache.run("people", {"body": body, "gaze": gaze}, evidence["timeline"], people,
+        layer = cache.run("people", {"body": body, "gaze": gaze}, person_layer_input(evidence, gaze), people,
                           lambda value: isinstance(value.get("frames"), list) and not value.get("gazeUnavailable"), emit=emit)
         if layer:
             evidence["personLayer"] = layer
@@ -831,7 +876,7 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                                            "segments": analysis["segments"]},
                                   lambda value: usable_visual({"videoEvidence": value.get("evidence") or {}}))
                     if evidence.get("personLayer"):
-                        cache.run("people", {"body": body, "gaze": gaze}, evidence.get("timeline"),
+                        cache.run("people", {"body": body, "gaze": gaze}, person_layer_input(evidence, gaze),
                                   lambda: evidence["personLayer"], lambda value: isinstance(value.get("frames"), list))
                     if scene:
                         cache.run("scene", {"sampling": object_sampling}, scene_inputs(evidence),
@@ -940,6 +985,11 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
     attach_dialogue_audit(result, source_id, emit=emit)
     if visual and is_video:
         finalize_expressions(result["videoEvidence"], result["segments"], duration)
+        people = result["videoEvidence"].get("personLayer") or {}
+        if any(person.get("gaze") for row in people.get("frames", ()) for person in row["people"]):
+            if scene and result.get("sceneEvidence"):
+                result.update(object_layers(result))
+            attach_gaze_targets(result)
     return selection.attach(result)
 
 
@@ -1048,7 +1098,7 @@ def restore_imported_person_layer(studio_root, source, report):
     with temporary_directory() as folder:
         attach_person_evidence(source, Path(folder), evidence, body=bool(plan.get("body")), gaze=bool(plan.get("gaze")))
     rebuilt = evidence.get("personLayer") or {}
-    frames = {row["timeMs"]: {person["track"]: person for person in row["people"]}
+    frames = {row["timeMs"]: {(person["track"], person.get("faceId")): dict(person) for person in row["people"]}
               for row in previous.get("frames", [])}
     changed = False
     for row in rebuilt.get("frames", []):
@@ -1057,9 +1107,10 @@ def restore_imported_person_layer(studio_root, source, report):
             if not directions:
                 continue
             peers = frames.setdefault(row["timeMs"], {})
-            existing = peers.get(person["track"])
+            identity = person["track"], person.get("faceId")
+            existing = peers.get(identity)
             if existing is None:
-                peers[person["track"]] = person
+                peers[identity] = person
                 changed = True
                 continue
             for key, value in directions.items():

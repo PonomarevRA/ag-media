@@ -81,7 +81,7 @@ def fit_surface(reference, foreground, target, image, excluded, source):
 
 
 def transfer_surfaces(plate, reference, hole, reliable, donor_map, candidates):
-    """Use qualified surface donors only on pixels still hidden in the target shot."""
+    """Use clean local-plane evidence before the more general temporal match where both exist."""
     ordered = []
     for index, image, excluded, spec, clock in candidates:
         target = surface_mask(spec["target_polygon"], hole.shape)
@@ -93,13 +93,19 @@ def transfer_surfaces(plate, reference, hole, reliable, donor_map, candidates):
         ordered.append((fit, evidence))
     # Keep overlapping fits deterministic and give the lower measured error first use.
     ordered.sort(key=lambda row: row[1].get("visibleErrorP75", float("inf")))
+    claimed = np.zeros_like(hole)
     for fit, evidence in ordered:
         if fit is None:
             continue
         image, visible = fit
-        use = hole & ~reliable & visible
+        use = hole & ~claimed & visible
+        # Overwrite a temporal match only if the same-plane donor agrees tightly on the visible surround.
+        if evidence["visibleErrorP75"] > 16:
+            use &= ~reliable
+        evidence["replacedTemporalPixels"] = int((use & reliable).sum())
         plate[use] = image[use]
         reliable[use] = True
+        claimed[use] = True
         donor_map[use] = evidence["donorIndex"]
         evidence["transferredPixels"] = int(use.sum())
     return [evidence for _, evidence in ordered]

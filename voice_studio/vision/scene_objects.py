@@ -98,17 +98,19 @@ class ObjectDetector:
         options = {} if minimum_score is None else {"minimum_score": minimum_score}
         if not self.reuse_views:
             return self.detect_recognition_view(resized, people, options)
+        adaptive = adaptive_inputs_enabled()
         previous = self.previous_view
         if previous is not None:
-            previous_image, previous_people, previous_options, previous_objects = previous
+            previous_image, previous_people, previous_options, previous_adaptive, previous_objects = previous
             # A zero maximum difference means every resized byte matches.
-            if (people == previous_people and options == previous_options and resized.shape == previous_image.shape
+            if (people == previous_people and options == previous_options and adaptive == previous_adaptive
+                    and resized.shape == previous_image.shape
                     and cv2.norm(resized, previous_image, cv2.NORM_INF) == 0):
                 self.cache_hits += 1
                 return deepcopy(previous_objects)
         objects = self.detect_recognition_view(resized, people, options)
         # Sector projection mutates returned boxes, so retain independent coordinates.
-        self.previous_view = resized, people, options, deepcopy(objects)
+        self.previous_view = resized, people, options, adaptive, deepcopy(objects)
         return objects
 
     def detect_recognition_view(self, resized, people, options):

@@ -8,6 +8,7 @@ import numpy as np
 
 from voice_studio.vision.frame_changes import BASIS as CHANGE_CROP
 from voice_studio.vision.scene_objects import iou
+from voice_studio.vision.spatial_color import GRID_SIDE, color_grid_enabled, lab_cells, object_grid_metrics
 
 OBJECT_SIZE = 64
 GRID = np.arange(-41.5, 42, dtype=np.float32)
@@ -34,7 +35,13 @@ def describe(image, box):
     gray = cv2.GaussianBlur(gray, (5, 5), 1)
     edge = cv2.magnitude(cv2.Sobel(gray, -1, 1, 0), cv2.Sobel(gray, -1, 0, 1))
     center = inside & ((X / dx) ** 2 + (Y / dy) ** 2 < .74)
-    return gray, edge, inside, ring, max(w, h), crop_palette(patch[center])
+    grid = None
+    if color_grid_enabled():
+        x0, y0 = max(0, round(X.shape[1] / 2 - dx)), max(0, round(Y.shape[0] / 2 - dy))
+        x1, y1 = X.shape[1] - x0, Y.shape[0] - y0
+        # Trim box edges where slight detector jitter imports the neighboring backdrop.
+        grid = lab_cells(patch[y0:y1, x0:x1], GRID_SIDE, inside[y0:y1, x0:x1])
+    return gray, edge, inside, ring, max(w, h), crop_palette(patch[center]), grid
 
 
 def crop_palette(pixels):
@@ -73,7 +80,7 @@ def compare(first, second):
     return {"objectSimilarity": correlation(first[0], second[0], inside),
             "edgeSimilarity": correlation(first[1], second[1], inside),
             "backgroundSimilarity": correlation(first[0], second[0], first[3] & second[3]),
-            "scaleRatio": round(float(second[4] / first[4]), 3)}
+            "scaleRatio": round(float(second[4] / first[4]), 3), **object_grid_metrics(first[6], second[6])}
 
 
 def nearby_same_label(left, right):

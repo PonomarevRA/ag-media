@@ -4,25 +4,28 @@ from collections import defaultdict
 from uuid import uuid4
 
 from voice_studio.speech.speech_overlap import mixed_label
+from voice_studio.vision.face_appearance import AGE_GROUP, CLASS_GROUP
 
 MAX_PROFILES = 100
-APPEARANCE_TRAITS = (("age", "ageSource", "ageSamples"),
-                     ("appearanceClass", "appearanceSource", "appearanceSamples"),
-                     ("hairSwatch", "hairSource", "hairSamples"))
+APPEARANCE_TRAITS = (AGE_GROUP, CLASS_GROUP, ("hairSwatch", "hairSource", "hairSamples"))
 APPEARANCE_FIELDS = tuple(key for trait in APPEARANCE_TRAITS for key in trait)
 
 
 def fill_appearance(current, candidates):
-    """Fill a missing trait only when the candidates agree on the observed value."""
+    """Fill absent traits from agreeing evidence without reviving a contradicted estimate."""
     result = {key: current[key] for key in APPEARANCE_FIELDS if key in current}
-    for value_key, source_key, count_key in APPEARANCE_TRAITS:
-        if result.get(value_key) is not None:
+    for fields in APPEARANCE_TRAITS:
+        value_key, _, count_key = fields[:3]
+        evidence_key = fields[-1] if len(fields) > 3 else None
+        if result.get(value_key) is not None or result.get(evidence_key, {}).get("status") == "conflicting":
             continue
         present = [item for item in candidates if item.get(value_key) is not None]
         if not present or any(item[value_key] != present[0][value_key] for item in present):
             continue
         best = max(present, key=lambda item: item.get(count_key) or 0)
-        for key in (value_key, source_key, count_key):
+        # A selected source owns its estimate and all of its witness metadata.
+        for key in fields:
+            result.pop(key, None)
             if key in best:
                 result[key] = best[key]
     return result

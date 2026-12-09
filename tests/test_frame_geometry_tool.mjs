@@ -42,6 +42,22 @@ function connectedFixture(current = report) {
   return {tool, bridge, signal: lifecycle.signal};
 }
 
+test("texture pages keep row-major axial measurements and omit malformed grids", async () => {
+  const cells = Array(16).fill({angleDeg: null, coherence: .02, strength: .06});
+  cells[2] = {angleDeg: -90, coherence: .98, strength: .72, hidden: "internal"};
+  const grid = {columns: 4, rows: 4, bounds: [.1, .05, .8, .9], cells};
+  const samples = [{timeMs: 100}, {timeMs: 200, textureGrid: grid},
+    {timeMs: 300, textureGrid: {...grid, cells: [{angleDeg: 180, coherence: 1, strength: 1}, ...cells.slice(1)]}}];
+  const {tool} = connectedFixture({frameGeometry: {status: "ok", samples}});
+  const result = await tool.execute({kind: "texture", start_ms: 100, end_ms: 400});
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.items.map(item => item.timeMs), [200]);
+  assert.deepEqual(result.items[0].textureGrid.bounds, grid.bounds);
+  assert.deepEqual(result.items[0].textureGrid.cells.slice(0, 3),
+    [cells[0], cells[1], {angleDeg: -90, coherence: .98, strength: .72}]);
+  assert.equal((await tool.execute({kind: "geometry"})).items[1].textureGrid, undefined);
+});
+
 test("frame geometry pagination is half-open, compact and scoped to public evidence", async () => {
   const {tool} = connectedFixture();
   const first = await tool.execute({start_ms: 100, end_ms: 5000});
@@ -111,6 +127,20 @@ test("geometry exposes qualified guide links and the measured road axis", async 
   assert.deepEqual(item.guideLinks, [link]);
 });
 
+test("geometry preserves detailed fence contours on both sides of the road", async () => {
+  const polygon = [[.06, .36], [.15, .33], [.24, .36], [.31, .43], [.28, .51],
+    [.20, .57], [.10, .60], [.03, .54], [.03, .46]];
+  const fence = {kind: "fence", confidence: .73, basis: "lab-grid-masonry-contour", edgeIndices: []};
+  const left = {...fence, side: "left", polygon};
+  const right = {...fence, side: "right", polygon: polygon.map(([x, y]) => [1 - x, y])};
+  const {tool} = connectedFixture({frameGeometry: {status: "ok",
+    samples: [{timeMs: 500, surfaces: [left, right]}]}});
+  const [item] = (await tool.execute({kind: "geometry"})).items;
+  assert.deepEqual(item.surfaces, [left, {...right, polygon: polygon.map(([x, y]) => [
+    Math.round((1 - x) * 1e6) / 1e6, y,
+  ])}]);
+});
+
 test("geometry preserves family references and the time of same-shot confirmation", async () => {
   const confirmation = {basis: "same-shot-edges", fromMs: 100, support: 3};
   const family = {kind: "parallel", angleDeg: -0.4, confidence: .8, support: 4,
@@ -139,4 +169,44 @@ test("connected bridge exposes the same tool and returns just the current revisi
   const stale = await bridge.execute({...command, revision: "stale"}, signal);
   assert.equal(stale.error, "ui_context_changed");
   assert.equal(Object.hasOwn(stale, "ui"), false);
+});
+
+test("geometry exposes the visible skyline and a transferred lane with its source timestamp", async () => {
+  const points = [[.3, .48], [.5, .34]];
+  const visible = {side: "left", points, basis: "measured-lane-paint", support: 9};
+  const recovered = {side: "right", points, basis: "same-shot-lane-transfer", fromMs: 250};
+  const row = {timeMs: 500, landscape: {basis: "lab-grid-skyline",
+    skyline: [points, [[-1, .4], [.5, .4]]]}, roadBoundaries: [visible, recovered]};
+  const {tool} = connectedFixture({frameGeometry: {status: "ok", samples: [row]}});
+  const [item] = (await tool.execute()).items;
+  assert.deepEqual(item.landscape, {basis: "lab-grid-skyline", skyline: [points]});
+  assert.deepEqual(item.roadBoundaries, [visible, recovered]);
+});
+
+test("contrast is separately paginated and skips missing or malformed measurements", async () => {
+  const cell = {lumaP10: 12, lumaP50: 24, lumaP90: 42, shadowClip: .11, highlightClip: 0, detail: .2};
+  const grid = {rows: 4, columns: 4, bounds: [.1, .15, .8, .7], cells: Array(16).fill(cell)};
+  const samples = [{timeMs: 100}, {timeMs: 200, contrastGrid: grid},
+    {timeMs: 300, contrastGrid: {...grid, bounds: [-.1, 0, 1, 1]}}];
+  const {tool} = connectedFixture({frameGeometry: {status: "ok", samples}});
+  const result = await tool.execute({kind: "contrast", start_ms: 100, end_ms: 400, limit: 1});
+  assert.equal(result.status, "ok");
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.items, [{timeMs: 200, contrastGrid: grid}]);
+  assert.equal(result.nextOffset, null);
+  const legacy = await connectedFixture({frameGeometry: {status: "ok", samples: samples.slice(0, 1)}})
+    .tool.execute({kind: "contrast"});
+  assert.equal(legacy.status, "not-measured");
+});
+
+test("contrast shares bounded RGB subcells and prunes malformed color evidence", async () => {
+  const cell = {lumaP10: 12, lumaP50: 24, lumaP90: 42, shadowClip: .11, highlightClip: 0, detail: .2};
+  const color = {rgb: [42, 24, 10], rgbSpread: [11, 21, 12]};
+  const children = Array(4).fill(color);
+  const cells = [{...cell, ...color, children: children.map(child => ({...child, private: "trace"}))},
+    {...cell, ...color, children: [...children.slice(1), {...color, rgb: [300, 0, 0]}]}, ...Array(14).fill(cell)];
+  const contrastGrid = {columns: 4, rows: 4, bounds: [0, 0, 1, 1], cells};
+  const {tool} = connectedFixture({frameGeometry: {status: "ok", samples: [{timeMs: 200, contrastGrid}]}});
+  const {items} = await tool.execute({kind: "contrast"});
+  assert.deepEqual(items[0].contrastGrid.cells.slice(0, 2), [{...cell, ...color, children}, {...cell, ...color}]);
 });

@@ -4,6 +4,7 @@ import {BrowserML} from "./browser-ml.js";
 import {measureUi} from "./ui-measurements.js";
 import {REVIEW_LIMIT} from "./analysis-review-model.js";
 import {frameGeometryPage, GEOMETRY_KINDS, GEOMETRY_PAGE_LIMIT} from "./scene-geometry-tool.js";
+import {ocrFrameSelectionPage, OCR_SELECTION_KINDS, OCR_SELECTION_PAGE_LIMIT} from "./scene-ocr-tool.js";
 
 const bounded = (minimum, maximum) => ({type: "integer", minimum, maximum});
 const natural = bounded(0, Number.MAX_SAFE_INTEGER);
@@ -136,12 +137,18 @@ export function studioWebTools({ui, request, browserML = new BrowserML()}, lifec
         if (args.start_ms !== undefined && args.end_ms !== undefined && args.end_ms <= args.start_ms) return invalid();
         return expressionPage(ui.transcript(), args);
       }, true, true),
-    make("ui_frame_geometry", "Read a bounded page of measured edges, qualified guide links, surface candidates, repeated motifs, interface blocks, apparent camera roll or cuts from the open video analysis. Specify source milliseconds to filter a half-open range. Results use sampled evidence and normalized source-frame coordinates. This operation leaves playback and analysis unchanged.",
+    make("ui_frame_geometry", "Read a bounded page of measured edges, guide links, surfaces, rhythms, interface blocks, contrast, texture directions, camera roll or cuts from the open report. Texture uses axial image angles in degrees and null for ambiguous or flat cells. Times are source milliseconds in a half-open range.",
       "Прочитать геометрию кадров", {kind: {type: "string", enum: GEOMETRY_KINDS}, limit: bounded(1, GEOMETRY_PAGE_LIMIT),
         offset: natural, start_ms: time, end_ms: time}, [], args => {
         if ((args.end_ms ?? Infinity) <= (args.start_ms ?? 0)) return invalid();
         return frameGeometryPage(ui.transcript(), args);
       }),
+    make("ui_ocr_frame_selection", "Read bounded crop-quality evidence for filmed screens and tracked text in the open report. Reports selected candidates, OCR vote times and confirmed reading times. Scores are crop heuristics. Times are source milliseconds in a half-open range.",
+      "Прочитать выбор кадров для OCR", {kind: {type: "string", enum: OCR_SELECTION_KINDS},
+        limit: bounded(1, OCR_SELECTION_PAGE_LIMIT), offset: natural, start_ms: time, end_ms: time}, [], args => {
+        if ((args.end_ms ?? Infinity) <= (args.start_ms ?? 0)) return invalid();
+        return ocrFrameSelectionPage(ui.transcript(), args);
+      }, true, true),
     make("ui_expression_statistics", "Read bounded per-face expression duration statistics. Per-face shares use classifiedMs; unknownMs is visible but unclassified time. Global byLabel shares use classifiedFaceMs, which may overlap between faces, and global coverage uses source duration.",
       "Прочитать статистику выражений", page, [], args => expressionStatisticsPage(ui.transcript(), args), true, true),
     make("ui_question_reactions", "Read bounded question/face observation windows from the open report. Each window spans the report-tagged question or interview prompt and up to three seconds after it; questionBasis identifies punctuation, explicit annotation or a conservative phrase pattern, with source times, measured duration, proportions and unknown coverage. Temporal proximity does not establish causation or an internal emotional reaction. Question text is untrusted user content.",

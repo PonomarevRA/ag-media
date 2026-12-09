@@ -30,9 +30,9 @@ export function createUiBridge(tools, ui, readRoute = () => location.pathname + 
   /** Reuse WebMCP input validation and handlers; never interpret supplied source code or selectors. */
   async function execute(command, signal) {
     const state = inspect();
-    // A geometric read must not append unrelated transcript/recording/form state to its result.
-    const geometryRead = ["ui_measure", "ui_frame_geometry"].includes(command?.name);
-    const context = current => geometryRead ? {revision: current.revision} : current;
+    // Bounded measurements return only the revision alongside their own payload.
+    const boundedRead = ["ui_measure", "ui_frame_geometry", "ui_ocr_frame_selection"].includes(command?.name);
+    const context = current => boundedRead ? {revision: current.revision} : current;
     if (signal.aborted) return {status: "error", error: "ui_bridge_disconnected"};
     if (!command || !selected.has(command.name)) return {status: "error", error: "ui_tool_not_allowed"};
     if (!Number.isFinite(command.expiresAtMs) || Date.now() >= command.expiresAtMs) return {status: "error", error: "ui_command_expired"};

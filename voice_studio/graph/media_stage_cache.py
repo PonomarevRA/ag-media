@@ -20,7 +20,8 @@ from voice_studio.core.storage_cache import use_cache
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver, analysis_fingerprint, file_identity, result_fingerprint
 from voice_studio.graph.frame_change_graph import pilot_ocr_incomplete
 from voice_studio.graph.media_stage_selection import StageSelection
-from voice_studio.vision.recognition_input_policy import RECOGNITION_INPUT_ENV
+from voice_studio.vision.recognition_input_policy import OCR_FRAME_SELECTION_ENV, RECOGNITION_INPUT_ENV
+from voice_studio.vision.spatial_color import SPATIAL_COLOR_ENV
 
 LAYER_ENV = {
     "object_review": (RECOGNITION_INPUT_ENV,),
@@ -28,9 +29,10 @@ LAYER_ENV = {
     "speaker-review": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
     "speech": ("VOICE_ASR_PARALLEL",),
     "audio": ("VOICE_AUDIO_CLASSIFIER", "VOICE_PITCH_BACKEND", "VOICE_SOUND_STREAM_CHUNK_MS"),
-    "visual": ("VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV),
+    "visual": ("VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV, SPATIAL_COLOR_ENV),
     "people": ("VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV),
-    "scene": ("VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL", RECOGNITION_INPUT_ENV),
+    "scene": ("VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL", RECOGNITION_INPUT_ENV,
+              SPATIAL_COLOR_ENV, OCR_FRAME_SELECTION_ENV),
 }
 
 

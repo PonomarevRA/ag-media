@@ -26,8 +26,9 @@ from voice_studio.audio.audio_scene import analyze_audio_scene, select_sound_cla
 from voice_studio.audio.dialogue_pauses import measure_dialogue_pauses
 from voice_studio.audio.timeline_envelope import ENVELOPE_VERSION
 from voice_studio.synthesis.engines import ffmpeg
-from voice_studio.vision.person_layers import layer_plan, preview_people
+from voice_studio.vision.person_layers import layer_plan, person_layer_input, preview_people
 from voice_studio.vision.person_motion import measure_people_motion
+from voice_studio.vision.gaze_targets import attach_gaze_targets
 from voice_studio.speech.person_mentions import annotate_person_mentions
 from voice_studio.vision.face_speakers import bind_faces
 from voice_studio.core.media_resources import batch_media_job, host_memory_mib, host_threads, pilot_resources, run_batch_stage
@@ -261,6 +262,9 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
             if attach_person_motion(result):
                 detail["videoEvidence"] = result["videoEvidence"]
             detail.update(object_layers(result))
+            result.update(detail)
+            if attach_gaze_targets(result):
+                detail["videoEvidence"] = result["videoEvidence"]
             if reconcile_names(result["segments"], scene_data, result["language"]):
                 detail.update(transcript_result(result["segments"], result["durationMs"], result["language"]))
             detail["ocrTranscriptChecks"] = measure_ocr_checks(result["segments"], scene_data)
@@ -272,7 +276,9 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                                 lambda: run_batch_stage(review_scene, source, work, FORMATS, result.get("videoEvidence"), colors_only=True),
                                 usable_scene, emit=emit)
             result["shotColors"] = palette.get("shotColors", [])
-            if attach_person_motion(result, palette.get("shotStartsMs", ())) and publish is not None:
+            motion = attach_person_motion(result, palette.get("shotStartsMs", ()))
+            gaze_targets = attach_gaze_targets(result, palette.get("shotStartsMs", ()))
+            if (motion or gaze_targets) and publish is not None:
                 publish("visual", {"videoEvidence": result["videoEvidence"]})
         if speakers and not allow_empty and result.get('speechTurns'):
             from voice_studio.speech.speaker_pipeline import enrich_source_speech
@@ -324,7 +330,7 @@ def attach_person_motion(report, shot_starts=()):
 def attach_person_evidence(source, work, evidence, *, body, gaze, emit=ignore_progress):
     """Use the standard worker to enrich the current face tracks with figure and gaze samples."""
     with stage(emit, "person-layer") as progress:
-        timeline = evidence.get("timeline") or {}
+        timeline = person_layer_input(evidence, gaze)
         if not timeline.get("frames"):
             progress["state"] = "skipped"
             return
@@ -397,7 +403,7 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
         elif not has_tracks:
             cache.selection.mark("people", "invalidated" if "people" in cache.manifest["layers"] else "pending")
         else:
-            evidence["personLayer"] = cache.run("people", layer_plan(body=body, gaze=gaze), evidence["timeline"],
+            evidence["personLayer"] = cache.run("people", layer_plan(body=body, gaze=gaze), person_layer_input(evidence, gaze),
                                                 operation, lambda report: isinstance(report.get("frames"), list)
                                                 and not report.get("gazeUnavailable"), emit=notify)
         if publish is not None and evidence.get("personLayer"):

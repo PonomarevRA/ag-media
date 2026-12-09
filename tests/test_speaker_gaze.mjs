@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {buildSpeakerGaze} from "../web/speaker-gaze.js";
+import {buildFaceGaze, buildSpeakerGaze, gazeTargetLabel} from "../web/speaker-gaze.js";
+import {personMarks} from "../web/video-overlay.js";
 import {buildTimeline} from "../web/video-timeline.js";
 
 const visible = [7, 0, 0, .3, .4, 0, 2];
@@ -36,4 +37,29 @@ test("unassigned and conflicting face samples yield no speaker gaze", () => {
     ]}]},
   };
   assert.equal(buildSpeakerGaze(evidence, 300).size, 0);
+});
+
+test("measured turns show candidate changes without joining their intervals", () => {
+  const gaze = {horizontal: "center", basis: "head-and-irises", confidence: .9, yawDeg: 2, pitchDeg: 23};
+  const evidence = {personLayer: {frames: [
+    {timeMs: 0, people: [{...person("center", frontal), gaze, gazeTarget: {kind: "object", label: "cup", objectTrackId: "cup-1"}}]},
+    {timeMs: 250, people: [{...person("center", frontal), gaze, gazeTarget: {kind: "person", faceId: 4}}]},
+  ]}};
+  const model = buildFaceGaze(evidence, 500).get(2);
+  assert.equal(model.directionsMs.up, 500);
+  assert.equal(model.intervals.length, 2);
+  assert.equal(gazeTargetLabel(model.intervals[0].target), "cup");
+});
+
+test("sparse window samples cannot leak gaze marks across a cut", () => {
+  const layer = {frames: [{timeMs: 120_250, people: [person("left", frontal)]}]};
+  assert.equal(personMarks(layer, [visible], 120_300).get(7).gaze.horizontal, "left");
+  assert.equal(personMarks(layer, [visible], 120_300, [120_280]).size, 0);
+});
+
+test("gaze intervals end when a reused track belongs to another face", () => {
+  const evidence = {personLayer: {frames: [{timeMs: 0, people: [person("left", frontal)]}]},
+    timeline: {stepMs: 40, frames: [[visible], ...Array.from({length: 6}, () => [[...visible.slice(0, 6), 3]])]}};
+  const model = buildFaceGaze(evidence, 250).get(2);
+  assert.equal(model.observedMs, 40);
 });

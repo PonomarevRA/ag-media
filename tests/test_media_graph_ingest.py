@@ -8,12 +8,24 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from voice_studio.graph.media_graph_ingest import (
-    ID_BLOCK, MAX_DURATION_MS, SPEECH_WINDOW_MS, analyze_source, restore_imported_person_layer,
+    ID_BLOCK, MAX_DURATION_MS, SPEECH_WINDOW_MS, analyze_source, apply_scene_evidence, restore_imported_person_layer,
     probe_source, scan_shots, shifted_spans, spans,
 )
 
 
 class MediaGraphIngestTests(TestCase):
+    def test_ocr_selection_candidates_shift_to_source_clock(self):
+        """Shift selected and considered OCR candidates without including the next window."""
+        perspective = {"selectionMode": "quality", "samples": [{"timeMs": 250, "selected": True}],
+                       "considered": [{"timeMs": 250, "selected": True}, {"timeMs": 500, "selected": False},
+                                      {"timeMs": 1000, "selected": False}, None, {}, {"timeMs": "250"}]}
+        report = {"sceneEvidence": {"frames": []}, "coverage": {"scene": []}}
+        apply_scene_evidence(report, {"screenPerspectiveOcr": perspective}, 10_000, 11_000)
+        window, = report["sceneEvidence"]["screenPerspectiveOcr"]["windows"]
+        self.assertEqual(window["samples"], [{"timeMs": 10_250, "selected": True}])
+        self.assertEqual([row["timeMs"] for row in window["considered"]], [10_250, 10_500])
+        self.assertEqual(perspective["samples"][0]["timeMs"], 250)
+
     def test_probe_reports_the_failed_step_without_returning_stderr(self):
         """Tell launch, timeout, rejected input and invalid output apart in Studio and MCP."""
         failures = (

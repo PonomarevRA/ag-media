@@ -439,7 +439,7 @@
       "summary": "Expose geometric change witnesses as first-class source-clock graph nodes.",
       "summaryRu": "Expose geometric change witnesses as first-class source-clock graph nodes.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b3ceeb81f0af6e55dec9c6311d5a5ec56d325b40818cb6fabd9642e351561b33"
+      "sha256": "e80901fb69d9ed013670c15382380622b3ddd1c733ad0e4adfef33663988bac2"
     },
     {
       "path": "voice_studio/graph/media_analysis_revolver.py",
@@ -447,7 +447,7 @@
       "summary": "Persist successful media-analysis stages so a local graph build can resume.",
       "summaryRu": "Persist successful media-analysis stages so a local graph build can resume.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c598a396db46f196a640438b2f569c7a71225cecc37a0a64a5ac0c38947fc5f1"
+      "sha256": "6ff385d3446be3712ddb7622da8cf9b73640945d5fc4fe8a44c07ecfa7ddab87"
     },
     {
       "path": "voice_studio/graph/media_graph_events.py",
@@ -495,7 +495,7 @@
       "summary": "Index local media on its playback clock using bounded transcription windows.",
       "summaryRu": "Index local media on its playback clock using bounded transcription windows.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "f135b266fe1eadcd83e21447178df2c27cfa524b333e389ed3548e17fb958a77"
+      "sha256": "b248525ca3b162d8dd0efaa280235124b5dbf463be432d3d5877386a78d58dcd"
     },
     {
       "path": "voice_studio/graph/media_graph_interfaces.py",
@@ -543,7 +543,7 @@
       "summary": "Build a typed, source-clock graph from local media analysis observations.",
       "summaryRu": "Build a typed, source-clock graph from local media analysis observations.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "6cbaa8145fd45141b7aa3567521401bf01c3afafd9806148ef71b60b686f4a9b"
+      "sha256": "cf532cbc35d15ee762cb1703c7ab67b3bc5391734e293d5f9485ec20653bd5dd"
     },
     {
       "path": "voice_studio/graph/media_graph_objects.py",
@@ -551,7 +551,7 @@
       "summary": "Track sampled object boxes within cuts and describe their relation to stable speakers.",
       "summaryRu": "Track sampled object boxes within cuts and describe their relation to stable speakers.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1278b9a93a13d91f9135d7911e76c99281e22ad01259db7f932beafc571ac9ea"
+      "sha256": "a6a5ec196a5b5ec2214ccda1695a38df4030831941b4faddee57548b4cde390c"
     },
     {
       "path": "voice_studio/graph/media_graph_placement.py",
@@ -575,7 +575,7 @@
       "summary": "Immutable local media snapshots with indexed time ranges, text and relations.",
       "summaryRu": "Immutable local media snapshots with indexed time ranges, text and relations.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a38f11a839b5cc655776f31b0e8667926bb5df7710aa9cff27f70a9a5ba44493"
+      "sha256": "03b3b785c495fc4a1b662b9e96b89adb17679e3ff04f42ed719070320d6c9f26"
     },
     {
       "path": "voice_studio/graph/media_object_profiles.py",
@@ -583,7 +583,7 @@
       "summary": "Describe shot-local objects using detector labels and text on their surface.",
       "summaryRu": "Describe shot-local objects using detector labels and text on their surface.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "64c0bf648bd25c0b0007bc55ece32c1741e12f975f1955dacc0a258f39e87dbb"
+      "sha256": "f079821f913e04d0cd66f108dc22b28173b074c19948edd391a503ff8f5be2af"
     },
     {
       "path": "voice_studio/graph/media_object_review.py",
@@ -599,7 +599,7 @@
       "summary": "Dependency-keyed checkpoints for the common short-media pipeline.",
       "summaryRu": "Dependency-keyed checkpoints for the common short-media pipeline.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c30dd650fc27bfa2693a7ff2c794c6ae55064796e564cc2ade04ac47560bffe9"
+      "sha256": "46a540046ba312f4c1526d3c5dbdbbb31743e3e5b538b593c310a8c0d4dd4502"
     },
     {
       "path": "voice_studio/graph/media_stage_selection.py",
@@ -1087,7 +1087,7 @@
       "summary": "Extract local media audio and return segment timestamps and SRT subtitles.",
       "summaryRu": "Extract local media audio and return segment timestamps and SRT subtitles.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "d1bd069282b6f54f3ac3d1d36bed8bf0e713f306e0a14ca09fe2836572cc189b"
+      "sha256": "1bc2b8eb695e331ea59a282af91583f711fa3a8fc239748af5154c45fee2a92c"
     },
     {
       "path": "voice_studio/speech/native_turn_bounds.py",
@@ -1175,7 +1175,7 @@
       "summary": "Catalog reviewed speaker references for repeated analysis of an exact upload.",
       "summaryRu": "Catalog reviewed speaker references for repeated analysis of an exact upload.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "3a163b14231042ed042184bf39229a7c2e6009b3ab80e05c8cc326b7eb23c9f1"
+      "sha256": "352ac10ae8c8b7ec7ab21c082bb6633c6f5dfbfd28b8adf0cb5bb4bc2ce232d6"
     },
     {
       "path": "voice_studio/speech/speaker_review.py",
@@ -1543,7 +1543,7 @@
       "summary": "Route localized head motion to a bounded second audiovisual model pass.",
       "summaryRu": "Route localized head motion to a bounded second audiovisual model pass.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "82fc8ab1386f9b268b2aa9b43a63e16a48c74e468a07b35ef123589be0461409"
+      "sha256": "4f6cc7afcccac801c141021b2f8fbb218898031cc0f0a1a4e4ab856943e1dd90"
     },
     {
       "path": "voice_studio/vision/activity/frames.py",
@@ -1615,7 +1615,7 @@
       "summary": "Sample a small set of outfit references between the face and audio stages.",
       "summaryRu": "Sample a small set of outfit references between the face and audio stages.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "64cbf7ff820914a35129f8e32cbfbac1c2e4686f74ead760bf25c82d9cbc7bdf"
+      "sha256": "0775dc6087f67403ea1846f9d5706b4b643883e696207363d7554cd9b644b7b2"
     },
     {
       "path": "voice_studio/vision/depth_anything.py",
@@ -1639,7 +1639,15 @@
       "summary": "Summarize sampled face appearance without using demographics to match identities.",
       "summaryRu": "Summarize sampled face appearance without using demographics to match identities.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "16234292e4131abd6acfc177c9d5c5915cc4936795994cf9dadc20e52b60ab25"
+      "sha256": "7e6e19a0eb4e8e7a765d8185009fcb05bc24edd53d54e9deb936c7ea04d2de02"
+    },
+    {
+      "path": "voice_studio/vision/face_color_alignment.py",
+      "group": "vision",
+      "summary": "Cheap eye-aligned source crop used solely by the colour-change sampler.",
+      "summaryRu": "Cheap eye-aligned source crop used solely by the colour-change sampler.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "48cfdb4dbb193d92647b22a8814168a81ed9b347e60ab244c55936d2a06e01e3"
     },
     {
       "path": "voice_studio/vision/face_reid.py",
@@ -1663,7 +1671,7 @@
       "summary": "Classify visible facial expression using the pinned OpenCV Zoo model locally.",
       "summaryRu": "Classify visible facial expression using the pinned OpenCV Zoo model locally.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "8985989c0ac1476fac7d7cbf0a28dc58fa69d0858857804b31318fd57aeae29f"
+      "sha256": "587a082e1a9486a53f691380b495f29c2267609d1726c4b3e5e90dffd540ceb8"
     },
     {
       "path": "voice_studio/vision/facial_expressions.py",
@@ -1671,7 +1679,7 @@
       "summary": "Project measured expression samples onto source time without inferring mental states.",
       "summaryRu": "Project measured expression samples onto source time without inferring mental states.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "bd93a52048be29de83dbb73832e51b03845bfd3b52d8f370e7beab0b6da787de"
+      "sha256": "b622ab7c1e168074a7b4b84f18ea64f2aefe21de42a475109a069c51e77844c2"
     },
     {
       "path": "voice_studio/vision/frame_change_events.py",
@@ -1695,7 +1703,7 @@
       "summary": "Use measured regions as additional, bounded detector requests.",
       "summaryRu": "Use measured regions as additional, bounded detector requests.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1e91ae7ac63b3d40ee9126b3e06ed70d7a0afd014964732cd669885cb8b08437"
+      "sha256": "8f158ce9524bc392b6a15fa4db4872cf4a6bd387d1d628eae910ebfb47a327c4"
     },
     {
       "path": "voice_studio/vision/frame_change_panels.py",
@@ -1727,7 +1735,7 @@
       "summary": "Measure bounded pixel-change candidates before selecting OCR and object frames.",
       "summaryRu": "Measure bounded pixel-change candidates before selecting OCR and object frames.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "7b4d7930ac2f251639d50289b6c4bdcc53b0d752b635773a5c7036e7362437c0"
+      "sha256": "adff6c91d6e6ad46d4cdccf6cd447433688402a76e807c9de0f45a6b9d2a32b2"
     },
     {
       "path": "voice_studio/vision/frame_fences.py",
@@ -1743,7 +1751,7 @@
       "summary": "Report straight edges, visible junctions, supported perspective and repeated motifs.",
       "summaryRu": "Report straight edges, visible junctions, supported perspective and repeated motifs.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "628f27ffeaca65b813b6148a930180ed317a561193ebd9d5fdb931f906560592"
+      "sha256": "a1ff15bfac49f615f861b04082f3fba452de6832bbdbad19ec5cf4dd13979ae5"
     },
     {
       "path": "voice_studio/vision/frame_graphics.py",
@@ -1760,6 +1768,30 @@
       "summaryRu": "Decide whether nearby measured fragments support one guide across a gap.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "bab4ec78f196a4aa09fdf50350d92b276535e72a44914eaec8cc9d472395f950"
+    },
+    {
+      "path": "voice_studio/vision/frame_landscape_grid.py",
+      "group": "vision",
+      "summary": "Use bounded Lab cells to measure outdoor structure in the visible raster.",
+      "summaryRu": "Use bounded Lab cells to measure outdoor structure in the visible raster.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "d38c6cef5b125c1ee217340ad60b4d13093e49e468bfcab6f81e6b745f09bc49"
+    },
+    {
+      "path": "voice_studio/vision/frame_lane_paint.py",
+      "group": "vision",
+      "summary": "Measure painted lane boundaries on a forward-facing camera image.",
+      "summaryRu": "Measure painted lane boundaries on a forward-facing camera image.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "b46d76be18fe212347389e78cc232a30dd32bbb8d9a2ed150d55d04d2b2765bb"
+    },
+    {
+      "path": "voice_studio/vision/frame_masonry_contours.py",
+      "group": "vision",
+      "summary": "Trace the visible stone surface on both sides of a measured rural road.",
+      "summaryRu": "Trace the visible stone surface on both sides of a measured rural road.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "1074da6be2d5d31c650ceba31090ce2a2db8bf9d783fa8054d685b0715c7fd14"
     },
     {
       "path": "voice_studio/vision/frame_rhythm.py",
@@ -1802,12 +1834,28 @@
       "sha256": "38fa19e868f1e34cc411f5f7bdd851fdd3b756e9e03acf5b38757b54da982c73"
     },
     {
+      "path": "voice_studio/vision/gaze_targets.py",
+      "group": "vision",
+      "summary": "Estimate candidate gaze targets from measured directions and same-shot observations.",
+      "summaryRu": "Estimate candidate gaze targets from measured directions and same-shot observations.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "f710c37af23892f50dd48fad2a9d404aadc4629f360f57d04b1c2ab05278b608"
+    },
+    {
+      "path": "voice_studio/vision/gaze_tracking.py",
+      "group": "vision",
+      "summary": "Estimate screen-relative gaze and stabilize exact visible-track samples.",
+      "summaryRu": "Estimate screen-relative gaze and stabilize exact visible-track samples.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "4c1d9000ecb99c428289b78a0626d6d06c27df0f697eb7b7710a9bc5222f5237"
+    },
+    {
       "path": "voice_studio/vision/geometry_track.py",
       "group": "vision",
       "summary": "Measure optional scene geometry on bounded samples of the native video clock.",
       "summaryRu": "Measure optional scene geometry on bounded samples of the native video clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "f9a95be8d39d553d7dc09ce36476dd178e0f2351d886cf4960ee230a5598c743"
+      "sha256": "e10499765e7014b4db5d9ea995ed243533f590ac8f9b608ee25d85aea7e12869"
     },
     {
       "path": "voice_studio/vision/head_pose.py",
@@ -1815,7 +1863,7 @@
       "summary": "Estimate screen-relative head orientation from a tracked Face Landmarker crop.",
       "summaryRu": "Estimate screen-relative head orientation from a tracked Face Landmarker crop.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b152470e94bb657ecf2b2bfe5c4d4306a9d6efc83b0a377766e7b779d2e59c70"
+      "sha256": "97f2986a14b669268267bf8ca9dfb659793baf8453dc6306b4de9da57b8177fb"
     },
     {
       "path": "voice_studio/vision/image_input.py",
@@ -1863,7 +1911,7 @@
       "summary": "Measure object appearance on the scene worker's decoded frames.",
       "summaryRu": "Measure object appearance on the scene worker's decoded frames.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a53b53c7b9422ada3d1b7fe6b28b8c43a094507b82170da4f6932d3f0e8a0024"
+      "sha256": "15b0e2d58d4414f59c1e6b7823b216fdfd6dacb45bc7f7b9faa544dafedcfb59"
     },
     {
       "path": "voice_studio/vision/object_foreground.py",
@@ -1927,7 +1975,7 @@
       "summary": "Select and execute bounded body, gaze or clothing-mask tasks.",
       "summaryRu": "Select and execute bounded body, gaze or clothing-mask tasks.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "737c496ec4a3455ef09c6e4dc7afdc7497e0ee2fd15adff4f81974b9e097464a"
+      "sha256": "e8675cb60f7315f1fc88b0b0174e5ddd6d61aaf43376895850e74a1ba4435962"
     },
     {
       "path": "voice_studio/vision/person_motion.py",
@@ -1943,7 +1991,7 @@
       "summary": "Corroborate measured geometry in two samples of the same shot.",
       "summaryRu": "Corroborate measured geometry in two samples of the same shot.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c0637491f8869d5cbc8d175dc089f01e21c20b741c7627da415e6a2f73a362d8"
+      "sha256": "5b15cd58982b949dc8430fe442dc295d42895d68da395556679bd414bb7d3eaf"
     },
     {
       "path": "voice_studio/vision/projective_families.py",
@@ -2202,6 +2250,14 @@
       "sha256": "c992a0aa590dd456f683d1440bdafb849037cd01400bc9696e4e81eda323e3b7"
     },
     {
+      "path": "voice_studio/vision/spatial_color.py",
+      "group": "vision",
+      "summary": "Measure small spatial colour grids for routing optional visual checks.",
+      "summaryRu": "Measure small spatial colour grids for routing optional visual checks.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "673e33241d741f8eac52349f72688133b0751e98b4adecd8c6b8f31052caafe3"
+    },
+    {
       "path": "voice_studio/vision/speaker_face_recheck.py",
       "group": "vision",
       "summary": "Confirm a short, isolated speaking-face change from original frames.",
@@ -2223,7 +2279,7 @@
       "summary": "Decode short native windows for optional late-to-early track refinement.",
       "summaryRu": "Decode short native windows for optional late-to-early track refinement.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "37b17916330dcc8adfb3e3403f1cc3f9624dec1e55ae145ed89e76341b2edae2"
+      "sha256": "98b9187c2160eb966d9c593f3a417bc4cf605f2b09d6e5059b3938315e30559a"
     },
     {
       "path": "voice_studio/vision/track_clarity_plan.py",
@@ -2231,7 +2287,7 @@
       "summary": "Select bounded, shot-local anchors from existing detector and OCR observations.",
       "summaryRu": "Select bounded, shot-local anchors from existing detector and OCR observations.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "af3bad4e8217a558388c1219e6a3dee36afee5ce526d13f409d8cdae0c0e794d"
+      "sha256": "5b3c6fb46eaf6e4ffbd4b509efd1c092ad9544e169634921f09af1ac5cd56f32"
     },
     {
       "path": "voice_studio/vision/track_clarity_worker.py",
@@ -2239,7 +2295,15 @@
       "summary": "Extend a visual observation backwards only while its local image evidence holds.",
       "summaryRu": "Extend a visual observation backwards only while its local image evidence holds.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "3a536352c57faa5ca320e084ac8718a43af1c7c73f8c8e5932d4a51f45a49132"
+      "sha256": "d6c6d714b7349539ee61478bcd8f3e66f9899aa0d17034b55daa10e8d52b0314"
+    },
+    {
+      "path": "voice_studio/vision/track_speech_refinement.py",
+      "group": "vision",
+      "summary": "Verify speech on opt-in recovered head samples using the original local audio.",
+      "summaryRu": "Verify speech on opt-in recovered head samples using the original local audio.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "def71b685bc5c0e53920b7f1a1eed6e30e3dc6c00b32978bd1d866d01a59d234"
     },
     {
       "path": "voice_studio/vision/track_text_verification.py",
@@ -2256,6 +2320,14 @@
       "summaryRu": "Record experiment metadata in a local MLflow SQLite store.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "8bd732b4662c998449e126b26c76a9939cf8255694de02938a7570c032d9291b"
+    },
+    {
+      "path": "voice_studio/vision/transient_object_recheck.py",
+      "group": "vision",
+      "summary": "Select consecutive source frames and verify two-frame object detections.",
+      "summaryRu": "Select consecutive source frames and verify two-frame object detections.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "9eb44a169f7b43511de701b637c41641581bf20a5c05ec6682551ed774441134"
     },
     {
       "path": "voice_studio/vision/ui_activity.py",
@@ -2295,7 +2367,7 @@
       "summary": "Accumulate independent Light-ASD windows on the video playback clock.",
       "summaryRu": "Accumulate independent Light-ASD windows on the video playback clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "fb221379e4ff39b7e75c4ae0170679c7fb5d67b269583464fecc2a0924c4c89c"
+      "sha256": "4f8c9815ff21cb381fedc50d92ca486da067721782f70d69f4575949a749935d"
     },
     {
       "path": "voice_studio/vision/video_colors.py",
@@ -2351,7 +2423,7 @@
       "summary": "Extract small clothing descriptors in the existing MediaPipe CPU environment.",
       "summaryRu": "Extract small clothing descriptors in the existing MediaPipe CPU environment.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "fcdcd3593d812afc372d3c4cca15423184d943819f7bf26f5287167866d40376"
+      "sha256": "121345d8bc6d59ea18675ca82eb9235cba698508a959d46b252ae35a65cd781a"
     },
     {
       "path": "voice_studio/workers/commercial_voice_worker.py",
@@ -2375,7 +2447,7 @@
       "summary": "Score time-aligned local audio and tracked faces with the pinned Light-ASD model.",
       "summaryRu": "Score time-aligned local audio and tracked faces with the pinned Light-ASD model.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "6652c1a7bd79b3719026b88e5984363f72526e0f8c850d5256f1c3cb103de311"
+      "sha256": "95bb51a6d9471aae072bc5031f6f5374a6720caeb6a86656a927348c4802368e"
     },
     {
       "path": "voice_studio/workers/live_face_worker.py",
@@ -2407,7 +2479,15 @@
       "summary": "Run body detection, head and gaze estimation, and clothing masks on decoded crops.",
       "summaryRu": "Run body detection, head and gaze estimation, and clothing masks on decoded crops.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a22064796abd59fd021931c0d1c5e17b1b651bfa4c157e582aabe336faf97375"
+      "sha256": "7895e1f2e47f2708acb2a3271315e979b6d3a1270b4288d789c88ce630fae6e7"
+    },
+    {
+      "path": "voice_studio/workers/track_speech_worker.py",
+      "group": "workers",
+      "summary": "Rescore a few recovered head windows using aligned Light-ASD audio and crops.",
+      "summaryRu": "Rescore a few recovered head windows using aligned Light-ASD audio and crops.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "92fe9ac9b67c0f535e121d5b19639e8474450022206d6ba547c393df8e9c9628"
     },
     {
       "path": "web/analysis-inspector.js",
@@ -2631,7 +2711,7 @@
       "summary": "English UI message catalogue keyed by the original Russian strings.",
       "summaryRu": "Английский каталог строк интерфейса по исходным русским ключам.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "9dcdff83cfdb6443f17d500b7dfc209d2ea6e5932a9f4cd4ca4e01cac87540e6"
+      "sha256": "2c262fe0cf82fac360f1293fdc601e725d2f2875be793575635f3e9dc76a2e21"
     },
     {
       "path": "web/morpheme-graph.js",
@@ -2695,7 +2775,7 @@
       "summary": "Exposes frame edges, perspective and visual rhythm to analysis tools.",
       "summaryRu": "Показывает грани, перспективу и ритмы текущего кадра в инструментах анализа.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "3f5111b3aa01e63cf9bdb5f414eaed79740bc9dded57d6a52f10938bf1e3d48c"
+      "sha256": "81d2cb27e55addf3c850f59ff17b67a3f9cd42a8f085dc22d1a422d3c5761cba"
     },
     {
       "path": "web/speaker-gaze.js",
@@ -2703,7 +2783,7 @@
       "summary": "Speaker gaze intervals, labels/icons and direction statistics.",
       "summaryRu": "Интервалы направления взгляда, их метки/иконки и статистика по спикеру.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "bf8c7dffec5d3a2fef18fea9a3039b349c4845f158e93a07fbe273b8e555473c"
+      "sha256": "0acad7227c8049023f7b559ef48993582b848759604bab1e40a88672aec28ab8"
     },
     {
       "path": "web/speaker-label.js",
@@ -2719,7 +2799,7 @@
       "summary": "Speaker profile dialog: attributes, JSON, gaze, expressions and timestamp navigation.",
       "summaryRu": "Диалог цифрового профиля спикера: свойства, JSON, взгляд, выражения и переходы ко времени.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "1af604840619e8eb38a341dd92d2b0c956c78fe3f91ae8481dbda61acd3ab14b"
+      "sha256": "9429088cd61449498af7d03b7e3efbe96fe1ff7c0b25c5bac18a19278658dbb7"
     },
     {
       "path": "web/speaker-profiles.js",
@@ -2727,7 +2807,7 @@
       "summary": "Browser speaker profiles and face bindings for lists, dialogs and editorial actions.",
       "summaryRu": "Сборка браузерных профилей и привязок face/speaker для списка, диалога и редакторских действий.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "220719592b4962ad45a584280b2d3d0cdf0c97c7ec3aa22b4ce25a9482719782"
+      "sha256": "b8ba397bae0f7f41f836885ecd3068be969c95548a79eb2825b8b2b12ecc2d35"
     },
     {
       "path": "web/spectrum.js",
@@ -2991,7 +3071,7 @@
       "summary": "Shared technical-layer plan and canvas rendering for speakers, boxes, objects, captions and export.",
       "summaryRu": "Единый план и canvas-отрисовка технического слоя: спикеры, рамки, предметы, реплики и экспорт.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "fc10ceaf5d77fdf67bb2bc555a1154bdd10a904b64cee6ad0471ae422d327fd6"
+      "sha256": "df44697d1c892858073dca9c94677a6f304bc62aab2f11bd30bc4033d81d9590"
     },
     {
       "path": "web/video-reference-comparison.js",
@@ -3047,7 +3127,7 @@
       "summary": "Layered timeline construction and control: tracks, seek, zoom, fit and density.",
       "summaryRu": "Построение и управление многослойной монтажной шкалой: дорожки, seek, масштаб, fit и плотность.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "969eb6abab84725cd2fb42c713258574418fd483d020f05d21825b088b0de99f"
+      "sha256": "6139df13f0da761c55feac10318b3487d92590ec78c56548f7d11e0c80eb1147"
     },
     {
       "path": "web/voice-accent-profiles.js",

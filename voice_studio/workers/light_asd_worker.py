@@ -29,6 +29,7 @@ from voice_studio.vision.face_reid import Signatures, distinct_faces, face_refer
 from voice_studio.core.media_resources import stage_threads
 from voice_studio.vision.visual_attributes import visible_attributes
 from voice_studio.vision.facial_expression_model import ExpressionClassifier
+from voice_studio.vision.spatial_color import FaceColorSampler
 
 cv2.setNumThreads(1)
 
@@ -55,6 +56,7 @@ class FaceScan:
     estimated_frames: list
     person_pilot: dict | None = None
     expressions: object = None
+    color: object = None
 
 
 def capture_shot(frame, frame_number, shots):
@@ -155,6 +157,7 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
     recent = {}
     shots, previews = [], {}
     identity_cuts, estimated_frames = [], []
+    color = FaceColorSampler()
     for sample, detections, measured in detections_by_frame:
         if pilot is not None:
             detections = pilot.augment(sample, detections, measured)
@@ -195,8 +198,9 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
             if measured:
                 signatures.observe(track_index + 1, frame_number, frame, detection, vector)
                 capture_face(frame, detection, track_index + 1, previews, frame_number * 40)
+                changed = color.observe(frame_number, frame, detection, track_index + 1)
                 if expressions is not None:
-                    expressions.observe(frame_number, frame, detection, track_index + 1)
+                    expressions.observe(frame_number, frame, detection, track_index + 1, color_change=changed)
             assigned_tracks.add(track_index)
             assigned_detections.add(detection_index)
         for detection_index, detection in enumerate(detections):
@@ -205,13 +209,14 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
                 recent[len(tracks) - 1] = frame_number
                 signatures.observe(len(tracks), frame_number, frame, detection, rejected.get(detection_index, ()))
                 capture_face(frame, detection, len(tracks), previews, frame_number * 40)
+                changed = color.observe(frame_number, frame, detection, len(tracks))
                 if expressions is not None:
-                    expressions.observe(frame_number, frame, detection, len(tracks))
+                    expressions.observe(frame_number, frame, detection, len(tracks), color_change=changed)
         if has_identity_cut:
             identity_cuts.append(frame_number * 40)
             capture_shot(frame, frame_number, shots)
     return FaceScan(frames, tracks, width, height, shots, previews, identity_cuts, estimated_frames,
-                    pilot.data() if pilot is not None else None, expressions)
+                    pilot.data() if pilot is not None else None, expressions, color)
 
 def mouth_crop(frame, size, x_center, y_center):
     """Extract the model crop with the same constant border as a padded full frame."""
@@ -354,7 +359,7 @@ def run(args, *, include_identity=False, clothing_worker=None):
     return result
 
 
-def score_spans(args, frames, tracks, aliases, spans):
+def score_spans(args, frames, tracks, aliases, spans, color=None):
     """Load Light-ASD dependencies only for windows with audio evidence to score."""
     import torch
     from scipy.io import wavfile
@@ -364,7 +369,8 @@ def score_spans(args, frames, tracks, aliases, spans):
         raise ValueError('Audio must be 16 kHz mono 16-bit PCM WAV')
     network, classifier = load_model(model_resource('vision.active-speaker', 'builtin.light-asd', args.weights))
     activity = {}
-    remaining = MAX_RECHECKS if getattr(args, "activity_change_threshold", None) else 0
+    threshold = getattr(args, "activity_change_threshold", None)
+    remaining = MAX_RECHECKS if threshold or (color and color.mouth) else 0
     rechecks = {"attempted": 0, "accepted": 0}
 
     def infer(video, audio):
@@ -387,13 +393,17 @@ def score_spans(args, frames, tracks, aliases, spans):
                 continue
             scores = infer(video, audio)
             activity[number] = scores
+            color_changes = [stamp - first_frame for stamp in color.mouth.get(number, ())] if color else ()
             for span in overlapping:
                 measured = scores
-                if remaining:
+                if remaining and (threshold or color_changes):
                     start = max(0, ceil_frame(span['start_ms']) - first_frame)
                     end = min(len(scores), ceil_frame(span['end_ms']) - first_frame)
-                    measured, attempted = recheck_activity(video, audio, scores, start, end,
-                                                           args.activity_change_threshold, infer)
+                    if threshold or sum(start <= stamp < end for stamp in color_changes) >= 2:
+                        measured, attempted = recheck_activity(video, audio, scores, start, end, threshold or 24,
+                                                               infer, color_changes=color_changes, allow_pixel=bool(threshold))
+                    else:
+                        attempted = 0
                     remaining -= attempted
                     rechecks["attempted"] += attempted
                 result = summarize(measured, track, span, frames)
@@ -414,7 +424,7 @@ def score_scan(args, signatures, scan, start, *, include_identity=False, clothin
     aliases, matches = group_tracks(tracks, signatures.samples, qualities=qualities)
     tracked = perf_counter()
     spans = [dict(span, candidates=[]) for span in args.spans_ms]
-    activity, rechecks = score_spans(args, frames, tracks, aliases, spans) if spans else ({}, {})
+    activity, rechecks = score_spans(args, frames, tracks, aliases, spans, scan.color) if spans else ({}, {})
     scored = perf_counter()
     active_faces = appearance_priorities(spans)
     aliases, outfits, clothing = review_clothing(args.video, tracks, signatures.samples, aliases,
@@ -449,8 +459,12 @@ def score_scan(args, signatures, scan, start, *, include_identity=False, clothin
         },
         'spans': spans,
     }
-    if getattr(args, "activity_change_threshold", None) and rechecks:
+    if rechecks and (rechecks.get("attempted") or getattr(args, "activity_change_threshold", None)):
         result["faceTracking"]["changeActivity"] = rechecks
+    if scan.color and scan.color.checked:
+        result["faceTracking"]["colorGrid"] = {"sampled": scan.color.checked,
+            "mouthChanges": sum(map(len, scan.color.mouth.values())),
+            "expressionChecks": scan.expressions.color_checks if scan.expressions else 0}
     if scan.expressions is not None:
         result["facialExpressions"] = scan.expressions.data(aliases)
     if args.yunet_sampling == "adaptive":

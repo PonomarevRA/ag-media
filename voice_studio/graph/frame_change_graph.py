@@ -53,7 +53,8 @@ def change_coverage(scene):
     if not isinstance(report, dict):
         return {}
     allowed = ("status", "mode", "basis", "framesCompared", "globalFrames", "omittedFrames",
-               "cutCandidatesRemoved", "elapsedMs", "adaptiveThreshold", "compensateCamera", "compensatedFrames", "sampling")
+               "cutCandidatesRemoved", "elapsedMs", "adaptiveThreshold", "compensateCamera", "compensatedFrames", "sampling",
+               "colorObjectCandidates", "colorObjectChecks")
     fields = {key: report[key] for key in allowed if type(report.get(key)) in (str, int, bool)}
     events = report.get("events")
     if isinstance(events, list):

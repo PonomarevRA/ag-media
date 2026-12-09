@@ -9,16 +9,17 @@ from voice_studio.vision.frame_changes import BASIS
 from voice_studio.vision.object_appearance import ObjectAppearance, retain_confirmed_matches
 from voice_studio.vision.scene_objects import STRONG_SCORE, containing_fraction, iou, unique_proposals
 from voice_studio.vision.small_object_pass import already_detected
+from voice_studio.vision.transient_object_recheck import PAIR_TRIGGER, confirm_pair
 
 
 MAX_ADDITIONS = 4
 
 
-def crop_bounds(box, width, height):
+def crop_bounds(box, width, height, *, scale=2.2):
     """Give a small change enough original context without extending beyond the image."""
     x, y, w, h = box
-    span_x = max(w * 2.2, .12)
-    span_y = max(h * 2.2, .12)
+    span_x = max(w * scale, .12)
+    span_y = max(h * scale, .12)
     cx, cy = x + w / 2, y + h / 2
     return (max(0, floor((cx - span_x / 2) * width)),
             max(0, floor((cy - span_y / 2) * height)),
@@ -96,12 +97,67 @@ def attach_anchor_matches(frames, locations, changed, folder, cv2):
                     item["objectMatches"] = [*prior[:2], *matches, *prior[2:]]
 
 
+def review_transient_pairs(detector, pairs, frames, folder, panels, appearance, cv2):
+    """Review only complete pairs and attach separately measured boxes to their frames."""
+    checked = confirmed = added = 0
+    incomplete = False
+    changed = []
+    runs = detector.model_runs
+    for pair in pairs.values():
+        if len(pair) != 2:
+            incomplete = True
+            continue
+        region = pair[0][2]["box"]
+        targets = [frames.get(sample["sourceFrame"]) for _, sample, _ in pair]
+        if any(frame is None for frame in targets):
+            incomplete = True
+            continue
+        if any(not physical_regions([{"box": region}], panels.get(frame["shot"], ()), frame["timeMs"])
+               for frame in targets):
+            continue
+        images = [cv2.imread(str(folder / f"{index:04}.jpg")) for index, _, _ in pair]
+        if any(image is None for image in images):
+            incomplete = True
+            continue
+        try:
+            checked += 1
+            # Retry with more surrounding pixels if the standard crop gives no matching pair.
+            for scale in (2.2, 3.2):
+                detections = [detector.detect_region(image, crop_bounds(
+                    region, image.shape[1], image.shape[0], scale=scale))
+                    for image in images]
+                match = confirm_pair(detections, region)
+                if match:
+                    confirmed += 1
+                    break
+            if not match:
+                continue
+            for image, frame, item in zip(images, targets, match):
+                if already_detected(item, frame["objects"]):
+                    continue
+                measured = {**item, "box": [round(value, 4) for value in item["box"]],
+                            "basis": "score", "detailBasis": BASIS, "changeTrigger": PAIR_TRIGGER}
+                appearance.add(image, {**frame, "objects": [measured]})
+                frame["objects"].append(measured)
+                changed.append(frame)
+                added += 1
+        except (cv2.error, KeyError, ValueError):
+            incomplete = True
+    stats = {"eventsChecked": checked, "eventsConfirmed": confirmed, "added": added,
+             "modelRuns": detector.model_runs - runs}
+    return stats, changed, incomplete
+
+
 def review_change_objects(detector, samples, frames, folder, *, interfaces=None):
     """Run extra crops after the baseline so they cannot change its confirmation decisions."""
     import cv2
 
     checks = [(index, sample) for index, sample in enumerate(samples) if sample.get("changeRegions")]
-    if not checks:
+    pairs = defaultdict(list)
+    for index, sample in enumerate(samples):
+        for region in sample.get("transientObjectChecks", ()):
+            pairs[region["eventId"]].append((index, sample, region))
+    if not checks and not pairs:
         return None
     if detector is None:
         return {"status": "unavailable", "frames": 0, "added": 0, "modelRuns": 0}
@@ -111,9 +167,10 @@ def review_change_objects(detector, samples, frames, folder, *, interfaces=None)
     appearance = ObjectAppearance(min_overlap=0, nearby_ms=160)
     assisted = interfaces is not None
     panels = panel_checks(frames, interfaces) if assisted else {}
-    checked = added = skipped = 0
-    changed = []
-    status = "ok"
+    checked = added = skipped = color_checked = color_added = 0
+    pair_stats, changed, incomplete = review_transient_pairs(
+        detector, pairs, frames_by_number, folder, panels, ObjectAppearance(min_overlap=0, nearby_ms=160), cv2)
+    status = "partial" if incomplete else "ok"
     for index, sample in checks:
         regions = sample["changeRegions"]
         if assisted:
@@ -127,19 +184,28 @@ def review_change_objects(detector, samples, frames, folder, *, interfaces=None)
             status = "partial"
             continue
         try:
+            from_color_grid = sample.get("changeTrigger") == "local-color-grid"
             objects = region_objects(detector, image, regions, frame["objects"])
             if objects:
+                if from_color_grid:
+                    for obj in objects:
+                        obj["changeTrigger"] = "local-color-grid"
                 appearance.add(image, {**frame, "objects": objects})
                 frame["objects"].extend(objects)
                 changed.append(frame)
             checked += 1
             added += len(objects)
+            if from_color_grid:
+                color_checked += 1
+                color_added += len(objects)
         except (cv2.error, KeyError, ValueError):
             status = "partial"
     if assisted and changed:
         locations = {sample["sourceFrame"]: index for index, sample in enumerate(samples)}
         attach_anchor_matches(frames, locations, changed, folder, cv2)
     retain_confirmed_matches(frames)
-    return {"status": status, "frames": checked, "added": added,
+    return {"status": status, "frames": checked, "added": added + pair_stats["added"],
             "modelRuns": detector.model_runs - runs, "skippedFrames": skipped,
+            **({"colorGridFrames": color_checked, "colorGridAdded": color_added} if color_checked else {}),
+            **({"transientRechecks": pair_stats} if pairs else {}),
             "elapsedMs": round(1000 * (perf_counter() - started))}

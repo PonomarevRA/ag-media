@@ -106,7 +106,7 @@ def read_samples(request_path, request, models):
             hit = next(item for item in row["faces"] if item[0] == track)
             crop, _ = pixel_crop(image, hit[1:5])
             result = apparent_age_and_sex(appearance, crop)
-            hair = measure_hair(image, hit, row["faces"], segmenter, mp) if segmenter else None
+            hair = measure_hair(image, hit, row["faces"], segmenter, mp) if segmenter and not kind else None
             if hair is not None:
                 result["hairRgb"] = hair
             if not kind and track in boxes:
@@ -131,7 +131,7 @@ def serve_windows():
                         stack.close()
                         paths = None
                         models = open_sampling_models(stack, request["models"])
-                        if models[0] is not None and models[2] is not None:
+                        if (models[0] is not None and models[2] is not None) or models[3] is not None:
                             paths = request["models"]
                     result = read_samples(path, request, models)
                 reply = json.dumps({"result": {"samples": result}}, allow_nan=False)

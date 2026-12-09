@@ -27,7 +27,9 @@ def windows_for(plan):
     for item in plan:
         start = item["earliestMs"]
         tail = TEXT_TAIL_MS if item["kind"] == "text" else ANCHOR_TAIL_MS
-        end = min(item["stopMs"], item["anchorMs"] + tail)
+        observations = item.get("measuredBoxes") or ()
+        last = max(item["anchorMs"], observations[-1][0]) if observations else item["anchorMs"]
+        end = min(item["stopMs"], last + tail)
         if end <= start:
             continue
         if windows:
@@ -98,5 +100,9 @@ def refine_video_tracks(source, formats, duration, report, *, emit):
                 result["status"] = "unavailable"
         else:
             result["status"] = "unavailable"
+        if result["tracks"]:
+            from voice_studio.vision.track_speech_refinement import review_early_speech
+
+            result["speechVerification"] = review_early_speech(source, formats, folder, report, result["tracks"])
     result["elapsedMs"] = round((perf_counter() - started) * 1000)
     return result

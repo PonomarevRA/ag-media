@@ -6,11 +6,18 @@ import os
 from threading import Lock
 
 RECOGNITION_INPUT_ENV = "VOICE_RECOGNITION_PHOTOMETRY"
+OCR_FRAME_SELECTION_ENV = "VOICE_OCR_FRAME_SELECTION"
 RECOGNITION_INPUT_REVISION = 1
 RETRY_LIMITS = {"ocr": 16, "detector": 8}
 MEASUREMENT_LIMITS = {"ocr": 72, "detector": 36}
 _ACTIVE = ContextVar("recognition_inputs", default=None)
 _PAUSED = ContextVar("recognition_input_paused", default=False)
+
+
+def ocr_selection_mode(selection=None):
+    """Select quality-ranked frame sampling or its unchanged OCR control."""
+    setting = os.getenv(OCR_FRAME_SELECTION_ENV) if selection is None else selection
+    return "quality" if setting == "quality" else "legacy"
 
 
 def adaptive_inputs_enabled():

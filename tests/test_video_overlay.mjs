@@ -406,6 +406,21 @@ test("perspective stops at measured endpoints and depicts a lower corner indepen
   assert.deepEqual(fills, [[68, 78, 4, 4]]);
 });
 
+test("perspective keeps original edge indices while skipping invalid and out-of-budget measurements", () => {
+  const flow = [];
+  const context = {
+    save() {}, restore() {}, beginPath() {}, setLineDash() {}, moveTo() {}, rect() {}, clip() {}, stroke() {},
+    lineTo: (...point) => flow.push(point),
+  };
+  const edges = Array(121).fill(null);
+  edges[0] = {x1: .1, y1: -.2, x2: .3, y2: .2};
+  edges[119] = {x1: .2, y1: .2, x2: .4, y2: .2};
+  edges[120] = {x1: .3, y1: .3, x2: .5, y2: .3};
+  const geometry = {edges, perspectiveFamilies: [{kind: "parallel", edgeIndices: [0, 119, 120]}]};
+  paintFrameAnalysis(context, 100, 100, geometry, null, {perspective: true});
+  assert.deepEqual(flow, [[40, 20]]);
+});
+
 test("backtracked positions appear only on the individually verified earlier intervals", async () => {
   const {refinedTracksAt} = await import("../web/video-overlay.js");
   const track = {kind: "text", label: "Sign", visibleFromMs: 100, firstObservedMs: 220, readingMs: 260,
@@ -414,4 +429,8 @@ test("backtracked positions appear only on the individually verified earlier int
   assert.deepEqual(refinedTracksAt([track], 141), []);
   assert.equal(refinedTracksAt([track], 190)[0].sample.timeMs, 180);
   assert.deepEqual(refinedTracksAt([track], 220), []);
+  const head = {...track, kind: "head", earlySpeech: {startMs: 180, endMs: 220, basis: "light-asd-early-recheck"}};
+  assert.equal(refinedTracksAt([head], 100)[0].speaking, undefined);
+  assert.equal(refinedTracksAt([head], 190)[0].speaking, true);
+  assert.deepEqual(refinedTracksAt([head], 220), []);
 });

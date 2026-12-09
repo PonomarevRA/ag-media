@@ -156,6 +156,37 @@ class FrameGeometryTests(TestCase):
         frame[wall] = (54, 57, 60)
         self.assertIsNone(roadside_boundary(frame, road))
 
+    def test_two_stone_fences_are_measured_on_opposite_sides_of_the_road(self):
+        """Keep both outlines and exclude matching stone texture inside the road."""
+        from voice_studio.vision.frame_geometry import reported_surface
+        from voice_studio.vision.frame_masonry_contours import roadside_contours, roadside_limits
+
+        np = self.np
+        random = np.random.default_rng(32)
+        height, width = 240, 500
+        frame = np.full((height, width, 3), (40, 77, 49), np.uint8)
+        road = np.array([[209, 125], [286, 125], [352, 234], [143, 234]])
+        y, x = np.ogrid[:height, :width]
+        left_wall = (x < 137) & (y > 113 + x // 10) & (y < 204 - x // 4)
+        right_wall = (x > 378) & (y > 119) & (y < 149 + (x - 378) // 2)
+        road_texture = (x > 221) & (x < 277) & (y > 145)
+        textured = left_wall | right_wall | road_texture
+        tones = random.integers(29, 109, size=textured.sum(), dtype=np.uint8)
+        frame[textured] = np.column_stack((tones + 9, tones + 2, tones))
+        contours = roadside_contours(frame, 139, road)
+        self.assertEqual(len(contours), 2)
+        left_limit, right_limit = roadside_limits(road, height, width)
+        for side, boundary, surface in zip(("left", "right"), (left_limit, right_limit), contours):
+            points = surface[1]
+            edge = boundary[points[:, 1]]
+            inside = points[:, 0] < edge if side == "left" else points[:, 0] > edge
+            self.assertTrue(inside.all())
+            record = reported_surface(surface, np.zeros(2), np.ones(2), [width, height], [], [])
+            self.assertEqual((record["kind"], record["side"]), ("fence", side))
+            self.assertTrue(len(record["polygon"]) <= 32)
+        frame[right_wall] = (40, 77, 49)
+        self.assertEqual(len(roadside_contours(frame, 139, road)), 1)
+
     def test_temporal_confirmation_keeps_observed_surface_and_rejects_other_material(self):
         """Find a translated planar patch without changing its current measured polygon."""
         from voice_studio.vision.perspective_tracking import corroborate_surfaces
@@ -237,8 +268,11 @@ class FrameGeometryTests(TestCase):
         blank = self.np.full((280, 400, 3), 128, dtype=self.np.uint8)
         noise = self.np.random.default_rng(1).integers(0, 256, blank.shape, dtype=self.np.uint8)
         empty = {"edges": [], "corners": [], "vanishingPoints": [], "rhythms": []}
-        self.assertEqual(self.analyze(blank, rhythm=True), empty)
-        self.assertEqual(self.analyze(noise, rhythm=True), empty)
+        for frame in (blank, noise):
+            measured = self.analyze(frame, rhythm=True)
+            self.assertEqual(len(measured.pop("contrastGrid")["cells"]), 16)
+            self.assertEqual(len(measured.pop("textureGrid")["cells"]), 16)
+            self.assertEqual(measured, empty)
         for y in range(30, 231, 40):
             self.cv2.line(blank, (15, y), (380, y), (220, 220, 220), 3)
         parallel = self.analyze(blank)
@@ -305,6 +339,79 @@ class FrameGeometryTests(TestCase):
         self.assertGreater(near[1], .88)
         self.assertTrue(.47 <= far[1] <= .70)
         self.assertTrue(-105 <= road["angleDeg"] <= -70)
+
+    def test_landscape_grid_does_not_draw_skyline_through_occlusion(self):
+        """Report only measured stretches of the sky-to-ground boundary."""
+        from unittest.mock import patch
+
+        frame = self.np.full((360, 640, 3), (90, 114, 110), self.np.uint8)
+        frame[:130] = (190, 171, 152)
+        frame[:, 275:355] = (29, 40, 43)
+        with patch.dict("os.environ", {"VOICE_SPATIAL_COLOR_GRID": "1"}):
+            landscape = self.analyze(frame)["landscape"]
+        self.assertEqual(landscape["basis"], "lab-grid-skyline")
+        self.assertEqual(len(landscape["skyline"]), 2)
+        for segment in landscape["skyline"]:
+            self.assertTrue(all(abs(y - 130 / 360) < .04 for x, y in segment))
+            self.assertTrue(all(not .44 < x < .55 for x, y in segment))
+        with patch.dict("os.environ", {"VOICE_SPATIAL_COLOR_GRID": "off"}):
+            self.assertNotIn("landscape", self.analyze(frame))
+
+    def test_lane_paint_requires_visible_stripes_and_pavement(self):
+        """Measure painted boundaries and reject the same strokes over clutter."""
+        from voice_studio.vision.frame_lane_paint import painted_corridor
+
+        frame = self.np.full((400, 720, 3), 89, self.np.uint8)
+        self.cv2.line(frame, (328, 223), (143, 373), (25, 204, 229), 6)
+        self.cv2.line(frame, (393, 223), (568, 373), (210, 210, 210), 6)
+        road = painted_corridor(frame)
+        self.assertIsNotNone(road)
+        self.assertEqual(road[4], "paired-lane-paint")
+        self.assertIsNone(painted_corridor(self.np.full_like(frame, 89)))
+        frame[230:370, 280:410] = 21
+        self.assertIsNone(painted_corridor(frame))
+
+    def test_contrast_grid_distinguishes_clipping_from_local_detail(self):
+        """Read immutable source exposure and detail on distinct regions of one frame."""
+        frame = self.np.full((360, 640, 3), 130, self.np.uint8)
+        frame[90:180, 160:320] = 250
+        for x in range(340, 461, 12):
+            self.cv2.line(frame, (x, 100), (x, 166), (66, 66, 66), 4)
+        original = frame.copy()
+        grid = self.analyze(frame)["contrastGrid"]
+        self.assertEqual((grid["rows"], grid["columns"], len(grid["cells"])), (4, 4, 16))
+        self.assertEqual(grid["bounds"], [0, 0, 1, 1])
+        self.assertGreater(grid["cells"][5]["highlightClip"], .95)
+        self.assertLess(grid["cells"][0]["detail"], .01)
+        self.assertGreater(grid["cells"][6]["detail"], .05)
+        self.np.testing.assert_array_equal(frame, original)
+        self.assertNotIn("contrastGrid", self.analyze(frame, geometry=False, rhythm=True))
+
+    def test_one_painted_boundary_is_kept_and_matched_to_the_previous_frame(self):
+        """Separate measured and transferred edges without fabricating a road surface."""
+        from voice_studio.vision.frame_lane_paint import painted_geometry
+        from voice_studio.vision.road_boundary_tracking import carry_road_boundary
+
+        frame = self.np.full((400, 720, 3), 89, self.np.uint8)
+        self.cv2.line(frame, (328, 223), (143, 373), (25, 204, 229), 6)
+        road, boundaries = painted_geometry(frame)
+        self.assertIsNone(road)
+        self.assertEqual([(row["side"], row["basis"]) for row in boundaries],
+                         [("left", "measured-lane-paint")])
+        self.cv2.line(frame, (393, 223), (568, 373), (210, 210, 210), 6)
+        paired, previous_boundaries = painted_geometry(frame)
+        self.assertIsNotNone(paired)
+        for row in [*boundaries, *previous_boundaries]:
+            row["points"] = (row["points"] / [720, 400]).tolist()
+        prior = {"roadBoundaries": previous_boundaries}
+        current = {"roadBoundaries": boundaries}
+        motion = {"status": "ok", "confidence": .95, "scale": 1., "rollDeg": 0., "shiftX": 0., "shiftY": 0.}
+        carry_road_boundary(prior, current, motion, 250, 720 / 400)
+        self.assertEqual(current["roadBoundaries"][1]["basis"], "same-shot-lane-transfer")
+        self.assertEqual(current["roadBoundaries"][1]["fromMs"], 250)
+        next_frame = {"roadBoundaries": boundaries}
+        carry_road_boundary(current, next_frame, motion, 700, 720 / 400)
+        self.assertEqual(next_frame["roadBoundaries"], boundaries)
 
     def test_room_recognizes_window_wall_and_one_closed_tabletop(self):
         """Require several kinds of corroboration on independent indoor structures."""

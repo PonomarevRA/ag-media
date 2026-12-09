@@ -51,6 +51,8 @@ def valid_samples(rows, duration):
                 probabilities[name] = value
         clean = {"timeMs": time, "track": track, "faceId": face, "label": label if known else "unknown",
                  "confidence": confidence, "status": "ok" if known else "unknown", "probabilities": probabilities}
+        if row.get("sampleBasis") == "localized-color-change":
+            clean["sampleBasis"] = "localized-color-change"
         signature = row.get("faceCropSignature")
         if valid_signature(row) is not None:
             clean["faceCropSignature"] = {key: signature[key] for key in (

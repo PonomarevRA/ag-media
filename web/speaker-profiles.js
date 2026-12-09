@@ -11,6 +11,12 @@ export function faceProfile(faceId, evidence, index = [], durationMs = Infinity)
   const entry = matches.length === 1 ? matches[0] : undefined;
   const observations = {...(entry?.faceId === faceId ? entry?.appearance : null), ...timeline?.faceAttributes?.[faceId]};
   if (observations.age === undefined && entry?.faceId === faceId && entry?.age !== undefined) observations.age = entry.age;
+  if (observations.ageEvidence?.status === "conflicting") {
+    for (const field of ["age", "ageRange", "ageSource", "ageSamples"]) delete observations[field];
+  }
+  if (observations.appearanceEvidence?.status === "conflicting") {
+    for (const field of ["appearanceClass", "appearanceSource", "appearanceSamples"]) delete observations[field];
+  }
   const profile = {id: `face-${faceId}`, kind: "face", name: uiText`Лицо ${faceId}`,
     face: {id: faceId, basis: entry?.faceBasis ?? "visual", observations},
     clothing: timeline?.clothingByFace?.[faceId] ?? (entry?.faceId === faceId ? entry?.clothing : undefined)};

@@ -1,6 +1,8 @@
 """Verify an OCR track using independent reads of its aligned native-frame crops."""
 
 from collections import defaultdict
+from hashlib import sha256
+import os
 from pathlib import Path
 import re
 import unicodedata
@@ -13,6 +15,7 @@ from voice_studio.vision.scene_sampling import evenly_spaced
 from voice_studio.vision.track_clarity_plan import overlap
 
 MIN_READ_SEPARATION_MS = 55
+TEXTURE_RETRY_ENV = "VOICE_OCR_TEXTURE_RETRY"
 
 
 def comparable_text(text):
@@ -59,19 +62,68 @@ def verify_readings(label, observations):
     return {"readingMs": matching[0], "confirmedAtMs": matching, "conflictingAtMs": conflicting}
 
 
-def contrast_retry(job):
-    """Prepare a single alternate read for an unreadable native crop."""
-    index, path, bounds, width, _ = job
-    image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-    if image is None:
-        return None
+def contrast_patch(image, width):
+    """Magnify and normalize an unreadable crop using the existing retry settings."""
     scale = min(1.7, 1024 / width)
     image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    image = cv2.normalize(image, None, 0, 255, cv2.NORM_MINMAX)
+    return cv2.normalize(image, None, 0, 255, cv2.NORM_MINMAX)
+
+
+def write_retry(job, image):
+    """Keep retry geometry local to the written crop."""
+    index, path, bounds, *_ = job
     destination = path.with_name(path.stem + "-contrast.png")
     if cv2.imwrite(str(destination), image):
         return index, destination, bounds, image.shape[1], image.shape[0]
     return None
+
+
+def contrast_retry(job):
+    """Prepare a single alternate read for an unreadable native crop."""
+    image = cv2.imread(str(job[1]), cv2.IMREAD_GRAYSCALE)
+    if image is None:
+        return None
+    return write_retry(job, contrast_patch(image, job[3]))
+
+
+def tilted_retry(image, original, scratch):
+    """Apply the experimental angle correction to the existing contrast retry."""
+    from voice_studio.vision.ocr_texture_retry import align_retry, text_tilt
+
+    tilt = text_tilt(original, scratch=scratch)
+    return align_retry(image, tilt) if tilt is not None else (image, None)
+
+
+def prepare_texture_retries(jobs, *, deskew=False):
+    """Ignore exactly flat crops, reuse identical inputs and optionally straighten text."""
+    scratch = None
+    if deskew:
+        from voice_studio.vision.frame_texture_grid import TextureGridScratch
+
+        scratch = TextureGridScratch()
+    retries, outputs, prior = [], {}, {}
+    flat = reused = deskewed = 0
+    for job in jobs:
+        index, path, _, width, _ = job
+        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        if image is None:
+            continue
+        minimum, maximum, *_ = cv2.minMaxLoc(image)
+        if minimum == maximum:
+            flat += 1
+            continue
+        identity = (image.shape, width, sha256(image).digest())
+        if identity in prior:
+            outputs[index] = prior[identity]
+            reused += 1
+            continue
+        prepared = contrast_patch(image, width)
+        prepared, inverse = tilted_retry(prepared, image, scratch) if deskew else (prepared, None)
+        if retry := write_retry(job, prepared):
+            retries.append(retry)
+            outputs[index] = prior[identity] = (index, inverse)
+            deskewed += inverse is not None
+    return retries, outputs, {"flatSkipped": flat, "reused": reused, "deskewed": deskewed}
 
 
 def verify_text_tracks(tracks, checks):
@@ -83,14 +135,27 @@ def verify_text_tracks(tracks, checks):
     for index, _, job, _ in checks:
         if not readings.get(job[0]):
             unreadable[index].append(job)
-    retries = []
-    for jobs in unreadable.values():
-        for job in evenly_spaced(jobs, 3):
-            if prepared := contrast_retry(job):
-                retries.append(prepared)
+    candidates = [job for jobs in unreadable.values() for job in evenly_spaced(jobs, 3)]
+    mode = os.getenv(TEXTURE_RETRY_ENV, "reuse")
+    reuse_enabled = mode != "0"
+    if reuse_enabled:
+        retries, outputs, texture_stats = prepare_texture_retries(candidates, deskew=mode == "1")
+    else:
+        retries = [prepared for job in candidates if (prepared := contrast_retry(job))]
     # Each source frame contributes at most one vote, even after a contrast retry.
     recovered, retry_status = recognize(retries, line_limit=5, keep_numbers=True, page_mode=11, backend="tesseract")
-    readings.update(recovered)
+    if reuse_enabled:
+        for index, (original, inverse) in outputs.items():
+            if not (lines := recovered.get(original)):
+                continue
+            if inverse is not None:
+                from voice_studio.vision.ocr_texture_retry import restore_retry_lines
+
+                lines = restore_retry_lines(lines, inverse)
+            if lines:
+                readings[index] = lines
+    else:
+        readings.update(recovered)
     for index, stamp, job, target in checks:
         verdicts[index].append((stamp, readings.get(job[0], []), target))
     verified, checked = [], 0
@@ -105,6 +170,8 @@ def verify_text_tracks(tracks, checks):
     available = not checks or any(status == "ok" for status in [*native_status.values(), *retry_status.values()])
     statistics = {"candidates": checked, "confirmed": sum(row["kind"] == "text" for row in verified),
                   "nativeCrops": len(checks), "contrastRetries": len(retries)}
+    if reuse_enabled:
+        statistics["textureRetry"] = texture_stats
     if not readings and not available:
         statistics["status"] = "unavailable"
     return verified, statistics

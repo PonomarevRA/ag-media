@@ -1,6 +1,6 @@
 """Select bounded, shot-local anchors from existing detector and OCR observations."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from math import isfinite
 
@@ -8,7 +8,12 @@ from voice_studio.vision.scene_sampling import evenly_spaced
 
 MAX_BACKTRACK_MS = 360
 ANCHORS_PER_KIND = 12
+ACTIVE_HEAD_ANCHORS = 6
 KINDS = ("head", "person", "object", "text")
+HEAD_ANCHOR_LOOKAHEAD_MS = 260
+PERSON_ANCHOR_LOOKAHEAD_MS = 520
+MAX_MEASURED_BOXES = 8
+MAX_HUMAN_COMPETITORS = 256
 # Scene OCR is sparse. Group nearby reads for anchor selection only, never for rendering visibility.
 DETECTION_GAP_MS = {"head": 120, "person": 550, "object": 600, "text": 1200}
 
@@ -53,21 +58,22 @@ def head_observations(report):
     for index, hits in enumerate(timeline.get("frames") or ()):
         if index in estimated:
             continue
+        unique_active = sum(len(hit) >= 6 and hit[5] == 1 for hit in hits) == 1
         for hit in hits:
             if len(hit) < 6 or not (box := normalized_box(hit[1:5])):
                 continue
             track, face = hit[0], hit[6] if len(hit) > 6 else hit[0]
-            yield index * step, f"{track}:{face}", box, str(face), 1.
+            yield index * step, f"{track}:{face}", box, str(face), unique_active and hit[5] == 1
 
 
 def person_observations(report):
-    """Yield associated, already measured body boxes without promoting gaze-only rows."""
+    """Yield body boxes with fresh, cached, or legacy detector attribution."""
     layer = (report.get("videoEvidence") or {}).get("personLayer") or {}
     for row in layer.get("frames") or ():
         for person in row.get("people") or ():
             face, track = person.get("faceId"), person.get("track")
             if face is not None and track is not None and (box := normalized_box(person.get("box"))):
-                yield row["timeMs"], f"{track}:{face}", box, str(face), 1.
+                yield row["timeMs"], f"{track}:{face}", box, str(face), person.get("bodyBoxMeasured")
 
 
 def object_observations(report):
@@ -136,8 +142,9 @@ def split_runs(observations, cuts, kind):
 
 
 def candidate_first_observations(observations, cuts, kind):
-    """Prefer a close, clearer OCR reading while retaining the first actual observation."""
-    for (key, cut), runs in split_runs(observations, cuts, kind).items():
+    """Keep the first observation and provide nearby native detector witnesses."""
+    eligible = (row for row in observations if row[4] is not False) if kind == "person" else observations
+    for (key, cut), runs in split_runs(eligible, cuts, kind).items():
         previous_end = cut - 1
         for run in runs:
             first_ms = run[0][0]
@@ -152,8 +159,43 @@ def candidate_first_observations(observations, cuts, kind):
                 stamp, box, label, score = max(close, key=lambda item: (item[3], item[1][2] * item[1][3]))
             else:
                 stamp, box, label, score = run[0]
-            yield {"kind": kind, "track": key, "box": box, "label": label, "anchorMs": stamp,
-                   "firstObservedMs": first_ms, "earliestMs": earliest, "shotStartMs": cut}
+            candidate = {"kind": kind, "track": key, "box": box, "label": label, "anchorMs": stamp,
+                         "firstObservedMs": first_ms, "earliestMs": earliest, "shotStartMs": cut}
+            if kind == "head" and run[0][3] is True:
+                candidate["activeAtFirstObservation"] = True
+            measured_body = kind == "person" and any(item[3] is True for item in run)
+            if kind == "head" or measured_body:
+                if measured_body and run[0][3] is not True:
+                    continue
+                lookahead = PERSON_ANCHOR_LOOKAHEAD_MS if measured_body else HEAD_ANCHOR_LOOKAHEAD_MS
+                measured = [[at, bounds] for at, bounds, _, source in run
+                            if at - first_ms <= lookahead and (not measured_body or source is True)]
+                if len(measured) < 2:
+                    continue
+                candidate["measuredBoxes"] = evenly_spaced(measured, MAX_MEASURED_BOXES)
+            yield candidate
+
+
+def other_observations(observations, stamps, candidate):
+    """Keep competitors on the entire measured path, including positions away from the anchor."""
+    start = bisect_left(stamps, candidate["earliestMs"])
+    if measured := candidate.get("measuredBoxes"):
+        end = bisect_right(stamps, measured[-1][0])
+        return [(stamp, box) for stamp, key, box, _, _ in observations[start:end] if key != candidate["track"]]
+    end = bisect_left(stamps, candidate["firstObservedMs"])
+    return [(stamp, box) for stamp, key, box, _, _ in observations[start:end]
+            if key != candidate["track"] and overlap(box, candidate["box"]) >= .12]
+
+
+def select_candidates(candidates, kind):
+    """Reserve at most half of the head budget for uniquely active starts."""
+    if kind != "head" or len(candidates) <= ANCHORS_PER_KIND:
+        return evenly_spaced(candidates, ANCHORS_PER_KIND)
+    active = [index for index, row in enumerate(candidates) if row.get("activeAtFirstObservation")]
+    reserved = set(evenly_spaced(active, ACTIVE_HEAD_ANCHORS))
+    general = [index for index in range(len(candidates)) if index not in reserved]
+    indices = reserved.union(evenly_spaced(general, ANCHORS_PER_KIND - len(reserved)))
+    return [candidates[index] for index in sorted(indices)]
 
 
 def tracking_plan(report, duration_ms):
@@ -161,16 +203,19 @@ def tracking_plan(report, duration_ms):
     cuts = shot_starts(report)
     plan = []
     for kind in KINDS:
-        observations = list(OBSERVATIONS[kind](report))
-        candidates = [row for row in candidate_first_observations(observations, cuts, kind)
-                      if row["anchorMs"] < duration_ms]
+        observations = sorted((row for row in OBSERVATIONS[kind](report) if 0 <= row[0] < duration_ms),
+                              key=lambda row: row[0])
+        stamps = [row[0] for row in observations]
+        candidates = list(candidate_first_observations(observations, cuts, kind))
         candidates.sort(key=lambda row: row["anchorMs"])
-        for candidate in evenly_spaced(candidates, ANCHORS_PER_KIND):
-            earliest, first_ms = candidate["earliestMs"], candidate["firstObservedMs"]
-            competitors = [(stamp, box) for stamp, key, box, _, _ in observations
-                           if key != candidate["track"] and earliest <= stamp < first_ms
-                           and overlap(box, candidate["box"]) >= .12]
-            candidate["competitors"] = evenly_spaced(competitors, 32)
+        for candidate in select_candidates(candidates, kind):
+            competitors = other_observations(observations, stamps, candidate)
+            if candidate.get("measuredBoxes"):
+                if len(competitors) > MAX_HUMAN_COMPETITORS:
+                    continue
+                candidate["competitors"] = competitors
+            else:
+                candidate["competitors"] = evenly_spaced(competitors, 32)
             index = bisect_right(cuts, candidate["anchorMs"])
             candidate["stopMs"] = min(duration_ms, cuts[index] if index < len(cuts) else duration_ms)
             plan.append(candidate)

@@ -20,6 +20,8 @@ class ExpressionClassifier:
         path = model_resource('vision.expressions', 'builtin.mobilefacenet-expression', path)
         self.samples = []
         self.last_sample = {}
+        self.last_color_check = {}
+        self.color_checks = 0
         self.status = "unavailable"
         self.network = None
         if path and Path(path).is_file():
@@ -29,17 +31,29 @@ class ExpressionClassifier:
             except (OSError, ValueError, cv2.error):
                 self.status = "failed"
 
-    def observe(self, frame_number, frame, detection, track):
-        """Measure at most about two frames per second per track, retaining abstentions."""
+    def observe(self, frame_number, frame, detection, track, *, color_change=False):
+        """Keep periodic measurements and check a bounded set of local changes between them."""
         time_ms = frame_number * 40
-        if len(self.samples) >= MAX_SAMPLES or (track not in self.last_sample and len(self.last_sample) >= MAX_TRACKS):
+        last = self.last_sample.get(track, -SAMPLE_STEP_MS)
+        if self.network is None:
+            return
+        if len(self.samples) - self.color_checks >= MAX_SAMPLES or (track not in self.last_sample and len(self.last_sample) >= MAX_TRACKS):
             self.status = "partial"
             return
-        if self.network is None or time_ms - self.last_sample.get(track, -SAMPLE_STEP_MS) < SAMPLE_STEP_MS:
+        periodic = time_ms - last >= SAMPLE_STEP_MS
+        extra = (not periodic and color_change and self.color_checks < MAX_SAMPLES // 12
+                 and time_ms - last >= 200 and time_ms - self.last_color_check.get(track, -480) >= 480)
+        if not periodic and not extra:
             return
-        self.last_sample[track] = time_ms
+        if periodic:
+            self.last_sample[track] = time_ms
+        else:
+            self.last_color_check[track] = time_ms
+            self.color_checks += 1
         row = {"timeMs": time_ms, "track": track, "label": "unknown", "confidence": 0,
                "status": "unknown", "probabilities": {}}
+        if extra:
+            row["sampleBasis"] = "localized-color-change"
         try:
             if len(detection) < 15 or min(detection[2:4]) < 32 or detection[-1] < .85:
                 row["reason"] = "small-or-low-quality-face"

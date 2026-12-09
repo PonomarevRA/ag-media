@@ -56,7 +56,8 @@ PROFILES = {
 
 PROFILES.update({
     "media_catalog": (("runtime",), "catalogue categories tools graph discover каталог категории инструменты"),
-    "ui_frame_geometry": (("picture", "ui"), "sampled video frame geometry edges perspective corners rhythm camera roll cuts interface геометрия кадра углы грани перспектива ритм поворот склейки"),
+    "ui_frame_geometry": (("picture", "ui"), "sampled frame geometry edges perspective rhythm camera roll cuts contrast texture direction геометрия кадра контраст направление текстур"),
+    "ui_ocr_frame_selection": (("picture", "ui"), "OCR crop quality track selected frame reading time экран резкость выбор кадра OCR мелкий текст"),
     "ui_measure": (("ui",), "live measure geometry padding gap alignment text inset batch измерение отступы текст кнопка массив"),
     "speech_sources": (("sound",), "speech synthesis engines reference recordings voice profile catalog dubbing голос синтез источники каталог дубляж"),
     "speech_profile_check": (("sound",), "compare enrollment takes embedding cosine voice quality профиль эталон сходство голосов"),

@@ -1,7 +1,7 @@
 /** Read measured source-frame evidence in bounded pages without opening or changing media. */
 
 export const GEOMETRY_PAGE_LIMIT = 5;
-export const GEOMETRY_KINDS = ["geometry", "rhythm", "interface", "camera", "cuts"];
+export const GEOMETRY_KINDS = ["geometry", "rhythm", "interface", "camera", "cuts", "contrast", "texture"];
 const MAX_EDGES = 64;
 const MAX_CORNERS = 24;
 const MAX_VANISHING_POINTS = 2;
@@ -79,7 +79,7 @@ function geometry(row) {
     families.push(item);
   });
   const surfaces = boundedRows(row.surfaces, 5, item => {
-    const polygon = measuredPoints(item?.polygon, 3, 4);
+    const polygon = measuredPoints(item?.polygon, 3, item?.kind === "fence" ? 32 : 4);
     const axis = measuredPoints(item?.axis, 2, 2);
     const textureDirections = boundedRows(item?.textureDirections, 4, section => {
       const points = measuredPoints(section?.points, 2, 2);
@@ -90,6 +90,7 @@ function geometry(row) {
     return polygon && surfaceKinds.has(item?.kind) ? {
       kind: item.kind, polygon, confidence: compact(item.confidence), basis: String(item.basis ?? "").slice(0, 64),
       edgeIndices: edgeIndices(item, edges.length, 16),
+      ...(item.kind === "fence" && ["left", "right"].includes(item.side) && {side: item.side}),
       ...(textureDirections.length && {textureDirections}),
       ...(axis && {axis, angleDeg: compact(item.angleDeg)}),
       ...(Array.isArray(item.familyIndices) && {familyIndices: item.familyIndices
@@ -113,7 +114,24 @@ function geometry(row) {
     ...(item.horizon && {horizon: item.horizon.map(point => point.map(compact))}),
     edgeIndices: edgeIndices(item, edges.length, 2),
   }));
+  const skyline = row.landscape?.basis === "lab-grid-skyline"
+    ? boundedRows(row.landscape.skyline, 8, segment => measuredPoints(segment, 2, 8)).filter(Boolean)
+    : [];
+  const roadBoundaries = boundedRows(row.roadBoundaries, 2, item => {
+    const points = measuredPoints(item?.points, 2, 2);
+    if (!points || !["left", "right"].includes(item.side)) return null;
+    if (item.basis === "measured-lane-paint" && Number.isInteger(item.support) && item.support >= 5) {
+      return {side: item.side, points, basis: item.basis, support: item.support};
+    }
+    if (item.basis === "same-shot-lane-transfer" && Number.isSafeInteger(item.fromMs)
+        && item.fromMs >= 0 && item.fromMs < row.timeMs) {
+      return {side: item.side, points, basis: item.basis, fromMs: item.fromMs};
+    }
+    return null;
+  }).filter(Boolean);
   return {timeMs: row.timeMs, edges, corners, vanishingPoints,
+    ...(skyline.length && {landscape: {basis: "lab-grid-skyline", skyline}}),
+    ...(roadBoundaries.length && {roadBoundaries}),
     ...(families.length && {perspectiveFamilies: families}),
     ...(surfaces.length && {surfaces}), ...(guideLinks.length && {guideLinks}),
     ...(motion.length && {objectMotion: motion})};
@@ -161,6 +179,93 @@ function camera(row) {
       agrees: motion.perspective.agrees === true}})};
 }
 
+/** Check the common 4×4 grid and its normalized source-frame bounds. */
+function gridBounds(grid) {
+  if (grid?.columns !== 4 || grid.rows !== 4 || !Array.isArray(grid.cells) || grid.cells.length !== 16 ||
+      !Array.isArray(grid.bounds) || grid.bounds.length !== 4) return null;
+  const bounds = grid.bounds.map(compact);
+  const [x, y, width, height] = bounds;
+  if (bounds.some(value => value === null || value < 0 || value > 1) ||
+      width <= 0 || height <= 0 || x + width > 1.000001 || y + height > 1.000001) return null;
+  return bounds;
+}
+
+/** Return fixed-size row-major cells with validated source bounds and physical ranges. */
+export function contrastGrid(row) {
+  const grid = row?.contrastGrid;
+  const bounds = gridBounds(grid);
+  if (!bounds) return null;
+  const cells = grid.cells.map(cell => numbers(cell, ["lumaP10", "lumaP50", "lumaP90", "shadowClip", "highlightClip", "detail"]));
+  for (const cell of cells) {
+    if (Object.values(cell).includes(null) || cell.lumaP10 < 0 || cell.lumaP90 > 255
+        || cell.lumaP10 > cell.lumaP50 || cell.lumaP50 > cell.lumaP90
+        || [cell.shadowClip, cell.highlightClip, cell.detail].some(value => value < 0 || value > 1)) return null;
+  }
+  let splitCells = 0;
+  for (const [index, raw] of grid.cells.entries()) {
+    const color = contrastColor(raw);
+    if (!color) continue;
+    Object.assign(cells[index], color);
+    if (splitCells < 8 && Array.isArray(raw.children) && raw.children.length === 4) {
+      const children = raw.children.map(contrastColor);
+      if (children.every(Boolean)) {
+        cells[index].children = children;
+        splitCells += 1;
+      }
+    }
+  }
+  return {columns: 4, rows: 4, bounds, cells};
+}
+
+/** Validate optional RGB evidence while keeping previously saved contrast samples readable. */
+function contrastColor(cell) {
+  const channels = key => Array.isArray(cell?.[key]) && cell[key].length === 3 &&
+    cell[key].every(value => Number.isFinite(value) && value >= 0 && value <= 255);
+  if (!channels("rgb") || !channels("rgbSpread")) return null;
+  return {rgb: cell.rgb.map(compact), rgbSpread: cell.rgbSpread.map(compact)};
+}
+
+/** Include only measured contrast data for this separate tool view. */
+function contrast(row) {
+  const grid = contrastGrid(row);
+  return grid && {timeMs: row.timeMs, contrastGrid: grid};
+}
+
+/** Validate measured axial directions, with null for flat or ambiguous areas. */
+function textureCell(cell) {
+  const {angleDeg, coherence, strength} = numbers(cell, ["angleDeg", "coherence", "strength"]);
+  if ((cell?.angleDeg !== null && (angleDeg === null || angleDeg < -90 || angleDeg >= 90)) ||
+      coherence === null || coherence < 0 || coherence > 1 ||
+      strength === null || strength < 0 || strength > 1) return null;
+  return {angleDeg, coherence, strength};
+}
+
+/** Validate the measured texture grid and optional row-major subcells for the monitor and MCP. */
+export function textureGrid(row) {
+  const grid = row?.textureGrid;
+  const bounds = gridBounds(grid);
+  if (!bounds) return null;
+  const cells = grid.cells.map(textureCell);
+  if (!cells.every(Boolean)) return null;
+  let count = 0;
+  for (const [index, cell] of grid.cells.entries()) {
+    if (count >= 8 || !Array.isArray(cell.children) || cell.children.length !== 4) continue;
+    const children = cell.children.map(textureCell);
+    if (children.every(Boolean)) {
+      cells[index].children = children;
+      count++;
+    }
+  }
+  return {columns: 4, rows: 4, bounds, cells};
+}
+
+/** Publish sampled texture directions with their source-frame time. */
+function texture(row) {
+  const grid = textureGrid(row);
+  return grid && {timeMs: row.timeMs, textureGrid: grid};
+}
+
+const gridReaders = new Map([["contrast", contrast], ["texture", texture]]);
 const sampleReaders = {geometry, rhythm, interface: interfaceGeometry, camera};
 
 /** Select exact sampled frames or overlapping camera intervals within a half-open source time range. */
@@ -177,8 +282,10 @@ function selectedRows(layer, kind, start, end) {
         && motion.endMs > start && motion.startMs < end && ["ok", "insufficient"].includes(motion.status);
     });
   }
-  return layer.samples.filter(row => Number.isFinite(row?.timeMs) && start <= row.timeMs && row.timeMs < end
+  const rows = layer.samples.filter(row => Number.isFinite(row?.timeMs) && start <= row.timeMs && row.timeMs < end
     && (kind !== "interface" || Array.isArray(row.interfaceBlocks)));
+  const readGrid = gridReaders.get(kind);
+  return readGrid ? rows.map(readGrid).filter(Boolean) : rows;
 }
 
 /** Expose report-level coverage alongside each sorted, source-time page. */
@@ -188,7 +295,9 @@ export function frameGeometryPage(report, {kind = "geometry", start_ms = 0, end_
     : kind === "cuts" ? report?.frameGeometry ?? report?.visualRhythm : report?.frameGeometry;
   const hasInterface = kind !== "interface" || layer?.samples?.some(row => Array.isArray(row?.interfaceBlocks));
   let status = report ? "not-measured" : "no-report";
-  if (measuredStatuses.has(layer?.status) && (hasInterface || layer.status === "unavailable")) {
+  const readGrid = gridReaders.get(kind);
+  const hasGrid = !readGrid || (Array.isArray(layer?.samples) && layer.samples.some(readGrid));
+  if (measuredStatuses.has(layer?.status) && ((hasInterface && hasGrid) || layer.status === "unavailable")) {
     status = layer.status;
   }
   const windows = boundedRows(layer?.windows, MAX_WINDOWS, row => ({
@@ -196,7 +305,9 @@ export function frameGeometryPage(report, {kind = "geometry", start_ms = 0, end_
   })).filter(row => row.startMs !== null && row.endMs !== null && row.endMs > start_ms && row.startMs < end_ms);
   const rows = selectedRows(layer, kind, start_ms, end_ms);
   const selected = rows.slice(offset, offset + Math.min(GEOMETRY_PAGE_LIMIT, limit));
-  const items = kind === "cuts" ? selected.map(timeMs => ({timeMs})) : selected.map(sampleReaders[kind]);
+  let items = selected;
+  if (kind === "cuts") items = selected.map(timeMs => ({timeMs}));
+  else if (!readGrid) items = selected.map(sampleReaders[kind]);
   const next = offset + items.length;
   return {kind, status, sourceDurationMs: compact(report?.durationMs),
     sourceTime: "milliseconds", coordinates: "normalized-source-frame", sampled: true,

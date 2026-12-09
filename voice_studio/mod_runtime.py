@@ -274,7 +274,12 @@ def run_provenance(snapshot):
 
 def layer_fingerprint(name):
     """Invalidate only the native layer whose provider selection/settings changed."""
-    return current_snapshot().fingerprint(LAYER_CAPABILITIES.get(name, ()))
+    snapshot = current_snapshot()
+    fingerprint = snapshot.fingerprint(LAYER_CAPABILITIES.get(name, ()))
+    if name == "scene" and snapshot.to_wire()["mods"].get("builtin.frame-changes", {}).get(
+            "settings", {}).get("trafficSignalRecovery") is True:
+        return fingerprint + ":traffic-signal-recovery-v2"
+    return fingerprint
 
 RESOURCE_CACHE = {}
 RESOURCE_LOCK = Lock()

@@ -3,11 +3,15 @@
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_contrast import measure_contrast_grid
 from voice_studio.vision.frame_rhythm import find_rhythms
 from voice_studio.vision.frame_guides import guide_links
+from voice_studio.vision.frame_landscape_grid import enrich_outdoor_surfaces
 from voice_studio.vision.frame_surfaces import detect_surfaces
 from voice_studio.vision.frame_texture import measured_trends, orientation_field
+from voice_studio.vision.frame_texture_grid import measure_texture_grid
 from voice_studio.vision.projective_families import fit_families, serialize_family
+from voice_studio.vision.spatial_color import color_grid_enabled
 
 
 MAX_GEOMETRY_SIZE = 720
@@ -226,13 +230,16 @@ def source_angle(delta, pixel_scale):
 
 def reported_surface(surface, origin, pixel_scale, frame_size, lines, families):
     """Serialize a visible patch and, for a road, its observed near-to-far axis."""
-    kind, polygon, confidence, indices, basis = surface
+    kind, polygon, confidence, indices, basis = surface[:5]
     coordinates = normalized_points(polygon, origin, pixel_scale, frame_size).clip(0, 1)
     report = {"kind": kind, "basis": basis, "edgeIndices": indices, "confidence": round(float(confidence), 3),
               "polygon": np.round(coordinates, 5).tolist()}
+    if basis == "paired-ruts-lab-grid":
+        report.update(basis="paired-ruts-trend", materialRefinement="lab-grid")
+    if basis in {"lab-grid-masonry-left", "lab-grid-masonry-right"}:
+        report.update(basis="lab-grid-masonry-contour", side=basis.rsplit("-", 1)[-1])
     if kind in {"road", "fence"}:
-        ordered = polygon[[3, 2, 1, 0]] if kind == "road" else polygon[[0, 3, 2, 1]]
-        first, last = ordered[:2].mean(axis=0), ordered[2:].mean(axis=0)
+        first, last = surface_axis(kind, polygon)
         axis = normalized_points([first, last], origin, pixel_scale, frame_size).clip(0, 1)
         report.update(axis=np.round(axis, 5).tolist(), angleDeg=source_angle(last - first, pixel_scale))
     if indices and families:
@@ -248,6 +255,17 @@ def reported_surface(surface, origin, pixel_scale, frame_size, lines, families):
                 local_angles.append(angle)
         report["edgeAnglesDeg"] = local_angles
     return report
+
+
+def surface_axis(kind, polygon):
+    """Use near and far road ends, or local midpoints at the ends of a fence."""
+    if kind == "road":
+        return polygon[2:].mean(axis=0), polygon[:2].mean(axis=0)
+    if len(polygon) == 4:
+        return polygon[[0, 3]].mean(axis=0), polygon[[1, 2]].mean(axis=0)
+    x = polygon[:, 0]
+    margin = .12 * np.ptp(x)
+    return polygon[x <= x.min() + margin].mean(axis=0), polygon[x >= x.max() - margin].mean(axis=0)
 
 
 def reported_direction(points, offset, support, origin, scale, size):
@@ -290,7 +308,9 @@ def frame_perspective(lines, lengths, raster, origin, scale, size, mode):
     return families, points[:MAX_VANISHING_POINTS]
 
 
-def analyze_frame_geometry(frame, *, geometry=True, rhythm=False, perspective="tracked", texture_scratch=None):
+def analyze_frame_geometry(frame, *, geometry=True, rhythm=False, perspective="tracked",
+                           texture_scratch=None, contrast_scratch=None, texture_grid=True,
+                           texture_grid_scratch=None, decoded_pixel_scale=(1., 1.)):
     """Analyze a BGR uint8 raster, returning compact source-relative geometry when enabled."""
     result = {"edges": [], "corners": [], "vanishingPoints": [], "rhythms": []}
     if not (geometry or rhythm) or frame.ndim != 3 or frame.shape[2] != 3 or frame.dtype != np.uint8:
@@ -305,6 +325,13 @@ def analyze_frame_geometry(frame, *, geometry=True, rhythm=False, perspective="t
     frame_size = np.array([width, height])
     if geometry:
         gray = cv2.cvtColor(raster, cv2.COLOR_BGR2GRAY)
+        top_left, bottom_right = normalized_points(
+            [[0, 0], [local_width, local_height]], origin, pixel_scale, frame_size).clip(0, 1)
+        contrast_bounds = np.round([*top_left, *(bottom_right - top_left)], 6).tolist()
+        result["contrastGrid"] = measure_contrast_grid(gray, contrast_bounds, bgr=raster, scratch=contrast_scratch)
+        if texture_grid:
+            result["textureGrid"] = measure_texture_grid(
+                gray, contrast_bounds, scratch=texture_grid_scratch, pixel_scale=pixel_scale * decoded_pixel_scale)
         lines, lengths = straight_edges(gray)
         for first, second in normalized_points(lines, origin, pixel_scale, frame_size).clip(0, 1):
             x1, y1 = map(float, first)
@@ -326,16 +353,31 @@ def analyze_frame_geometry(frame, *, geometry=True, rhythm=False, perspective="t
                 "angleDeg": round((source_angle(b - a, pixel_scale) + 90) % 180 - 90, 1),
             } for a, b, indices, reason, support in links]
         structural = perspective != "legacy"
-        if surfaces := detect_surfaces(raster, gray, lines, corners, structural=structural):
+        surfaces = detect_surfaces(raster, gray, lines, corners, structural=structural)
+        if structural and color_grid_enabled():
+            surfaces, skyline, boundaries = enrich_outdoor_surfaces(raster, surfaces)
+            if boundaries:
+                result["roadBoundaries"] = [
+                    {**boundary, "points": np.round(normalized_points(
+                        boundary["points"], origin, pixel_scale, frame_size), 5).tolist()}
+                    for boundary in boundaries
+                ]
+            if skyline:
+                result["landscape"] = {"basis": "lab-grid-skyline", "skyline": [
+                    np.round(normalized_points(segment, origin, pixel_scale, frame_size), 5).tolist()
+                    for segment in skyline
+                ]}
+        if surfaces:
             result["surfaces"] = []
             field = None
             for surface in surfaces:
                 record = reported_surface(surface, origin, pixel_scale, frame_size, lines, families)
                 kind, polygon = surface[:2]
-                if structural and kind in {"road", "fence"}:
+                texture_patch = surface[5] if len(surface) > 5 else polygon
+                if structural and len(texture_patch) == 4 and kind in {"road", "fence"}:
                     if field is None:
                         field = texture_scratch.field(gray) if texture_scratch is not None else orientation_field(gray)
-                    trends = measured_trends(gray, polygon, kind, field=field)
+                    trends = measured_trends(gray, texture_patch, kind, field=field)
                     if trends:
                         record["textureDirections"] = [
                             reported_direction(points, offset, support, origin, pixel_scale, frame_size)

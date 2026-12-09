@@ -70,6 +70,15 @@ previous appearance can submit one direct crop from a visible source frame.
 The result carries `evidenceBasis: transient-frame` and an interval ending at
 that frame. The normal evidence check still applies to other crops.
 
+In event modes with `objects` or `assist`, a compact change that returns
+to its prior appearance after two source frames can trigger two NanoDet crops.
+The second visible frame is checked even if its pixels held steady. If the
+standard crop produces no matching pair, the worker tries a wider crop on
+both frames. The accepted boxes agree in class and overlap across the pair.
+The worker checks up to 32 pairs per scene pass, with the same one-per-second
+selection used for direct event crops. Added observations carry
+`changeTrigger: two-frame-nanodet`.
+
 **Onset, peak and OCR reuse** selects the same frames. The local OCR worker can
 reuse a complete crop-relative result during the same scene pass if the encoded
 image, dimensions and OCR options match exactly. The caller projects the boxes

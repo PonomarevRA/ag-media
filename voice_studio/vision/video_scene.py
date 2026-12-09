@@ -178,7 +178,7 @@ def scene_pilot_features():
 
     mod = current_snapshot().to_wire()["mods"].get(MOD_ID, {})
     settings = mod.get("settings") or {}
-    keys = ("parallelPrimaryOcr",)
+    keys = ("parallelPrimaryOcr", "trafficSignalRecovery")
     if mod.get("enabled"):
         keys += ("interfaceStateOcr", "smallUiControls", "objectTrackContinuation")
     return {key: True for key in keys if settings.get(key) is True}
@@ -380,10 +380,10 @@ def detail_screen_states(folder, request, screens, interfaces):
             "analyzed": analyzed, "ocrJobs": ocr_jobs, "elapsedMs": round(1000 * (perf_counter() - started))}
 
 
-def ocr_jobs(image, path, sample, history):
+def ocr_jobs(image, path, sample, history, *, scratch=None):
     """Schedule OCR on changed sectors and reserve full-frame reads for shot anchors."""
     import cv2
-    from voice_studio.vision.scene_ocr import BOTTOM, CENTER, FULL, pixel_view
+    from voice_studio.vision.scene_ocr import BOTTOM, CENTER, FULL, OcrSignatureScratch, pixel_view
 
     stamp = sample["timeMs"]
     faces = sample["faces"]
@@ -401,6 +401,7 @@ def ocr_jobs(image, path, sample, history):
     for number, region in enumerate(regions):
         key = sample["shot"], region
         previous = history.get(key)
+        prior = None
         if previous is not None:
             prior_stamp, prior = previous
             cooldown = 1700 if close_face and region == BOTTOM else 350
@@ -408,8 +409,9 @@ def ocr_jobs(image, path, sample, history):
             if stamp - prior_stamp < cooldown:
                 continue
         crop, bounds = pixel_view(image, region)
-        signature = cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (24, 24), interpolation=cv2.INTER_AREA)
-        if previous is not None and cv2.mean(cv2.absdiff(signature, prior))[0] < 5:
+        if scratch is None:
+            scratch = OcrSignatureScratch()
+        if not scratch.prepare(crop, prior, cv2):
             continue
         if region == FULL:
             target = path
@@ -418,7 +420,7 @@ def ocr_jobs(image, path, sample, history):
             if not cv2.imwrite(str(target), crop, [cv2.IMWRITE_JPEG_QUALITY, 94]):
                 continue
         height, width = crop.shape[:2]
-        history[key] = stamp, signature
+        history[key] = stamp, scratch.remember(prior)
         jobs.append((stamp, target, bounds, width, height))
     return jobs
 
@@ -488,14 +490,17 @@ def recognize_primary_ocr(jobs):
 
 def prepare_primary_ocr(folder, samples, cv2):
     """Prepare only the independent transcript-free full-frame OCR work."""
+    from voice_studio.vision.scene_ocr import OcrSignatureScratch
+
     jobs, history = [], {}
+    scratch = OcrSignatureScratch()
     for index, sample in enumerate(samples):
         if not sample["ocr"] or sample.get("supplementalOnly"):
             continue
         path = folder / f"{index:04}.jpg"
         image = cv2.imread(str(path)) if path.is_file() else None
         if image is not None:
-            jobs.extend(ocr_jobs(image, path, sample, history))
+            jobs.extend(ocr_jobs(image, path, sample, history, scratch=scratch))
     return recognize_primary_ocr(jobs)
 
 
@@ -517,10 +522,13 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
     from voice_studio.vision.frame_change_recognition import recognize_change_regions
     from voice_studio.vision.object_appearance import ObjectAppearance, retain_confirmed_matches
     from voice_studio.vision.scene_objects import ObjectDetector, calibrate_tiles, confirm_objects, refine_drinkware
-    from voice_studio.vision.scene_ocr import recognize
+    from voice_studio.vision.scene_ocr import OcrSignatureScratch, recognize
     from voice_studio.vision.screen_analysis import ScreenAnalysis, merge_scroll_layouts, merge_readings
+    from voice_studio.vision.screen_perspective import DISPLAY_LABELS
+    from voice_studio.vision.screen_perspective_ocr import retry_display_ocr
     from voice_studio.vision.screen_states import read_screen_states
     from voice_studio.vision.small_object_pass import SmallObjectPass
+    from voice_studio.vision.traffic_signal_pass import TrafficSignalPass
     from voice_studio.vision.ui_activity import UIActivity
 
     weights = model_path("vision", "nanodet.onnx")
@@ -530,9 +538,12 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
         detector = None
     stages = {"nanodet": "ok" if detector else "unavailable"}
     features = request.get("pilotFeatures") or {}
+    display_candidates = []
     track_objects = bool(features.get("objectTrackContinuation"))
+    signal_pass = TrafficSignalPass() if detector and features.get("trafficSignalRecovery") else None
     tracking_raw = {}
     frames, jobs, history = [], [], {}
+    ocr_scratch = OcrSignatureScratch() if primary is None else None
     checks_by_shot = {}
     colors = {}
     active_shot = None
@@ -596,19 +607,24 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
                     frame["objectReview"] = correction
                 frame["objectChecked"] = True
                 checks["checked"] += 1
+                if request.get("screenPerspectiveOcr", True) and not sample.get("changeOnly"):
+                    display_candidates.extend((frame["timeMs"], shot, path, item) for item in refined
+                                              if item["label"] in DISPLAY_LABELS and item["score"] >= .50)
                 if small_objects is not None:
                     small_objects.add_sample(path, frame)
             except (cv2.error, KeyError, ValueError):
                 stages["nanodet"] = "partial"
             finally:
                 object_seconds += perf_counter() - object_started
+            if signal_pass is not None and frame["objectChecked"] and not sample.get("changeOnly"):
+                signal_pass.observe(detector, image, frame)
             appearance_started = perf_counter()
             appearance.add(image, frame)
             appearance_seconds += perf_counter() - appearance_started
         if sample["ocr"]:
             frame["panelChecked"] = True
             if primary is None:
-                jobs.extend(ocr_jobs(image, path, sample, history))
+                jobs.extend(ocr_jobs(image, path, sample, history, scratch=ocr_scratch))
             frame_paths[frame["timeMs"]] = path
             screens.sample(image, path, sample, frame["objects"])
         frames.append(frame)
@@ -624,6 +640,14 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
     readings, ocr_stages, primary_crops, ocr_ms = (recognize_primary_ocr(jobs) if primary is None
                                                   else primary.result())
     started_interface = perf_counter()
+    perspective_ocr = None
+    if display_candidates:
+        try:
+            perspective_ocr = retry_display_ocr(folder, display_candidates, readings,
+                                                selection_mode=request.get("ocrFrameSelection"))
+        except (OSError, RuntimeError, ValueError, cv2.error):
+            logging.getLogger(__name__).exception("Perspective display OCR failed; preserving scene evidence")
+            perspective_ocr = {"status": "failed"}
     scroll_started = perf_counter()
     screens.retain_recognized_screens(readings)
     supplemental = dense_scroll_samples(folder, request, screens.scroll_candidates)
@@ -673,6 +697,9 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
         except (OSError, ValueError, cv2.error):
             logging.getLogger(__name__).exception("Object track continuation failed")
             pilot_results["objectTracking"] = {"status": "failed"}
+    if signal_pass is not None:
+        pilot_results["trafficSignalRecovery"] = signal_pass.finish()
+        object_seconds += pilot_results["trafficSignalRecovery"]["elapsedMs"] / 1000
     for feature, result in pilot_results.items():
         if result.get("status") in ("failed", "partial"):
             stages[feature] = result["status"]
@@ -698,6 +725,7 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
     cpu_ms, peak_mib = process_usage()
     return {"status": "ok", "depthAssist": depth_assist, "stages": {**stages, **ocr_stages}, "sampling": request["sampling"], **pilot_results,
             **({"objectTiledShots": sorted(tiled_shots)} if request["objectSampling"] == "shot-tiles" else {}),
+            **({"screenPerspectiveOcr": perspective_ocr} if perspective_ocr is not None else {}),
             **({"smallObjectPass": small_report} if small_report is not None else {}),
             "objectSampling": request["objectSampling"], "objectChecksByShot": list(checks_by_shot.values()),
             "interfaceFrames": len(interfaces), "interfaceOcrCrops": screen_crops,

@@ -187,7 +187,7 @@ def _rgb_frames(stream):
 
 
 def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, event_sampling=False,
-                reference=None, adjacent_samples=None):
+                reference=None, adjacent_samples=None, color_samples=None):
     """Compare consecutive frames and retain a small, time-distributed set per source second.
 
     Read FFmpeg's clock in a separate pass after decoding. Full frames stay
@@ -195,6 +195,7 @@ def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, ev
     Compact pending candidates on long inputs when the metadata budget fills.
     """
     from voice_studio.vision.frame_change_events import pixel_signatures
+    from voice_studio.vision.spatial_color import local_chroma_mask
     if reference is not None:
         from voice_studio.vision.frame_change_reference import mark_reference_regions, merge_reference_regions
 
@@ -210,6 +211,12 @@ def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, ev
             regions, is_supplemental = compare_frames(
                 previous, current, threshold, adaptive=adaptive, camera=camera, scratch=scratch,
             )
+            if color_samples is not None and regions == []:
+                mask = local_chroma_mask(previous, current, threshold, scratch.difference)
+                if mask is not None and (color_regions := regions_from_mask(mask, scratch=scratch)):
+                    color_samples.append((frame_count, color_regions))
+                    if len(color_samples) >= MAX_SUPPLEMENTAL_FRAMES:
+                        del color_samples[1::2]
             if adjacent_samples is not None and regions and not is_supplemental:
                 adjacent_samples.append((frame_count, regions))
                 if len(adjacent_samples) >= MAX_PENDING_FRAMES:
@@ -359,12 +366,40 @@ def fill_supplemental_rows(rows, supplemental):
     return sorted(rows + extra, key=lambda row: row["startMs"]), len(supplemental) - len(extra)
 
 
+def fill_color_slots(rows, candidates):
+    """Reserve at most one existing object slot for a distinct local colour change."""
+    from voice_studio.vision.frame_change_events import overlap
+
+    baseline = defaultdict(list)
+    for row in rows:
+        baseline[row["startMs"] // 1000].append(row)
+    extra = []
+    used = set()
+    for row in candidates:
+        second = row["startMs"] // 1000
+        if second in used:
+            continue
+        bucket = baseline[second]
+        if any(primary["sourceFrame"] == row["sourceFrame"] or abs(primary["startMs"] - row["startMs"]) <= 80
+               and any(overlap(a["box"], b["box"]) >= .55 for a in primary["regions"] for b in row["regions"])
+               for primary in bucket):
+            continue
+        if len(bucket) >= MAX_OBJECT_FRAMES_PER_SECOND:
+            # Preserve the other checks and replace the weakest optional region witness.
+            weakest = min(bucket, key=lambda item: max(region["changedPixels"] for region in item["regions"]))
+            bucket.remove(weakest)
+        extra.append(row)
+        used.add(second)
+    return [row for bucket in baseline.values() for row in bucket], extra
+
+
 def measure(request):
     """Decode one shared clock and RGB stream, timing out the owned FFmpeg subprocess."""
     import cv2
     from voice_studio.vision.frame_change_events import group_events
     from voice_studio.vision.frame_change_motion import CameraCompensator
     from voice_studio.vision.frame_graphics import GraphicTracker
+    from voice_studio.vision.spatial_color import color_grid_enabled
     from voice_studio.vision.video_scene import read_frame_clock
 
     cv2.setNumThreads(1)
@@ -383,6 +418,8 @@ def measure(request):
     camera = CameraCompensator() if options.get("compensateCamera") else None
     sampling = options.get("sampling", "baseline")
     event_sampling = sampling in EVENT_SAMPLING
+    wants_objects = options["mode"] in ("objects", "assist")
+    color_samples = [] if wants_objects and color_grid_enabled() else None
     reference = None
     adjacent_samples = None
     if sampling == REFERENCE_SAMPLING:
@@ -397,6 +434,7 @@ def measure(request):
             samples, supplemental, wide, count, dropped = scan_pixels(
                 process, options["threshold"], graphics, adaptive=adaptive, camera=camera,
                 event_sampling=event_sampling, reference=reference, adjacent_samples=adjacent_samples,
+                color_samples=color_samples,
             )
             if process.wait() != 0:
                 raise ValueError("FFmpeg frame change decode failed")
@@ -407,7 +445,6 @@ def measure(request):
     frames, cuts = read_frame_clock(folder)
     if len(frames) != count:
         raise ValueError("Frame change pixels and timestamps do not match")
-    wants_objects = options["mode"] in ("objects", "assist")
     event_fields = {}
     if event_sampling:
         dense_rows = list(clock_rows(samples, frames, cuts))
@@ -434,6 +471,9 @@ def measure(request):
         extra, extra_omitted = bound_samples(supplemental, frames, cuts)
         rows, full_slots = fill_supplemental_rows(rows, extra)
         omitted += extra_omitted + full_slots
+    if color_samples:
+        event_fields["colorObjectRows"] = list(clock_rows(color_samples, frames, cuts))
+        event_fields["colorObjectCandidates"] = len(color_samples)
     return {"status": "ok", "basis": BASIS, "sampling": sampling, **event_fields,
             "objectRows": object_rows, "framesCompared": max(0, count - 1),
             "globalFrames": wide, "omittedFrames": omitted + dropped, "rows": rows,
@@ -490,9 +530,26 @@ def augment_plan(plan, frames, cuts, report):
             plan.append(sample)
             by_frame[ordinal] = sample
         return sample
+    color_rows = report.pop("colorObjectRows", [])
+    if color_rows:
+        rows = [row for row in rows if frame_indices[row["sourceFrame"]] not in cuts]
+        candidates = (row for row in color_rows if frame_indices[row["sourceFrame"]] not in cuts)
+        rows, color_rows = fill_color_slots(rows, candidates)
     for row in rows:
         if sample := sample_for(row):
             sample["changeRegions"] = row["regions"][:MAX_OBJECT_REGIONS]
+    report["colorObjectChecks"] = len(color_rows)
+    for row in color_rows:
+        if (sample := sample_for(row)) and not sample.get("changeRegions"):
+            sample["changeRegions"] = row["regions"][:1]
+            sample["changeTrigger"] = "local-color-grid"
+    if event_sampling:
+        from voice_studio.vision.transient_object_recheck import transient_pairs
+
+        for clocks, region in transient_pairs(frames, frame_indices, cuts, report, SIDE):
+            for ordinal, stamp in clocks:
+                sample = sample_for({"sourceFrame": ordinal, "startMs": stamp})
+                sample.setdefault("transientObjectChecks", []).append(region)
     for row, index, witness in crop_witnesses(report.get("rows", ()), event_sampling=event_sampling):
         existing = row["sourceFrame"] in by_frame
         if sample := sample_for(row):

@@ -2,6 +2,9 @@ import {uiText} from "./i18n.js";
 import {effectiveSpeaker, mixedSpeakerLabel} from "./speaker-label.js";
 import {packMedia} from "./person-layer.js";
 import {timelineIntervalLookup} from "./timeline-intervals.js";
+import {directionOf, gazeIcon, gazeTargetLabel} from "./speaker-gaze.js";
+import {prepareRgbGrid, paintRgbGrid} from "./video-color-grid.js";
+import {prepareTextureGrid, paintTextureGrid} from "./video-texture-grid.js";
 
 export const FRAME_COLORS = Object.freeze({
   face: "#f5f1e8", speech: "#ffb34e", body: "#70dddb", object: "#99e198", text: "#c7adfb",
@@ -135,20 +138,24 @@ export function frameAnnotation(evidence, phrases, timeMs, lookups) {
 }
 
 /** Use sampled geometry only while the exact corresponding face track is present. */
-export function personMarks(layer, faces, at) {
-  const tracks = new Set(faces.map(face => face[0]));
+export function personMarks(layer, faces, at, cuts = []) {
+  const tracks = new Map(faces.map(face => [face[0], face[6] ?? face[0]]));
   const output = new Map();
-  const index = Math.round(at / 250);
-  const nearby = (layer?.frames ?? []).slice(Math.max(0, index - 1), index + 2)
+  const rows = layer?.frames ?? [];
+  const cut = after(cuts, at, value => value);
+  const start = Math.max(at - 300, cuts[cut - 1] ?? 0);
+  const finish = Math.min(at + 300, (cuts[cut] ?? Infinity) - 1);
+  const nearby = rows.slice(after(rows, start - 1, frameTime), after(rows, finish, frameTime))
     .sort((a, b) => Math.abs(at - a.timeMs) - Math.abs(at - b.timeMs));
   for (const row of nearby) {
     const distance = Math.abs(row.timeMs - at);
     for (const person of row.people) {
-      if (!tracks.has(person.track)) continue;
+      if (!tracks.has(person.track) || (Number.isInteger(person.faceId) && tracks.get(person.track) !== person.faceId)) continue;
       const mark = output.get(person.track) ?? {};
       if (!mark.box && distance <= 150) mark.box = person.box;
       if (!mark.gaze && distance <= 300) mark.gaze = person.gaze;
       if (!mark.headPose && distance <= 250) mark.headPose = person.headPose;
+      if (!mark.gazeTarget && distance <= 125) mark.gazeTarget = person.gazeTarget;
       output.set(person.track, mark);
     }
   }
@@ -216,8 +223,10 @@ function drawFaces(ctx, faces, bounds, speakingFaces, faceSpeakers, marks) {
     const mark = marks.get(track);
     if (mark?.depth) caption += " · " + uiText(DEPTH_LABELS[mark.depth])
       + (mark.depthBasis === "relative-face-scale" ? " ≈" : "");
-    const gaze = GAZE_LABELS[mark?.gaze?.horizontal];
-    if (gaze) caption += " · " + uiText("Взгляд") + " " + gaze;
+    const gaze = mark && directionOf(mark);
+    if (gaze) caption += " · " + uiText("Взгляд") + " " + gazeIcon(gaze);
+    const target = gazeTargetLabel(mark?.gazeTarget);
+    if (target) caption += " · ≈ " + target;
     if (mark?.headPose) {
       const head = GAZE_LABELS[mark.headPose.horizontal] ?? "";
       const tilt = VERTICAL_DIRECTIONS[mark.headPose.vertical] ?? "";
@@ -360,8 +369,10 @@ const EDGE_COLOR = "#f7dfad";
 const PERSPECTIVE_COLOR = "#7cd9ff";
 const RHYTHM_COLOR = "#f8a8db";
 const INTERFACE_GEOMETRY_COLOR = "#8be7c4";
+const MAX_MEASURED_EDGES = 120;
 const MAX_DRAWN_EDGES = 36;
 const MAX_PERSPECTIVE_RAYS = 3;
+const EMPTY_EDGES = Object.freeze([]);
 export const SURFACE_LABELS = Object.freeze({road: "Дорога", table: "Стол", window: "Окно", wall: "Стена", fence: "Ограда"});
 
 /** Index measured samples, source cuts and covered windows once per report update. */
@@ -391,6 +402,16 @@ export function frameAnalysisAt(layer, reportCuts, timeMs) {
 
 const imagePoint = ({x, y}) => Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1 && y >= 0 && y <= 1;
 
+/** Resolve a valid edge by its original report index without copying the measurement list. */
+function measuredEdgeAt(edges, index) {
+  if (index >= MAX_MEASURED_EDGES) return null;
+  const edge = edges[index];
+  if (!edge) return null;
+  const {x1, y1, x2, y2} = edge;
+  if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return null;
+  return x1 >= 0 && x1 <= 1 && y1 >= 0 && y1 <= 1 && x2 >= 0 && x2 <= 1 && y2 >= 0 && y2 <= 1 ? edge : null;
+}
+
 /** Show the measured span of supporting edges and mark the separately inferred convergence. */
 function drawPerspective(ctx, points, edges, width, height) {
   const familyColors = [PERSPECTIVE_COLOR, "#dbb7ff", "#ffbb8e", "#a9dfa0", "#f2df9a"];
@@ -404,18 +425,20 @@ function drawPerspective(ctx, points, edges, width, height) {
     const x = point.x * width, y = point.y * height;
     let rays = 0;
     ctx.beginPath();
-    const support = Array.isArray(point.edgeIndices) ? point.edgeIndices.map(index => edges[index]) : [];
-    for (const edge of support) {
-      if (!edge) continue;
-      const x1 = edge.x1 * width, y1 = edge.y1 * height;
-      const x2 = edge.x2 * width, y2 = edge.y2 * height;
-      const dx = x2 - x1, dy = y2 - y1;
-      const rx = x - (x1 + x2) / 2, ry = y - (y1 + y2) / 2;
-      const length = Math.hypot(dx, dy) * Math.hypot(rx, ry);
-      if (!parallel && (!length || Math.abs(dx * ry - dy * rx) / length > .12)) continue;
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      if (++rays === MAX_PERSPECTIVE_RAYS) break;
+    if (Array.isArray(point.edgeIndices)) {
+      for (const index of point.edgeIndices) {
+        const edge = measuredEdgeAt(edges, index);
+        if (!edge) continue;
+        const x1 = edge.x1 * width, y1 = edge.y1 * height;
+        const x2 = edge.x2 * width, y2 = edge.y2 * height;
+        const dx = x2 - x1, dy = y2 - y1;
+        const rx = x - (x1 + x2) / 2, ry = y - (y1 + y2) / 2;
+        const length = Math.hypot(dx, dy) * Math.hypot(rx, ry);
+        if (!parallel && (!length || Math.abs(dx * ry - dy * rx) / length > .12)) continue;
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        if (++rays === MAX_PERSPECTIVE_RAYS) break;
+      }
     }
     if (rays) ctx.stroke();
     if (imagePoint(point)) ctx.fillRect(x - 2, y - 2, 4, 4);
@@ -423,8 +446,8 @@ function drawPerspective(ctx, points, edges, width, height) {
 }
 
 /** Trace a bounded polygon or a qualified continuation in source coordinates. */
-function drawGeometryPath(ctx, points, width, height, closed) {
-  if (!Array.isArray(points) || points.length < 2 || points.length > 8 ||
+function drawGeometryPath(ctx, points, width, height, closed, maxPoints = 8) {
+  if (!Array.isArray(points) || points.length < 2 || points.length > maxPoints ||
       !points.every(point => Array.isArray(point) && point.length === 2 && imagePoint({x: point[0], y: point[1]}))) return;
   ctx.beginPath();
   ctx.moveTo(points[0][0] * width, points[0][1] * height);
@@ -459,7 +482,7 @@ function drawCorners(ctx, corners, edges, width, height) {
     const x = corner.x * width, y = corner.y * height;
     ctx.beginPath();
     for (const index of corner.edgeIndices.slice(0, 2)) {
-      const edge = edges[index];
+      const edge = measuredEdgeAt(edges, index);
       if (!edge) continue;
       const a = [edge.x1 * width - x, edge.y1 * height - y];
       const b = [edge.x2 * width - x, edge.y2 * height - y];
@@ -504,7 +527,11 @@ export function refinedTracksAt(tracks, stamp) {
   for (const track of tracks) {
     if (!Object.hasOwn(REFINED_KIND, track.kind) || stamp < track.visibleFromMs || stamp >= track.firstObservedMs) continue;
     const sample = track.samples.find(row => row.timeMs <= stamp && stamp < row.endMs);
-    if (sample) visible.push({...track, sample});
+    if (!sample) continue;
+    const speech = track.earlySpeech;
+    const speaking = track.kind === "head" && speech?.basis === "light-asd-early-recheck"
+      && speech.startMs <= stamp && stamp < speech.endMs;
+    visible.push({...track, sample, ...(speaking ? {speaking} : {})});
   }
   return visible;
 }
@@ -516,12 +543,13 @@ function drawRefinedTracks(ctx, tracks, width, height) {
   ctx.setLineDash([5, 4]);
   ctx.lineWidth = 1.5;
   ctx.font = "600 12px system-ui";
-  for (const {kind, label, sample} of tracks) {
+  for (const {kind, label, sample, speaking} of tracks) {
     if (!Array.isArray(sample.box) || sample.box.length !== 4 || !sample.box.every(Number.isFinite)) continue;
     const [x, y, w, h] = sample.box;
     const [name, palette] = REFINED_KIND[kind];
     const caption = (kind === "object" || kind === "text" ? label : uiText(name))?.slice(0, 42) || uiText(name);
-    const copy = uiText("Раннее наблюдение") + " · " + caption;
+    const copy = speaking ? uiText("Ранняя речь · лицо {0}", label)
+      : uiText("Раннее наблюдение") + " · " + caption;
     const size = Math.min(width, ctx.measureText(copy).width + 8);
     const left = Math.max(0, Math.min(x * width, width - size));
     const top = Math.max(0, y * height - 18);
@@ -588,7 +616,7 @@ function drawSceneMotion(ctx, motion, edges, width, height) {
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     for (const index of reference.edgeIndices.slice(0, 2)) {
-      const edge = edges[index];
+      const edge = measuredEdgeAt(edges, index);
       if (edge) {
         ctx.moveTo(edge.x1 * width, edge.y1 * height);
         ctx.lineTo(edge.x2 * width, edge.y2 * height);
@@ -624,8 +652,7 @@ function drawSceneMotion(ctx, motion, edges, width, height) {
 /** Paint each opt-in overlay independently within the decoded image bounds. */
 export function paintFrameAnalysis(ctx, width, height, geometry, rhythm, toggles) {
   if ((!geometry || (!toggles.edges && !toggles.perspective)) && (!rhythm || !toggles.rhythm)) return;
-  const edges = Array.isArray(geometry?.edges) ? geometry.edges.slice(0, 120).map(edge =>
-    edge && imagePoint({x: edge.x1, y: edge.y1}) && imagePoint({x: edge.x2, y: edge.y2}) ? edge : null) : [];
+  const edges = Array.isArray(geometry?.edges) ? geometry.edges : EMPTY_EDGES;
   ctx.save();
   ctx.beginPath();
   ctx.rect(0, 0, width, height);
@@ -636,9 +663,14 @@ export function paintFrameAnalysis(ctx, width, height, geometry, rhythm, toggles
   if (toggles.edges && edges.length) {
     ctx.strokeStyle = EDGE_COLOR;
     ctx.beginPath();
-    for (const edge of edges.filter(Boolean).slice(0, MAX_DRAWN_EDGES)) {
+    const limit = Math.min(edges.length, MAX_MEASURED_EDGES);
+    let drawn = 0;
+    for (let index = 0; index < limit; index++) {
+      const edge = measuredEdgeAt(edges, index);
+      if (!edge) continue;
       ctx.moveTo(edge.x1 * width, edge.y1 * height);
       ctx.lineTo(edge.x2 * width, edge.y2 * height);
+      if (++drawn === MAX_DRAWN_EDGES) break;
     }
     ctx.stroke();
   }
@@ -649,10 +681,27 @@ export function paintFrameAnalysis(ctx, width, height, geometry, rhythm, toggles
     ctx.strokeStyle = FRAME_COLORS.object;
     ctx.setLineDash([2, 4]);
     for (const surface of geometry.surfaces.slice(0, 5)) {
-      if (Object.hasOwn(SURFACE_LABELS, surface?.kind)) drawGeometryPath(ctx, surface.polygon, width, height, true);
+      if (Object.hasOwn(SURFACE_LABELS, surface?.kind)) {
+        drawGeometryPath(ctx, surface.polygon, width, height, true, surface.kind === "fence" ? 32 : 8);
+      }
     }
   }
   if (toggles.perspective) {
+    if (Array.isArray(geometry?.landscape?.skyline)) {
+      ctx.strokeStyle = "#a9dfa0";
+      ctx.setLineDash([]);
+      for (const segment of geometry.landscape.skyline.slice(0, 8)) {
+        drawGeometryPath(ctx, segment, width, height, false);
+      }
+    }
+    if (Array.isArray(geometry?.roadBoundaries)) {
+      ctx.strokeStyle = FRAME_COLORS.object;
+      for (const boundary of geometry.roadBoundaries.slice(0, 2)) {
+        ctx.setLineDash(boundary.basis === "same-shot-lane-transfer" ? [5, 4] : []);
+        drawGeometryPath(ctx, boundary.points, width, height, false, 2);
+      }
+      ctx.setLineDash([]);
+    }
     const families = geometry?.perspectiveFamilies ?? geometry?.vanishingPoints;
     if (Array.isArray(families)) drawPerspective(ctx, families, edges, width, height);
     if (Array.isArray(geometry?.corners)) drawCorners(ctx, geometry.corners, edges, width, height);
@@ -869,7 +918,7 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   drawChanges(ctx, frameChanges, width, height, "change");
   drawChanges(ctx, graphics, width, height, "graphic");
   drawPanels(ctx, panels, width, height);
-  const marks = personMarks(evidence?.personLayer, faces, timeMs);
+  const marks = personMarks(evidence?.personLayer, faces, timeMs, cuts);
   for (const hit of faces) {
     const track = hit[0], face = hit[6] ?? track;
     const depth = lookups?.depthAt?.(track, face, timeMs) ?? (!lookups
@@ -1037,6 +1086,8 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   let inspectedChangeRows = [];
   let graphicRows = [];
   let geometryLayer = indexFrameAnalysis(), rhythmLayer = indexFrameAnalysis();
+  let rgbLayer = indexFrameAnalysis();
+  let textureLayer = indexFrameAnalysis();
   let refinedTracks = [];
   const controls = [
     ["edges", frameToggles.edges],
@@ -1066,6 +1117,12 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     if (!toggle.checked) return {};
     const geometry = frameAnalysisAt(geometryLayer, boundaries, stamp);
     const rhythm = frameToggles.rhythm?.checked ? frameAnalysisAt(rhythmLayer, boundaries, stamp) : null;
+    const rgb = frameToggles.rgb?.checked && frameAnalysisAt(rgbLayer, boundaries, stamp);
+    const texture = frameToggles.texture?.checked && frameAnalysisAt(textureLayer, boundaries, stamp);
+    if (rgb) paintRgbGrid(context, width, height, rgb.rgbGrid);
+    if (texture) {
+      paintTextureGrid(context, width, height, texture.textureGrid, {showGrid: !rgb});
+    }
     const flags = {
       edges: frameToggles.edges?.checked,
       perspective: frameToggles.perspective?.checked,
@@ -1175,6 +1232,11 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
       control.closest("label").hidden = !available || !samples.some(hasMatches);
       control.disabled = !toggle.checked;
     }
+    for (const [control, layer] of [[frameToggles.rgb, rgbLayer], [frameToggles.texture, textureLayer]]) {
+      if (!control) continue;
+      control.closest("label").hidden = !available || !layer.samples.length;
+      control.disabled = !toggle.checked;
+    }
     canvas.hidden = !available || !toggle.checked;
     if (canvas.hidden) {
       cancel();
@@ -1203,7 +1265,10 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   });
   toggle.addEventListener("change", update);
   changeToggle?.addEventListener("change", update);
-  for (const [, control] of controls) {
+  const analysisControls = controls.map(([, control]) => control);
+  if (frameToggles.rgb) analysisControls.push(frameToggles.rgb);
+  if (frameToggles.texture) analysisControls.push(frameToggles.texture);
+  for (const control of analysisControls) {
     control.addEventListener("change", update);
     const label = control.closest("label");
     label.addEventListener("focusin", () => label.removeAttribute("data-hint-dismissed"));
@@ -1255,6 +1320,16 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     setFrameAnalysis(geometry, rhythm) {
       geometryLayer = indexFrameAnalysis(geometry);
       rhythmLayer = indexFrameAnalysis(rhythm);
+      const rgbSamples = [];
+      const textureSamples = [];
+      for (const sample of geometryLayer.samples) {
+        const rgbGrid = prepareRgbGrid(sample);
+        if (rgbGrid.length) rgbSamples.push({timeMs: sample.timeMs, rgbGrid});
+        const textureGrid = prepareTextureGrid(sample);
+        if (textureGrid) textureSamples.push({timeMs: sample.timeMs, textureGrid});
+      }
+      rgbLayer = {...geometryLayer, samples: rgbSamples};
+      textureLayer = {...geometryLayer, samples: textureSamples};
       update();
     },
     setSceneData(data) {

@@ -125,7 +125,8 @@ def manifests():
             item['settings'] = {'mode': 'measure', 'pixelThreshold': 24,
                                 'adaptiveThreshold': False, 'compensateCamera': False,
                                 'sampling': 'baseline', 'ocrBudget': 0, 'interfaceStateOcr': False,
-                                'smallUiControls': False, 'objectTrackContinuation': False, 'parallelPrimaryOcr': True}
+                                'smallUiControls': False, 'objectTrackContinuation': False, 'parallelPrimaryOcr': True,
+                                'trafficSignalRecovery': False}
             item['settingsSchema']['properties'].update({
                 'mode': {'type': 'string', 'enum': ['measure', 'objects', 'assist'], 'title': 'Mode'},
                 'pixelThreshold': {'type': 'integer', 'minimum': 8, 'maximum': 96,
@@ -139,6 +140,8 @@ def manifests():
                 'interfaceStateOcr': {'type': 'boolean', 'title': 'OCR по состояниям интерфейса'},
                 'smallUiControls': {'type': 'boolean', 'title': 'Мелкие элементы интерфейса'},
                 'objectTrackContinuation': {'type': 'boolean', 'title': 'Продолжение трека по слабой детекции'},
+                'trafficSignalRecovery': {'type': 'boolean', 'title': 'Мелкие светофоры',
+                                          'description': 'Дополнительная проверка цветных областей. Действует и без поиска зон изменений.'},
                 'parallelPrimaryOcr': {'type': 'boolean', 'title': 'Параллельный OCR и поиск предметов',
                                        'description': 'Параметр действует и при выключенном поиске зон изменений.'},
                 'ocrBudget': {'type': 'integer', 'minimum': 0, 'maximum': 1024,

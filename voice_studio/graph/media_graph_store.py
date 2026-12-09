@@ -598,27 +598,29 @@ def mark_frame_target(db, context, node_id, stamp):
 
 
 
-def person_samples_at(db, stamp, faces):
-    """Read the nearest available body, head and gaze only for exact visible track IDs."""
-    tracks = {face["track"] for face in faces}
-    if not tracks:
+def person_samples_at(db, stamp, faces, shot=None):
+    """Read nearby person evidence for exact visible identities within the current shot."""
+    visible = {(face["track"], face["faceId"]) for face in faces}
+    if not visible:
         return {}
+    start, end = stamp - 300, stamp + 300
+    if shot is not None:
+        start, end = max(start, shot["start_ms"]), min(end, shot["end_ms"] - 1)
     rows = db.execute("""
         SELECT start_ms, data FROM nodes WHERE kind='person_observation' AND start_ms BETWEEN ? AND ?
         ORDER BY ABS(start_ms - ?), id
-    """, (stamp - 300, stamp + 300, stamp))
+    """, (start, end, stamp))
     marks = {}
     for row in rows:
         facts = json.loads(row["data"])
         track = facts.get("track")
-        if track not in tracks:
+        if (track, facts.get("faceId")) not in visible:
             continue
         sample = marks.setdefault(track, {"track": track, "faceId": facts.get("faceId")})
         distance = abs(row["start_ms"] - stamp)
-        for key, window in (("box", 150), ("headPose", 250), ("gaze", 300)):
+        for key, window in (("box", 150), ("headPose", 250), ("gaze", 300), ("gazeTarget", 125)):
             if key in facts and distance <= window:
                 sample.setdefault(key, facts[key])
-    visible = {(face["track"], face["faceId"]) for face in faces}
     for row in db.execute("""
         SELECT data FROM nodes WHERE kind='person_motion' AND start_ms <= ? AND end_ms > ?
         ORDER BY start_ms DESC, seq DESC
@@ -660,7 +662,11 @@ def context_at(db, metadata, stamp):
     boxes = []
     face_label = "Face" if metadata["language"] == "en" else "Лицо"
     faces = faces_at(db, metadata, stamp)
-    people = person_samples_at(db, stamp, faces)
+    shot = db.execute("""
+        SELECT label, data, start_ms, end_ms FROM nodes WHERE kind='shot' AND start_ms <= ? AND end_ms > ?
+        ORDER BY start_ms DESC, seq DESC LIMIT 1
+    """, (stamp, stamp)).fetchone()
+    people = person_samples_at(db, stamp, faces, shot)
     for face in faces:
         speaker_id = face.get("speakerId")
         binding = db.execute("SELECT label FROM nodes WHERE id = ?", (speaker_id,)).fetchone()
@@ -693,10 +699,6 @@ def context_at(db, metadata, stamp):
         if detail.get("basis") == GRAPHIC_BASIS:
             mark["basis"] = GRAPHIC_BASIS
         boxes.append(mark)
-    shot = db.execute("""
-        SELECT label, data FROM nodes WHERE kind='shot' AND start_ms <= ? AND end_ms > ?
-        ORDER BY start_ms DESC, seq DESC LIMIT 1
-    """, (stamp, stamp)).fetchone()
     return {"boxes": boxes, "caption": caption, "shot": shot[0] if shot else None,
             "shotColor": json.loads(shot["data"]).get("color") if shot else None,
             "people": list(people.values())}

@@ -12,9 +12,55 @@ MIN_MATCHES = 12
 GRID = 4
 LEGACY_ROLL_LIMIT_DEG = 1.25
 ENHANCED_ROLL_LIMIT_DEG = 12
+MASK_DILATION = np.ones((5, 5), dtype=np.uint8)
 
 
-def prepare_frame(image, faces, foreground=None):
+def fitting_buffer(buffer, shape):
+    """Return an existing byte buffer or allocate once for a new raster size."""
+    return buffer if buffer is not None and buffer.shape == shape else np.empty(shape, dtype=np.uint8)
+
+
+class CameraScratch:
+    """Own two retained views and shared intermediates for one motion worker."""
+
+    def __init__(self):
+        """Keep the oldest prepared view intact while the next one is filled."""
+        self.views = [(None, None), (None, None)]
+        self.source_gray = None
+        self.source_mask = None
+        self.resized_mask = None
+
+    def prepare(self, image, foreground, size, resize, slot):
+        """Write grayscale and foreground exclusion to one selected output slot."""
+        shape = size[1], size[0]
+        gray, allowed = (fitting_buffer(buffer, shape) for buffer in self.views[slot])
+        self.views[slot] = gray, allowed
+        if resize:
+            self.source_gray = fitting_buffer(self.source_gray, image.shape[:2])
+            cv2.cvtColor(image, cv2.COLOR_BGR2GRAY, dst=self.source_gray)
+            cv2.resize(self.source_gray, size, dst=gray, interpolation=cv2.INTER_AREA)
+        else:
+            cv2.cvtColor(image, cv2.COLOR_BGR2GRAY, dst=gray)
+        if foreground is None:
+            allowed.fill(255)
+        else:
+            self.source_mask = fitting_buffer(self.source_mask, image.shape[:2])
+            if foreground.dtype == np.uint8:
+                cv2.compare(foreground, 0, cv2.CMP_NE, dst=self.source_mask)
+            else:
+                np.not_equal(foreground, 0, out=self.source_mask)
+                np.multiply(self.source_mask, 255, out=self.source_mask)
+            excluded = self.source_mask
+            if resize:
+                self.resized_mask = fitting_buffer(self.resized_mask, shape)
+                cv2.resize(excluded, size, dst=self.resized_mask, interpolation=cv2.INTER_AREA)
+                excluded = self.resized_mask
+            cv2.dilate(excluded, MASK_DILATION, dst=excluded)
+            cv2.compare(excluded, 0, cv2.CMP_EQ, dst=allowed)
+        return gray, allowed
+
+
+def prepare_frame(image, faces, foreground=None, *, scratch=None, slot=0):
     """Downsample a BGR frame and exclude foreground regions from tracking."""
     if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3:
         return None
@@ -29,17 +75,20 @@ def prepare_frame(image, faces, foreground=None):
     size = (round(width * ratio), round(height * ratio))
     if min(size) < 64:
         return None
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    if ratio < 1:
-        gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
-    width, height = size
-    allowed = np.full(gray.shape, 255, dtype=np.uint8)
-    if foreground is not None:
-        excluded = (foreground != 0).astype(np.uint8) * 255
+    if scratch is not None and image.dtype == np.uint8:
+        gray, allowed = scratch.prepare(image, foreground, size, ratio < 1, slot)
+    else:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         if ratio < 1:
-            excluded = cv2.resize(excluded, size, interpolation=cv2.INTER_AREA)
-        excluded = cv2.dilate(excluded, np.ones((5, 5), dtype=np.uint8))
-        allowed[excluded != 0] = 0
+            gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        allowed = np.full(gray.shape, 255, dtype=np.uint8)
+        if foreground is not None:
+            excluded = (foreground != 0).astype(np.uint8) * 255
+            if ratio < 1:
+                excluded = cv2.resize(excluded, size, interpolation=cv2.INTER_AREA)
+            excluded = cv2.dilate(excluded, MASK_DILATION)
+            allowed[excluded != 0] = 0
+    width, height = size
     for x, y, w, h in faces:
         left = max(0, int((x - 0.65 * w) * width))
         right = min(width, int((x + 1.65 * w) * width))
@@ -258,7 +307,7 @@ def estimate_prepared_motion(first, second, previous_geometry, current_geometry)
 
 def estimate_camera_motion(
     previous, current, *, previous_geometry=None, current_geometry=None,
-    previous_mask=None, current_mask=None,
+    previous_mask=None, current_mask=None, scratch=None,
 ):
     """Measure apparent motion between BGR frames of the same shot.
 
@@ -266,8 +315,8 @@ def estimate_camera_motion(
     nonzero foreground mask pixels are excluded. Weak evidence returns insufficient.
     """
     try:
-        first = prepare_frame(previous, (), previous_mask)
-        second = prepare_frame(current, (), current_mask)
+        first = prepare_frame(previous, (), previous_mask, scratch=scratch, slot=0)
+        second = prepare_frame(current, (), current_mask, scratch=scratch, slot=1)
         if first is not None and second is not None:
             return estimate_prepared_motion(first, second, previous_geometry, current_geometry)
     except cv2.error:
@@ -282,6 +331,8 @@ class CameraMotion:
         """Use the wider rotation model only for explicitly enabled geometry analysis."""
         self.estimate_roll = estimate_roll
         self.previous = None
+        self.scratch = CameraScratch()
+        self.slot = 0
         self.intervals = []
 
     def add(self, image, sample, *, geometry=None, mask=None):
@@ -290,7 +341,8 @@ class CameraMotion:
         previous = self.previous
         if previous and shot == previous[0] and stamp - previous[1] < MIN_STEP_MS:
             return
-        current = prepare_frame(image, sample.get("faces", ()), mask)
+        current = prepare_frame(image, sample.get("faces", ()), mask, scratch=self.scratch, slot=self.slot)
+        self.slot = 1 - self.slot
         self.previous = (shot, stamp, current, geometry)
         if not current or not previous or not previous[2] or shot != previous[0]:
             return

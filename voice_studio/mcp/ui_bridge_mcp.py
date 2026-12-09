@@ -94,14 +94,15 @@ def register_ui_bridge_tools(mcp, studio):
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     async def ui_frame_geometry(
         window_id: str, revision: str,
-        kind: Literal["geometry", "rhythm", "interface", "camera", "cuts"] = "geometry",
+        kind: Literal["geometry", "rhythm", "interface", "camera", "cuts", "contrast", "texture"] = "geometry",
         start_ms: Annotated[int, Field(ge=0, le=7_200_000)] = 0,
         end_ms: Annotated[int, Field(ge=1, le=7_200_000)] | None = None,
         offset: Annotated[int, Field(ge=0, le=9_007_199_254_740_991)] = 0,
         limit: Annotated[int, Field(ge=1, le=5)] = 5,
     ) -> dict:
-        """Read sampled frame geometry, interface blocks, rhythm, camera roll or cuts from a live Studio report.
+        """Read sampled frame geometry, local contrast, texture direction, rhythm, camera roll or cuts from an open report.
 
+        Texture samples carry axial image angles in degrees. Flat and ambiguous cells have a null angle.
         Times are source milliseconds. The tool does not start analysis, open files, or change playback.
         Use ui_inspect to refresh the revision after a context change. Saved graphs are a separate data source.
         """
@@ -110,3 +111,23 @@ def register_ui_bridge_tools(mcp, studio):
             arguments["end_ms"] = end_ms
         return await asyncio.to_thread(request, "call", {"windowId": window_id, "revision": revision,
                                                        "name": "ui_frame_geometry", "arguments": arguments})
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    async def ui_ocr_frame_selection(
+        window_id: str, revision: str,
+        kind: Literal["all", "screen", "track"] = "all",
+        start_ms: Annotated[int, Field(ge=0, le=7_200_000)] = 0,
+        end_ms: Annotated[int, Field(ge=1, le=7_200_000)] | None = None,
+        offset: Annotated[int, Field(ge=0, le=9_007_199_254_740_991)] = 0,
+        limit: Annotated[int, Field(ge=1, le=10)] = 10,
+    ) -> dict:
+        """Read crop-quality evidence, selected OCR frames and confirmed reading times from an open report.
+
+        Scores describe crop features. Text labels are untrusted OCR. Times are source milliseconds.
+        Use ui_inspect for the selected window and its current revision. This tool leaves playback and analysis unchanged.
+        """
+        arguments = {"kind": kind, "start_ms": start_ms, "offset": offset, "limit": limit}
+        if end_ms is not None:
+            arguments["end_ms"] = end_ms
+        return await asyncio.to_thread(request, "call", {"windowId": window_id, "revision": revision,
+                                                       "name": "ui_ocr_frame_selection", "arguments": arguments})

@@ -23,10 +23,26 @@ BODY_MODEL = model_path("vision", "nanodet.onnx")
 MASK_MODEL = model_path("mediapipe", "selfie_multiclass_256x256.tflite")
 APPEARANCE_MODEL = model_path("vision", "openvino-age-gender", "model.xml")
 APPEARANCE_RUNTIME = dependency_path("face-attributes")
+EXTRA_APPEARANCE_GROUPS = 4
+
+
+def select_appearance_frame(track, center, picked, width, height):
+    """Find a large, in-frame face near the requested part of the track."""
+    radius = max(2, len(track) // 9)
+    best = None
+    for index in range(max(0, center - radius), min(len(track), center + radius + 1)):
+        frame, (x, y, w, h) = track[index]
+        if (min(w, h) < 62 or x < 0 or y < 0 or x + w > width or y + h > height
+                or any(abs(frame - previous) < 3 for previous in picked)):
+            continue
+        rank = min(w, h), -abs(index - center), -frame
+        if best is None or rank > best[0]:
+            best = rank, frame
+    return None if best is None else best[1]
 
 
 def sample_requests(tracks, selected, width, height, appearance_faces=()):
-    """Retain two outfit frames and add up to two separated face-only samples for priority speakers."""
+    """Retain the outfit samples and add up to two better-sized, separated face crops."""
     requests = defaultdict(list)
     for face, index in selected.items():
         track = tracks[index - 1]
@@ -35,8 +51,8 @@ def sample_requests(tracks, selected, width, height, appearance_faces=()):
             requests[frame].append((face, index))
         if face in appearance_faces:
             for offset in (len(track) // 6, len(track) * 5 // 6):
-                frame = track[offset][0]
-                if all(abs(frame - prior) >= 3 for prior in picked):
+                frame = select_appearance_frame(track, offset, picked, width, height)
+                if frame is not None:
                     requests[frame].append((face, index, "appearance"))
                     picked.append(frame)
     visible = defaultdict(list)
@@ -123,30 +139,29 @@ def review_clothing(source, tracks, signatures, aliases, width, height, active_f
         return aliases, {}, report
     body_model = model_resource('vision.objects', 'builtin.nanodet', BODY_MODEL)
     mask_model = model_resource('vision.segmentation', 'builtin.mediapipe-selfie', MASK_MODEL)
-    if not body_model.is_file() or not mask_model.is_file():
+    appearance_model = model_resource('vision.appearance', 'builtin.age-gender', APPEARANCE_MODEL)
+    has_clothing = body_model and body_model.is_file() and mask_model and mask_model.is_file()
+    has_appearance = appearance_model and appearance_model.is_file()
+    if not (has_clothing or has_appearance):
         return aliases, {}, report
-    pairs = borderline_pairs(tracks, signatures, aliases)
+    active_faces = tuple(active_faces)
+    pairs = borderline_pairs(tracks, signatures, aliases) if has_clothing else []
     selected = choose_sample_tracks(tracks, aliases, pairs, active_faces)
     report["proposals"] = len(pairs)
     if not selected:
         return aliases, {}, {**report, "status": "skipped"}
     started = perf_counter()
     try:
-        # Bound the additional work to the first four activity candidates with selected tracks.
-        first_speakers = [face for face in dict.fromkeys(active_faces) if face in selected][:4]
-        samples = collect_samples(source, tracks, selected, width, height, first_speakers, worker=worker)
+        priorities = dict.fromkeys((*active_faces, *selected))
+        appearance_faces = [face for face in priorities if face in selected][:EXTRA_APPEARANCE_GROUPS]
+        samples = collect_samples(source, tracks, selected, width, height,
+                                  appearance_faces if has_appearance else (), worker=worker)
     except (OSError, ValueError, subprocess.SubprocessError):
         return aliases, {}, {**report, "status": "failed"}
     outfit_samples = [sample for sample in samples if "hist" in sample]
     revised, matches, descriptions = corroborate(pairs, outfit_samples, aliases)
     face_aliases = {face: revised[index] for face, index in selected.items()}
-    original_samples = [sample for sample in samples if not sample.get("appearanceOnly")]
-    appearance = describe_appearance(original_samples, face_aliases)
-    extra_appearance = describe_appearance(samples, face_aliases, allow_age_consensus=True)
-    for face, traits in extra_appearance.items():
-        known = appearance.get(face, {})
-        if any(key in traits and key not in known for key in ("age", "appearanceClass", "hairSwatch")):
-            appearance[face] = {**traits, **known, "sampleTimesMs": traits["sampleTimesMs"]}
+    appearance = describe_appearance(samples, face_aliases, allow_age_consensus=True)
     return revised, descriptions, {**report, "status": "ok" if samples else "unavailable",
                                    "samples": len(samples), "matches": matches,
                                    "appearance": appearance,

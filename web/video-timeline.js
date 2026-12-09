@@ -1,7 +1,7 @@
 import {mountEditorWindow} from "./editor-object-window.js";
 import {mountExpressionFramePreview} from "./expression-frame-preview.js";
 import {expressionLanes, expressionGroupKey, unboundExpressionGroups} from "./facial-expressions.js";
-import {gazeIcon, gazeLabel} from "./speaker-gaze.js";
+import {gazeIcon, gazeLabel, gazeTargetLabel} from "./speaker-gaze.js";
 import {uiLocale, uiText} from "./i18n.js";
 import {effectiveSpeaker, mixedSpeakerLabel} from "./speaker-label.js";
 import {
@@ -328,7 +328,10 @@ export function buildTimeline(data, evidence, gazes = new Map()) {
     if (gaze?.intervals.length) {
       result.push({id: `gaze-${lane.number}`, number: lane.number,
         label: uiText`Взгляд · ${lane.label}`, kind: "gaze",
-        clips: gaze.intervals.map(interval => ({...interval, text: gazeLabel(interval.direction)}))});
+        clips: gaze.intervals.map(interval => {
+          const target = gazeTargetLabel(interval.target);
+          return {...interval, text: target ? uiText`Возможная цель: ${target}` : gazeLabel(interval.direction)};
+        })});
     }
     for (const track of expressions.filter(track => track.number === lane.number)) {
       track.label = uiText`Выражения · ${lane.label} · лицо ${track.faceId}`;

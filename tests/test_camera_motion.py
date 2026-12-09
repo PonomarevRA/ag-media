@@ -30,6 +30,27 @@ class CameraMotionTests(TestCase):
         """Send a scene sample with optional detected foreground faces."""
         self.motion.add(image, {"shot": shot, "timeMs": time_ms, "faces": faces})
 
+    def test_scratch_retains_previous_frame_and_reuses_its_output_slot(self):
+        """Keep both temporal endpoints independent while reusing same-sized preparation buffers."""
+        from voice_studio.vision.camera_motion import CameraScratch, prepare_frame
+
+        frame = cv2.resize(self.frame, (720, 480))
+        moved = cv2.resize(self.warped(dx=12), (720, 480))
+        foreground = np.zeros(frame.shape[:2], dtype=bool)
+        foreground[80:200, 90:310] = True
+        scratch = CameraScratch()
+        previous = prepare_frame(frame, (), foreground, scratch=scratch, slot=0)
+        current = prepare_frame(moved, (), scratch=scratch, slot=1)
+        for prepared, reference in ((previous, prepare_frame(frame, (), foreground)),
+                                    (current, prepare_frame(moved, ()))):
+            for value, expected in zip(prepared, reference, strict=True):
+                np.testing.assert_array_equal(value, expected)
+        self.assertFalse(np.shares_memory(previous[0], current[0]))
+        self.assertFalse(np.shares_memory(previous[1], current[1]))
+        reused = prepare_frame(moved, (), foreground, scratch=scratch, slot=0)
+        self.assertIs(reused[0], previous[0])
+        self.assertIs(reused[1], previous[1])
+
     def test_camera_directions_invert_the_image_shift(self):
         self.add(self.frame, 120)
         self.add(self.warped(dx=-12, dy=8), 400)

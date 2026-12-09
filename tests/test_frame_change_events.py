@@ -35,6 +35,37 @@ class EventClockTests(TestCase):
         self.assertEqual((row["sourceFrame"], witness["role"]), (3, "peak"))
         self.assertEqual(row["endMs"], 166)
 
+    def test_object_recheck_schedules_unchanged_second_frame_and_excludes_return(self):
+        """Review both visible frames even when only the first had changed pixels."""
+        clocks, samples = self.scan((0, 39, 81, 124, 166), (32, 96, 96, 32, 32))
+        rows = list(clock_rows(samples, clocks, ()))
+        events, _ = group_events(rows, [])
+        report = {"mode": "objects", "status": "ok", "sampling": "event",
+                  "events": events, "rows": rows}
+        plan = []
+        augment_plan(plan, clocks, set(), report)
+        checked = [row for row in plan if row.get("transientObjectChecks")]
+        self.assertEqual([(row["sourceFrame"], row["timeMs"]) for row in checked], [(1, 39), (2, 81)])
+        self.assertEqual(checked[0]["transientObjectChecks"], checked[1]["transientObjectChecks"])
+        self.assertTrue(all(row["changeOnly"] and not row.get("supplementalOnly") for row in checked))
+
+        plan = []
+        augment_plan(plan, clocks, {3}, report)
+        self.assertFalse(any(row.get("transientObjectChecks") for row in plan))
+
+    def test_crop_recheck_requires_geometric_and_label_agreement(self):
+        """Select matching local boxes and reject one-frame and oversized proposals."""
+        from voice_studio.vision.transient_object_recheck import confirm_pair
+
+        region = [.4, .4, .1, .1]
+        local = {"box": [.42, .41, .06, .08], "label": "cell phone", "score": .51}
+        next_local = {**local, "box": [.43, .41, .06, .08], "score": .49}
+        broad = {**local, "box": [.36, .36, .26, .25], "score": .80}
+        self.assertEqual(confirm_pair(([broad, local], [next_local]), region), (local, next_local))
+        self.assertIsNone(confirm_pair(([local], [{**next_local, "label": "remote"}]), region))
+        self.assertIsNone(confirm_pair(([local], []), region))
+        self.assertIsNone(confirm_pair(([broad], [broad]), region))
+
     def test_cut_prevents_return_link_for_native_and_editor_boundaries(self):
         """A restored-looking image at a cut is not evidence of disappearance."""
         frames, samples = self.scan((0, 40, 80, 120), (32, 96, 32, 32))

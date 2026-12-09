@@ -135,8 +135,9 @@ def report_layers(rows, coverage, elapsed, geometry, rhythm, *, shot_starts=()):
     if geometry:
         layers["frameGeometry"] = {**meta, "samples": [
             {key: row[key] for key in ("timeMs", "edges", "vanishingPoints", "perspectiveFamilies",
-                                       "corners", "guideLinks", "surfaces",
-                                       "interfaceBlocks", "cameraMotion") if key in row} for row in rows
+                                       "corners", "guideLinks", "surfaces", "landscape", "roadBoundaries",
+                                       "interfaceBlocks", "cameraMotion", "contrastGrid", "textureGrid")
+             if key in row} for row in rows
         ]}
     if rhythm:
         layers["visualRhythm"] = {**meta, "samples": [
@@ -189,10 +190,13 @@ def source_rhythm_steps(rhythms, decoded_shape, source_size):
 def run(folder):
     """Read the selected frames in order, holding only the last image for roll estimates."""
     import cv2
-    from voice_studio.vision.camera_motion import estimate_camera_motion
+    from voice_studio.vision.camera_motion import CameraScratch, estimate_camera_motion
+    from voice_studio.vision.frame_contrast import ContrastScratch
     from voice_studio.vision.frame_geometry import analyze_frame_geometry
     from voice_studio.vision.frame_texture import TextureScratch
+    from voice_studio.vision.frame_texture_grid import TextureGridScratch
     from voice_studio.vision.perspective_tracking import corroborate_families, corroborate_surfaces
+    from voice_studio.vision.road_boundary_tracking import carry_road_boundary
     from voice_studio.vision.screen_geometry import interface_blocks
 
     cv2.setNumThreads(2)
@@ -201,30 +205,43 @@ def run(folder):
     rows = []
     extension = "png" if request.get("lossless") else "jpg"
     mode = request.get("perspective", perspective_mode())
+    texture_grid = request.get("textureGrid", True)
+    source_size = request.get("sourceSize")
     texture_scratch = TextureScratch()
+    texture_grid_scratch = TextureGridScratch()
+    contrast_scratch = ContrastScratch()
+    camera_scratch = CameraScratch()
     for index, sample in enumerate(request["samples"]):
         image = cv2.imread(str(folder / f"{index:04d}.{extension}"))
         if image is None:
             previous = None
             continue
         stamp = sample["timeMs"]
+        pixel_scale = (1., 1.)
+        if source_size and all(source_size):
+            height, width = image.shape[:2]
+            pixel_scale = (source_size[0] / width, source_size[1] / height)
         facts = analyze_frame_geometry(image, geometry=request["geometry"], rhythm=request["rhythm"], perspective=mode,
-                                       texture_scratch=texture_scratch)
-        source_rhythm_steps(facts["rhythms"], image.shape, request.get("sourceSize"))
+                                       texture_scratch=texture_scratch, contrast_scratch=contrast_scratch,
+                                       texture_grid=texture_grid, texture_grid_scratch=texture_grid_scratch,
+                                       decoded_pixel_scale=pixel_scale)
+        source_rhythm_steps(facts["rhythms"], image.shape, source_size)
         row = {"timeMs": stamp, **facts}
         if request["geometry"]:
             blocks = interface_blocks(image, frame_rhythms=facts.get("rhythms"))
-            row["interfaceBlocks"] = source_interface_steps(blocks, image.shape, request.get("sourceSize"))
+            row["interfaceBlocks"] = source_interface_steps(blocks, image.shape, source_size)
             mask = excluded_pixels(image, sample.get("faces"))
             if (previous is not None and sample.get("previousMs") == previous[0]
                     and previous[1].shape == image.shape):
                 before, prior_image, prior_facts, prior_mask = previous
                 motion = estimate_camera_motion(prior_image, image, previous_geometry=prior_facts,
-                                                current_geometry=facts, previous_mask=prior_mask, current_mask=mask)
+                                                current_geometry=facts, previous_mask=prior_mask, current_mask=mask,
+                                                scratch=camera_scratch)
                 row["cameraMotion"] = {"startMs": before, "endMs": stamp, **motion}
                 if mode == "tracked":
                     corroborate_families(prior_facts, facts, motion, image.shape, before)
                     corroborate_surfaces(prior_image, image, prior_facts, facts, prior_mask, mask, before)
+                    carry_road_boundary(prior_facts, facts, motion, before, image.shape[1] / image.shape[0])
             previous = (stamp, image, facts, mask)
         rows.append(row)
     return rows

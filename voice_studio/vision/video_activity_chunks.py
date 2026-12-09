@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from itertools import combinations
 
+from voice_studio.vision.face_appearance import merge_appearance_windows, shift_appearance_times
 from voice_studio.vision.face_reid import FaceIdentityGallery, read_face_references
 
 STEP = 40
@@ -76,6 +77,7 @@ class ActivityTimeline:
         self.expression_samples = []
         self.expression_statuses = []
         self.change_activity = Counter()
+        self.color_grid = Counter()
         self.face_gallery = FaceIdentityGallery()
 
     def add(self, report, start, end, scan_start, cue_starts):
@@ -187,6 +189,7 @@ class ActivityTimeline:
         self._people(editor.get("personPilot"), start, end, offset)
         tracking = report["faceTracking"]
         self.change_activity.update(tracking.get("changeActivity", {}))
+        self.color_grid.update(tracking.get("colorGrid", {}))
         if tracking.get("status") == "ok":
             self.status = "ok"
         self.samples += tracking.get("samples", 0)
@@ -206,6 +209,10 @@ class ActivityTimeline:
                 if mapped is None:
                     continue
                 if isinstance(value, dict):
+                    if key == "faceAttributes":
+                        shifted = shift_appearance_times(value, offset)
+                        target[mapped] = merge_appearance_windows(target.get(mapped, {}), shifted)
+                        continue
                     shifted = dict(value)
                     if "timeMs" in value:
                         shifted["timeMs"] += offset
@@ -247,6 +254,8 @@ class ActivityTimeline:
                     "identityCutTimesMs": list(self.cuts), "distinctFaces": sorted(self.distinct)}
         if self.change_activity:
             tracking["changeActivity"] = dict(self.change_activity)
+        if self.color_grid:
+            tracking["colorGrid"] = dict(self.color_grid)
         editor = {"durationMs": duration_ms, "shots": list(self.shots), "facePhotos": dict(self.photos),
                   "faceAttributes": dict(self.attributes), "clothingByFace": dict(self.outfits)}
         if self.person_windows:

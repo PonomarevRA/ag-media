@@ -41,6 +41,24 @@ class BackgroundRepairTests(TestCase):
         self.assertTrue(self.np.array_equal(plate[~hole], self.target[~hole]))
         self.assertTrue(self.np.all(provenance[hole & ~refine] == 13))
 
+    def test_verified_plane_can_replace_agreeing_but_wrong_temporal_donors(self):
+        """Prefer a locally qualified source when distant motion aligns the rest of the frame."""
+        from voice_studio.vision.background_repair import repair_background
+
+        wrong = self.clean.copy()
+        wrong[self.hole] = [130, 40, 40]
+        visible = self.np.zeros_like(self.hole)
+        spec = {"surface_id": "wall", "label": "Wall", "target_polygon": self.polygon,
+                "source_polygon": self.polygon}
+        surface = (13, self.donor, visible, spec, {})
+        donors = [(1, wrong, visible), (2, wrong, visible)]
+        baseline = repair_background(self.target, self.hole, donors, 0, True)
+        revised = repair_background(self.target, self.hole, donors, 0, True, [surface])
+        self.assertGreater(revised[-1][0]["replacedTemporalPixels"], .8 * self.hole.sum())
+        error = lambda plate: self.np.abs(plate[self.hole].astype(float) - self.clean[self.hole]).mean()
+        self.assertLess(error(revised[0]), error(baseline[0]))
+        self.assertTrue(self.np.array_equal(revised[0][~self.hole], self.target[~self.hole]))
+
     def test_reject_unrelated_wall_and_keep_repair_mask(self):
         """Treat matching labels as reference metadata when the image has no shared anchors."""
         from voice_studio.vision.background_repair import repair_background

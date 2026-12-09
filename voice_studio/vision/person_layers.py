@@ -19,6 +19,7 @@ from voice_studio.core.optional_runtime import runtime_environment, runtime_read
 from voice_studio.core.worker_process import worker_command
 from voice_studio.synthesis.engines import ROOT, ffmpeg
 from voice_studio.vision.video_revolver import PYTHON, VISION
+from voice_studio.vision.track_clarity_plan import shot_starts
 
 from voice_paths import model_path, temporary_directory
 MP_PYTHON = ROOT / ".engines/mediapipe/bin/python"
@@ -35,6 +36,14 @@ MEDIAPIPE_INSTALL = "Установите MediaPipe в разделе «Моды
 def layer_plan(*, body=False, gaze=False, masks=False):
     """Use NanoDet only for body geometry and MediaPipe only for the requested task."""
     return {"body": bool(body or masks), "gaze": bool(gaze and not masks), "masks": bool(masks)}
+
+
+def person_layer_input(evidence, gaze):
+    """Share the pose worker's exact timing inputs with its stage fingerprint."""
+    timeline = evidence.get("timeline") or {}
+    if gaze:
+        return {**timeline, "shotStartsMs": shot_starts({"videoEvidence": evidence})}
+    return timeline
 
 
 def mediapipe_interpreter():

@@ -3,7 +3,7 @@
 from bisect import bisect_left
 from collections import defaultdict
 from itertools import combinations
-from math import cos, hypot, radians, sin
+from math import cos, hypot, isfinite, radians, sin
 
 from voice_studio.vision.track_clarity_plan import object_observations, person_observations
 
@@ -33,6 +33,33 @@ def background_position(point, motion, aspect):
     scale = motion["scale"]
     return ((x * cos(angle) - y * sin(angle)) * scale / aspect + .5 + motion["shiftX"],
             (x * sin(angle) + y * cos(angle)) * scale + .5 + motion["shiftY"])
+
+
+def inside_road(polygon, point):
+    """Check the foot point against a convex road polygon in either orientation."""
+    x, y = point
+    edges = zip(polygon, [*polygon[1:], polygon[0]])
+    offsets = [(b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) for a, b in edges]
+    return min(offsets) >= -.0005 or max(offsets) <= .0005
+
+
+def road_position(geometry, origin, position, reference_ms):
+    """Use a verified road-plane projection only inside the recorded road surface."""
+    for surface in geometry.get("surfaces", ()):
+        matrix = surface.get("localTransform")
+        polygon = surface.get("polygon")
+        if (surface["kind"] != "road" or not matrix or not polygon
+                or surface.get("confirmation", {}).get("fromMs") != reference_ms
+                or not inside_road(polygon, position)):
+            continue
+        x, y = origin
+        u, v, w = [row[0] * x + row[1] * y + row[2] for row in matrix]
+        if abs(w) < 1e-6:
+            continue
+        projected = u / w, v / w
+        if all(isfinite(value) for value in projected) and inside_road(polygon, projected):
+            return projected
+    return None
 
 
 def supported_horizon(geometry, aspect):
@@ -160,13 +187,16 @@ def measure_sample(row, histories, cuts, aspect):
             continue
         ground = kind == "person" or label in GROUND_LABELS
         position = foot(last[1], ground)
-        aligned = background_position(foot(first[1], ground), motion, aspect)
+        origin = foot(first[1], ground)
+        local = road_position(row, origin, position, start) if ground and first[0] == start and last[0] == end else None
+        aligned = local or background_position(origin, motion, aspect)
         delta = position[0] - aligned[0], position[1] - aligned[1]
         distance = hypot(delta[0] * aspect, delta[1]) / hypot(aspect, 1)
         if not .012 <= distance <= .22:
             continue
         facts = {"kind": kind, "track": track, "label": label, "startMs": first[0], "endMs": last[0],
-                 "from": aligned, "to": position, "direction": "screen-plane", "basis": "background-features",
+                 "from": aligned, "to": position, "direction": "screen-plane",
+                 "basis": "same-shot-road-plane" if local is not None else "background-features",
                  "distance": round(distance, 4)}
         if ground and (corridor := scene_corridor(row, position, horizon)):
             point, edges = corridor

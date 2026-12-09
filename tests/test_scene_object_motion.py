@@ -39,6 +39,20 @@ class SceneObjectMotionTests(TestCase):
         self.geometry["cameraMotion"]["status"] = "insufficient"
         self.assertEqual(self.measurements([.45, .555, .10, .23]), [])
 
+    def test_measured_road_plane_suppresses_global_parallax_for_ground_contact(self):
+        """Select the local registration for matched timestamps and inside-road contacts."""
+        self.geometry["surfaces"] = [{
+            "kind": "road", "polygon": [[.2, .6], [.8, .6], [.9, .95], [.1, .95]],
+            "localTransform": [[1, 0, .09], [0, 1, 0], [0, 0, 1]],
+            "confirmation": {"fromMs": 0},
+        }]
+        self.assertEqual(self.measurements([.49, .64, .10, .23]), [])
+        motion, = self.measurements([.49, .57, .10, .23])
+        self.assertEqual(motion["basis"], "same-shot-road-plane")
+        self.geometry["surfaces"][0]["confirmation"]["fromMs"] = 80
+        motion, = self.measurements([.49, .64, .10, .23])
+        self.assertEqual(motion["basis"], "background-features")
+
     def test_parallel_structural_edges_can_explain_sideways_motion(self):
         geometry = {"edges": [{"x1": .70, "y1": .25, "x2": .70, "y2": .87},
                               {"x1": .79, "y1": .35, "x2": .78, "y2": .61}]}

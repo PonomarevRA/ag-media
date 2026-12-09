@@ -70,7 +70,9 @@ def corroborate_families(previous, current, motion, shape, before):
 
 
 def convex_overlap(first, second):
-    """Return overlap relative to the smaller convex patch in the same coordinates."""
+    """Return overlap of the convex envelopes relative to the smaller one."""
+    first = cv2.convexHull(first) if not cv2.isContourConvex(first) else first
+    second = cv2.convexHull(second) if not cv2.isContourConvex(second) else second
     minimum = min(cv2.contourArea(first), cv2.contourArea(second))
     if minimum <= 0:
         return 0.
@@ -95,7 +97,7 @@ def local_tracks(views, masks, source):
     """Track corners inside the earlier patch and discard poor reciprocal matches."""
     first, second = views
     allowed = np.zeros(first.shape, np.uint8)
-    cv2.fillConvexPoly(allowed, np.rint(source).astype(np.int32), 255)
+    cv2.fillPoly(allowed, [np.rint(source).astype(np.int32)], 255)
     if masks[0] is not None:
         allowed[masks[0] != 0] = 0
     features = cv2.goodFeaturesToTrack(first, 48, .012, 5, mask=allowed)
@@ -137,7 +139,9 @@ def verified_plane(views, masks, source, target):
     if cv2.contourArea(cv2.convexHull(origin[inliers])) < max(30, .08 * cv2.contourArea(source)):
         return None
     warped = cv2.perspectiveTransform(source[None], model)[0]
-    if not np.isfinite(warped).all() or not cv2.isContourConvex(warped):
+    if not np.isfinite(warped).all():
+        return None
+    if cv2.isContourConvex(source) and not cv2.isContourConvex(warped):
         return None
     area_ratio = cv2.contourArea(warped) / cv2.contourArea(source)
     if not .58 <= area_ratio <= 1.72 or convex_overlap(warped, target) < .58:
@@ -173,7 +177,7 @@ def corroborate_surfaces(first, second, previous, current, first_mask, second_ma
     for surface in surfaces:
         target = np.array(surface["polygon"], dtype=np.float32) * size
         for item in prior:
-            if item["kind"] != surface["kind"]:
+            if item["kind"] != surface["kind"] or item.get("side") != surface.get("side"):
                 continue
             source = np.array(item["polygon"], dtype=np.float32) * size
             try:
@@ -185,6 +189,9 @@ def corroborate_surfaces(first, second, previous, current, first_mask, second_ma
                 evidence = {"basis": "same-shot-plane", "fromMs": before, "support": count,
                             "reprojectionPx": error}
                 if surface["kind"] == "road":
+                    # Convert the local fit back from the working raster to normalized source coordinates.
+                    to_work = np.diag([*size, 1.])
+                    surface["localTransform"] = (np.diag([*(1 / size), 1.]) @ transform @ to_work).tolist()
                     angle = confirmed_road_angle(item, surface, transform, size, np.array(second.shape[1::-1]))
                     if angle is not None:
                         evidence["angleDeg"] = angle

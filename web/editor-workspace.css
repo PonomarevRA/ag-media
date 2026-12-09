@@ -240,14 +240,15 @@ body.editor-workspace-focused { overflow: hidden; }
   .editor-workbench[data-workspace="editor"] .editor-transport-controls :is(.editor-transport-button, .editor-overlay-switch) { inline-size: 44px; min-inline-size: 44px; block-size: 44px; min-block-size: 44px; min-height: 44px; }
 }
 @container (max-width: 36rem) {
-  /* Reserve both action columns; adding the focus button must not trigger implicit grid placement. */
+  /* Keep the source name on its own line when the monitor is narrow. */
   .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 2px 8px;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 2px 8px;
   }
   .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > h3 { grid-area: 1 / 1; min-inline-size: 0; overflow-wrap: anywhere; }
   .editor-workbench[data-workspace="editor"] #editor-source-name { grid-area: 2 / 1; }
   .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-workspace-focus { grid-area: 1 / 2 / 3 / 3; margin: 0; }
-  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-inspector-toggle { grid-area: 1 / 3 / 3 / 4; margin: 0; }
+  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-monitor-fullscreen { grid-area: 1 / 3 / 3 / 4; }
+  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-inspector-toggle { grid-area: 1 / 4 / 3 / 5; margin: 0; }
 }
 @media (min-width: 65rem) {
   .editor-workbench[data-workspace="editor"][data-focused="true"][data-bounded="false"] {
@@ -499,3 +500,69 @@ body.editor-workspace-focused { overflow: hidden; }
   gap: .15rem;
 }
 .editor-inspector-selection-actions > button::after { inset-inline: auto 0; }
+
+/* The same monitor owns the picture, overlay, details and transport in both full-size modes. */
+#editor-monitor-fullscreen[hidden] { display: none; }
+#editor-monitor-fullscreen[aria-pressed="true"] path { d: path("M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"); }
+#media-preview::-webkit-media-controls-fullscreen-button { display: none; }
+body:has(#media-panel[data-fullscreen="viewport"]) { overflow: hidden; }
+#media-panel[data-fullscreen]:not([hidden]) {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+}
+#media-panel[data-fullscreen="viewport"] { position: fixed; inset: 0; z-index: 20; }
+#media-panel[data-fullscreen] > :not(.editor-workbench, .editor-object-window, .editor-detail-shelves, [popover]),
+#media-panel[data-fullscreen] > .editor-workbench > :not(.editor-preview) { display: none; }
+#media-panel[data-fullscreen] > .editor-workbench[data-workspace="editor"] {
+  display: block;
+  position: static;
+  block-size: 100%;
+  min-block-size: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+}
+#media-panel[data-fullscreen] .editor-preview {
+  --fullscreen-details-width: clamp(11.25rem, 26%, 22rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface);
+  overflow: auto;
+}
+#media-panel[data-fullscreen] .editor-preview > .editor-panel-heading > :is(.editor-workspace-focus, .editor-inspector-toggle) { display: none; }
+#media-panel[data-fullscreen] .editor-preview > .editor-panel-heading > .editor-monitor-fullscreen { margin-inline-start: auto; }
+#media-panel[data-fullscreen] .editor-preview > .media-monitor {
+  --media-monitor-picture-row: minmax(0, 1fr);
+  --media-monitor-details-row: min(35%, 10rem);
+  min-block-size: 0;
+}
+#media-panel[data-fullscreen] .editor-preview .media-video { block-size: 100%; }
+#media-panel[data-fullscreen] .editor-preview video:not([hidden]) {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  max-block-size: none;
+  object-fit: contain;
+}
+#media-panel[data-fullscreen] .editor-preview > .editor-preview-secondary { max-block-size: min(24dvh, 12rem); overflow: auto; }
+#media-panel[data-fullscreen] .editor-preview > .editor-preview-secondary:not(:has(> :not([hidden]))) { display: none; }
+@container (min-width: 25rem) {
+  #media-panel[data-fullscreen] .editor-preview .media-monitor:has(.media-frame-details:not([hidden])),
+  #media-panel[data-fullscreen] .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport {
+    grid-template-columns: minmax(0, 1fr) var(--fullscreen-details-width);
+  }
+}

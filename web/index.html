@@ -462,13 +462,17 @@
           <header class="editor-panel-heading" data-ag-width="fill">
             <h3 id="editor-monitor-title">Монитор</h3>
             <span id="editor-source-name"></span>
+            <button id="editor-monitor-fullscreen" class="studio-icon editor-monitor-fullscreen" type="button"
+                    aria-label="Полноэкранный просмотр" aria-controls="editor-monitor-picture editor-transport"
+                    aria-pressed="false" data-icon="monitor-fullscreen" data-hint hidden></button>
             <button id="editor-inspector-toggle" class="studio-icon editor-inspector-toggle" type="button"
                     aria-label="Свернуть расшифровку" aria-controls="media-result" aria-expanded="true"
                     data-icon="inspector" data-hint></button>
           </header>
-          <div class="media-monitor" data-ag-width="fill">
+          <div id="editor-monitor-picture" class="media-monitor" data-ag-width="fill">
             <div class="media-video" data-ag-width="content" data-ag-width-min-em="5">
-              <video id="media-preview" aria-label="Предпросмотр видео" controls playsinline preload="metadata" hidden></video>
+              <video id="media-preview" aria-label="Предпросмотр видео" controls controlslist="nofullscreen"
+                     playsinline preload="metadata" hidden></video>
               <canvas id="media-overlay" aria-hidden="true" hidden></canvas>
             </div>
             <aside id="media-frame-details" class="media-frame-details" aria-labelledby="media-frame-title"
@@ -501,6 +505,12 @@
             </label>
             <label class="editor-overlay-switch studio-icon" aria-label="Ритмы в кадре" data-icon="frame-rhythm" data-analysis-overlay data-hint hidden>
               <input id="media-rhythm-toggle" type="checkbox" aria-label="Ритмы в кадре" aria-controls="media-overlay">
+            </label>
+            <label class="editor-overlay-switch studio-icon" aria-label="RGB-сетка" data-icon="frame-rgb-grid" data-analysis-overlay data-hint hidden>
+              <input id="media-rgb-grid-toggle" type="checkbox" aria-label="RGB-сетка" aria-controls="media-overlay">
+            </label>
+            <label class="editor-overlay-switch studio-icon" aria-label="Направления текстур" data-icon="frame-texture-grid" data-analysis-overlay data-hint hidden>
+              <input id="media-texture-grid-toggle" type="checkbox" aria-label="Направления текстур" aria-controls="media-overlay">
             </label>
           </div>
           <div class="actions">

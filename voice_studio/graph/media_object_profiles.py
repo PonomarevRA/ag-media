@@ -8,6 +8,7 @@ from voice_studio.graph.object_reappearance import reappearance_chains
 from voice_studio.graph.object_reconciliation import color_conflict, reconcile_object_groups, source_gallery
 from voice_studio.vision.object_tracking_contract import WEAK_CONTINUATION
 from voice_studio.vision.scene_sampling import SMALL_OBJECT_DETAIL
+from voice_studio.vision.spatial_color import grid_color_conflict
 
 MAX_LABEL_GAP_MS = 600
 TRANSPORT_LABELS = {"car", "truck", "bus", "airplane", "boat", "train"}
@@ -56,7 +57,7 @@ def appearance_match(left, right):
         return False
     witness = observation_key(left)
     for match in b.get("objectMatches") or []:
-        if witness != match_key(match) or not .65 <= match.get("scaleRatio", 0) <= 1.54:
+        if witness != match_key(match) or not .65 <= match.get("scaleRatio", 0) <= 1.54 or grid_color_conflict(match):
             continue
         inside = match.get("objectSimilarity") or 0
         edges = match.get("edgeSimilarity") or 0
@@ -445,6 +446,8 @@ def profile_appearance(samples):
                 "fromLabel": previous["label"], "toLabel": node["label"],
                 **{key: evidence.get(key) for key in ("objectSimilarity", "edgeSimilarity",
                                                      "backgroundSimilarity", "scaleRatio")},
+                **{key: evidence[key] for key in ("chromaGridDistance", "gridLumaShift",
+                                                 "colorGridCells") if key in evidence},
             })
     matches.sort(key=lambda row: (row["fromLabel"] == row["toLabel"],
                                   row["fromTimeMs"] == row["toTimeMs"],
