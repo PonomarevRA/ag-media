@@ -44,15 +44,20 @@ def windows_for(plan):
     return windows
 
 
-def decode_window(source, formats, folder, window, index, timeout):
-    """Return actual native presentation times of the bounded, locally decoded frames."""
+def decode_window(source, formats, folder, window, index, timeout, *, max_side=960, max_frames=64,
+                  min_step_ms=None):
+    """Decode native presentation times, optionally spacing selected frames by milliseconds."""
     start, end = window["startMs"], window["endMs"]
     inputs = scene_source_inputs(source, formats, (start, end))
     prefix = f"clip-{index:02d}-"
+    filters = []
+    if min_step_ms is not None:
+        filters.append(f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{min_step_ms / 1000:.3f})'")
+    filters.extend((f"scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease", "showinfo"))
     command = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "info", "-y", *inputs,
                "-map", "0:V:0", "-an", "-sn", "-filter_threads", "2",
-               "-vf", "scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease,showinfo",
-               "-fps_mode", "passthrough", "-start_number", "0", "-frames:v", "64",
+               "-vf", ",".join(filters),
+               "-fps_mode", "passthrough", "-start_number", "0", "-frames:v", str(max_frames),
                "-pix_fmt", "rgb24", "-compression_level", "2", "-threads:v", "2",
                str(folder / f"{prefix}%04d.png")]
     result = run_analysis_process(command, check=True, timeout=timeout, capture_output=True, text=True)

@@ -37,6 +37,16 @@ test("QR payloads are local data, with boxes even when decoding fails", () => {
   ]);
 });
 
+test("repeated UI tiles carry only valid mark boxes and preserve unread labels", () => {
+  const [tile] = imageItems({interface: {elements: [{
+    role: "repeated_tile", box: [.1, .2, .3, .4],
+    marks: [{box: [.12, .24, .02, .03]}, {box: [0, 0, 0, 0]}]
+  }]}});
+  assert.equal(tile.layer, "ui");
+  assert.equal(tile.label, "");
+  assert.deepEqual(tile.marks, [[.12, .24, .02, .03]]);
+});
+
 /** Minimal stateful elements for exercising ownership/cancellation; actual rendering is checked in the browser. */
 class Element {
   constructor() { this.children = []; this.attrs = {}; this.checked = true; this.value = "full"; this.hidden = false;

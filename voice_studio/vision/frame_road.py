@@ -30,7 +30,8 @@ def inclined_segments(mask, diagonal):
     if segments is None:
         return []
     edges = []
-    for x1, y1, x2, y2 in segments[:180, 0]:
+    # OpenCV can return either an Nx4 array or an Nx1x4 array.
+    for x1, y1, x2, y2 in segments.reshape(-1, 4)[:180]:
         height_span = abs(y2 - y1)
         if height_span < .115 * height or y1 == y2:
             continue

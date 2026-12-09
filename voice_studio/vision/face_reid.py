@@ -254,7 +254,7 @@ def group_tracks(tracks, signatures, *, qualities=None):
 class Signatures:
     """Collect a few aligned SFace vectors while YuNet walks the frames."""
 
-    def __init__(self, weights):
+    def __init__(self, weights, *, max_samples=MAX_SAMPLES):
         weights = model_resource('vision.face-embedding', 'builtin.sface', weights)
         import cv2
         self.cv2 = cv2
@@ -263,6 +263,7 @@ class Signatures:
         self.samples = {}
         self.last_sample = {}
         self.count = 0
+        self.max_samples = max_samples
         if weights and weights.is_file():
             try:
                 self.recognizer = cv2.FaceRecognizerSF.create(str(weights), "")
@@ -272,7 +273,7 @@ class Signatures:
 
     def feature(self, frame, detection):
         """Extract one qualified vector, sharing the normal sampling budget."""
-        if (self.recognizer is None or self.count >= MAX_SAMPLES
+        if (self.recognizer is None or self.count >= self.max_samples
                 or min(detection[2:4]) < 30 or detection[-1] < .79):
             return ()
         self.count += 1
@@ -294,7 +295,7 @@ class Signatures:
 
     def observe(self, track_id, frame_number, frame, detection, vector=()):
         """Sample early track appearances and occasional later frames without saving features."""
-        if self.recognizer is None or (not vector and self.count >= MAX_SAMPLES):
+        if self.recognizer is None or (not vector and self.count >= self.max_samples):
             return
         samples = self.samples.setdefault(track_id, [])
         interval = 5 if len(samples) < 3 else 30

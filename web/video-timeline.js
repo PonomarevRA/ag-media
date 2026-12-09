@@ -10,7 +10,8 @@ import {
 import {mountObjectAppearanceTimeline} from "./video-object-appearance-timeline.js";
 import {attachStudioIcon} from "./studio-icons.js";
 import {timelineIntervalLookup} from "./timeline-intervals.js";
-import {mountTimelineWaveform, waveformWindows} from "./timeline-waveform.js";
+import {waveformWindows} from "./timeline-waveform.js";
+import {mountTimelineSpectrogram, spectrogramWindows} from "./timeline-spectrogram.js";
 import {depthPairLabels} from "./video-frame-details.js";
 export {timelineIntervalLookup} from "./timeline-intervals.js";
 
@@ -348,7 +349,9 @@ export function buildTimeline(data, evidence, gazes = new Map()) {
     Number.isInteger(id) && id > 0 && (!faces[id] || faces[id].basis === "visible-only"));
   result.push(...unboundExpressionGroups([...expressions, ...motion.unbound], media?.facePhotos, unboundFaces), ...extras.filter(lane => lane.kind !== "shots"),
     ...audioLanes(data.audioLayers, duration), ...objectLanes(data, duration));
-  return {duration, lanes: result, waveform: waveformWindows(data)};
+  const spectrogram = spectrogramWindows(data);
+  const legacyAudio = !spectrogram.length && waveformWindows(data).length > 0;
+  return {duration, lanes: result, spectrogram, legacyAudio};
 }
 
 function image(jpeg) {
@@ -1107,7 +1110,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   let ruler;
   let head;
   let needle;
-  let paintWaveform;
+  let paintSpectrogram;
 
   const scale = () => fitMode ? fittedScale : zoomScale;
   const playable = () => !video.hidden && video.readyState > 0;
@@ -1137,7 +1140,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     const left = `${labelWidth + lead + (fitMode ? position * scale() : offset)}px`;
     if (needle.style.left !== left) needle.style.left = left;
     centerVisibleMarkers(offset);
-    if (!uiOnly) paintWaveform?.(offset, trackWidth, lead, scale());
+    if (!uiOnly) paintSpectrogram?.(offset, trackWidth, lead, scale());
   }
 
   /** Move the cursor and update just the clips entering or leaving the playhead. */
@@ -1299,15 +1302,22 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     ruler.addEventListener("click", event => {
       drive((event.clientX - ruler.getBoundingClientRect().left - lead) / scale());
     });
-    const waveformAfter = model.lanes.some(lane => lane.kind === "depth") ? "depth" : "shots";
-    let waveformBand;
-    paintWaveform = undefined;
-    if (model.waveform.length) {
-      waveformBand = row("waveform", uiText("Сигнал"));
-      appendTrackHelp(waveformBand.label, uiText("Что означает сигнал"), "media-waveform-help");
-      waveformBand.track.setAttribute("role", "img");
-      waveformBand.track.setAttribute("aria-label", uiText("Измеренные пики звука"));
-      paintWaveform = mountTimelineWaveform(waveformBand.track, model.waveform);
+    const spectrogramAfter = model.lanes.some(lane => lane.kind === "depth") ? "depth" : "shots";
+    let spectrogramBand;
+    paintSpectrogram = undefined;
+    if (model.spectrogram.length || model.legacyAudio) {
+      spectrogramBand = row("spectrogram", uiText("Спектрограмма"));
+      appendTrackHelp(spectrogramBand.label, uiText("Как читать спектрограмму"), "media-spectrogram-help");
+      if (model.spectrogram.length) {
+        spectrogramBand.track.setAttribute("role", "img");
+        spectrogramBand.track.setAttribute("aria-label", uiText("Спектрограмма звука по времени"));
+        paintSpectrogram = mountTimelineSpectrogram(spectrogramBand.track, model.spectrogram);
+      } else {
+        const empty = document.createElement("span");
+        empty.className = "editor-spectrogram-empty";
+        empty.textContent = uiText("Повторите анализ звука, чтобы построить спектрограмму");
+        spectrogramBand.track.append(empty);
+      }
     }
     const withGaze = new Set(model.lanes.filter(lane => lane.kind === "gaze").map(lane => lane.number));
     const expressionIds = new Map();
@@ -1327,7 +1337,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     }
     for (const lane of model.lanes) {
       const band = row(lane.kind);
-      if (waveformBand && lane.kind === waveformAfter) band.band.after(waveformBand.band);
+      if (spectrogramBand && lane.kind === spectrogramAfter) band.band.after(spectrogramBand.band);
       const group = trackGroup(lane.kind);
       if (group) {
         band.band.id = `media-editor-lane-${lane.id}`;
@@ -1731,7 +1741,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
       const interaction = preserveInteraction ? timelineInteraction() : null;
       if (!interaction) objectPreview.clear();
       const model = data && buildTimeline(data, evidence, gazes);
-      if (!model || !model.lanes.length && !model.waveform.length) {
+      if (!model || !model.lanes.length && !model.spectrogram.length && !model.legacyAudio) {
         objectPreview.clear();
         root.hidden = true;
         showGaze = true;
@@ -1760,7 +1770,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
         scrollSeek = animation = 0;
         sheet.replaceChildren();
         clips = [];
-        paintWaveform = undefined;
+        paintSpectrogram = undefined;
         clipsAt = timelineIntervalLookup([]);
         markersAt = timelineIntervalLookup([]);
         edgeMarkers.clear();

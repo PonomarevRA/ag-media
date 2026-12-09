@@ -66,6 +66,15 @@ export function objectAppearance(appearance, paletteOverride, timecode, profile)
       evidence.textContent = uiText`Подтверждённые связи между появлениями: ${links.length}`;
       content.append(evidence);
     }
+    const alignment = profile.objectGallery.edgeComparisons?.[0];
+    if (alignment && Number.isFinite(alignment.agreement) && Number.isInteger(alignment.sharedCells)) {
+      const detail = document.createElement("p");
+      detail.textContent = uiText`Грани после совмещения · ${timecode(alignment.fromTimeMs)} → ${timecode(alignment.toTimeMs)} · ${alignment.sharedCells} ячеек · сходство ${coefficient.format(alignment.agreement)}`;
+      if (Number.isFinite(alignment.rotationDeg)) {
+        detail.textContent += uiText` · поворот в изображении ${number.format(alignment.rotationDeg)}°`;
+      }
+      content.append(detail);
+    }
   }
   return content;
 }

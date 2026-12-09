@@ -16,6 +16,7 @@ import wave
 from voice_studio.core.analysis_stages import stage
 from voice_studio.audio.speech_intonation import measure_intonation
 from voice_studio.audio.timeline_envelope import measure_envelope
+from voice_studio.audio.timeline_spectrogram import measure_spectrogram
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.audio.zipformer_audio import BASIS as ZIPFORMER_BASIS, classify_zipformer
 
@@ -156,19 +157,21 @@ def sound_spans(rows, duration_ms, basis=APPLE_BASIS):
 
 
 def analyze_audio_scene(wav, cues, offset_ms, overlaps, emit, classifier="auto"):
-    """Reuse decoded PCM for both layers and translate the sound timestamps to media time."""
+    """Reuse decoded PCM for audio evidence and translate timestamps to media time."""
     backend = select_sound_classifier(classifier)
     tag = classify if backend == "apple" else classify_zipformer
     with stage(emit, "audio-layers") as progress:
         try:
             with wave.open(str(wav)) as audio:
-                duration_ms = audio.getnframes() * 1000 // audio.getframerate()
+                sample_rate = audio.getframerate()
+                duration_ms = audio.getnframes() * 1000 // sample_rate
                 envelope = measure_envelope(audio, offset_ms)
             pitch = measure_intonation(wav, cues, offset_ms, overlaps)
         except (OSError, EOFError, wave.Error):
             progress["state"] = "failed"
             return {"audioLayers": [], "soundAnalysisStatus": "failed", "soundClassifier": backend}
         rows, status = tag(wav, duration_ms)
+        spectrogram = measure_spectrogram(wav, offset_ms, duration_ms, sample_rate)
         sounds = sound_spans(rows, duration_ms, SOUND_BASES[backend])
         if status == "failed":
             progress["state"] = "failed"
@@ -179,7 +182,8 @@ def analyze_audio_scene(wav, cues, offset_ms, overlaps, emit, classifier="auto")
             sound["endMs"] += offset_ms
         return {"audioLayers": sorted([*sounds, *pitch], key=lambda row: (row["startMs"], row["kind"])),
                 "soundAnalysisStatus": status, "soundClassifier": backend,
-                **({"audioEnvelope": envelope} if envelope is not None else {})}
+                **({"audioEnvelope": envelope} if envelope is not None else {}),
+                **({"audioSpectrogram": spectrogram} if spectrogram is not None else {})}
 
 
 def clean_audio_layers(rows, duration_ms):

@@ -28,7 +28,7 @@ def lane_segments(mask):
     sides = ([], [])
     if lines is None:
         return sides
-    for x1, y1, x2, y2 in lines[:160, 0]:
+    for x1, y1, x2, y2 in lines.reshape(-1, 4)[:160]:
         if abs(y2 - y1) < .055 * height:
             continue
         slope = (x2 - x1) / (y2 - y1)

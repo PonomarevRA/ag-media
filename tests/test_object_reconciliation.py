@@ -114,17 +114,28 @@ class PartMeasurementTests(TestCase):
         return image
 
     def test_real_descriptor_rotation_and_partial_occlusion(self):
+        from voice_studio.vision.frame_texture_grid import TextureGridScratch
+
         image = self.texture()
+        for x in range(45, 290, 17):
+            cv2.line(image, (x, 40), (x, 290), (90, 130, 140), 2)
         rotation = cv2.getRotationMatrix2D((160, 160), 24, .93)
         changed = cv2.warpAffine(image, rotation, (320, 320))
         changed[:80, :150] = 0
         detector = cv2.ORB_create(nfeatures=512, edgeThreshold=12, fastThreshold=12)
-        first = crop_features(image, [0, 0, 1, 1], detector)
-        second = crop_features(changed, [0, 0, 1, 1], detector)
+        scratch = TextureGridScratch()
+        first = crop_features(image, [0, 0, 1, 1], detector, edge_scratch=scratch)
+        second = crop_features(changed, [0, 0, 1, 1], detector, edge_scratch=scratch)
         result = compare_parts(first, second)
         self.assertIsNotNone(result)
         self.assertGreaterEqual(result['inliers'], 8)
         self.assertGreaterEqual(result['sourceCoverage'], .12)
+        alignment = result["edgeAlignment"]
+        self.assertGreaterEqual(alignment["sharedCells"], 4)
+        self.assertGreater(alignment["agreement"], .96)
+        self.assertAlmostEqual(alignment["rotationDeg"], -24, delta=2)
+        self.assertIs(type(alignment["agreement"]), float)
+        self.assertTrue(all(type(axis["coherence"]) is float for axis in first[3]["axes"]))
         self.assertEqual(compare_parts(first, second), result)
 
     def test_unrelated_and_uniform_views_have_no_evidence(self):
@@ -134,6 +145,35 @@ class PartMeasurementTests(TestCase):
         self.assertIsNone(compare_parts(crop_features(image, [0, 0, 1, 1], detector),
                                        crop_features(other, [0, 0, 1, 1], detector)))
         self.assertIsNone(crop_features(np.zeros_like(image), [0, 0, 1, 1], detector))
+
+    def test_crop_edges_agree_after_rotation_and_reject_missing_shared_cells(self):
+        """Transport axes in crop coordinates and count only visible shared cells."""
+        from voice_studio.vision.object_edge_profile import compare_edges
+
+        def profile(angle, cells):
+            return {"axes": [{"cell": cell, "angleDeg": angle, "strength": .25, "coherence": 1.}
+                             for cell in cells]}
+
+        first = profile(0, range(16))
+        second = profile(-90, range(16))
+        turn = np.array([[0, -1, 100], [1, 0, 0], [0, 0, 1]])
+        result = compare_edges(first, second, (100, 100), (100, 100), turn)
+        self.assertEqual(result, {"basis": "projected-texture-axes", "sharedCells": 16,
+                                  "agreement": 1., "rotationDeg": 90.})
+        unaligned = compare_edges(first, second, (100, 100), (100, 100), np.eye(3))
+        self.assertEqual(unaligned["agreement"], 0.)
+        self.assertIsNone(unaligned["rotationDeg"])
+        self.assertIsNone(compare_edges(first, profile(-90, [0, 1]), (100, 100), (100, 100), turn))
+
+    def test_crop_texture_ignores_stripes_outside_the_interior(self):
+        """Mask the gradient calculation so background texture cannot describe a flat object."""
+        from voice_studio.vision.object_edge_profile import describe_edges
+
+        gray = np.broadcast_to((np.arange(320) % 12 < 6) * 255, (320, 320)).astype(np.uint8)
+        interior = np.zeros(gray.shape, np.uint8)
+        cv2.ellipse(interior, (160, 160), (144, 144), 0, 0, 360, 255, -1)
+        gray[interior > 0] = 127
+        self.assertIsNone(describe_edges(gray, interior))
 
     def test_missing_source_is_explicit_and_preserves_input(self):
         report = {'sceneEvidence': {'frames': []}}
@@ -247,11 +287,14 @@ class GraphProjectionTests(TestCase):
     def test_parts_across_cut_keep_tracks_and_publish_real_gallery(self):
         """Optional measured matches cross cuts without changing default raw tracking."""
         from voice_studio.graph.media_graph_model import build_graph, object_layers
-        first = {'label': 'car', 'box': [.1, .1, .6, .5], 'score': .8}
+        axes = {"columns": 4, "rows": 4, "axes": [{"cell": 0, "angleDeg": 4., "strength": .2, "coherence": .8}]}
+        alignment = {"basis": "projected-texture-axes", "sharedCells": 9, "agreement": .93, "rotationDeg": -22.}
+        first = {'label': 'car', 'box': [.1, .1, .6, .5], 'score': .8, 'objectEdgeProfile': axes}
         second = {'label': 'car', 'box': [.2, .2, .5, .4], 'score': .8,
                   'objectPartMatches': [{'timeMs': 100, 'label': 'car', 'box': first['box'],
                      'basis': 'orb-local-parts', 'inliers': 24, 'inlierFraction': .9,
-                     'sourceCoverage': .3, 'targetCoverage': .3, 'sourceCells': 5, 'targetCells': 5}]}
+                     'sourceCoverage': .3, 'targetCoverage': .3, 'sourceCells': 5, 'targetCells': 5,
+                     'edgeAlignment': alignment}]}
         report = {'durationMs': 5000, 'videoEvidence': {'editorTimeline': {'shots': [
             {'startMs': 0}, {'startMs': 2000}]}}, 'sceneEvidence': {'frames': [
             {'timeMs': 100, 'objects': [first]}, {'timeMs': 3100, 'objects': [second]}]}}
@@ -263,12 +306,41 @@ class GraphProjectionTests(TestCase):
         profile, = pilot['objectProfiles']
         self.assertEqual(profile['shotIds'], ['shot:0', 'shot:2000'])
         self.assertEqual([row['timeMs'] for row in profile['objectGallery']['views']], [100, 3100])
+        self.assertEqual(profile['objectGallery']['views'][0]['edgeProfile'], axes)
+        self.assertEqual(profile['objectGallery']['edgeComparisons'],
+                         [{'fromTimeMs': 100, 'toTimeMs': 3100, **alignment}])
         self.assertEqual([row['id'] for row in baseline['objectTimeline']],
                          [row['id'] for row in pilot['objectTimeline']])
         self.assertEqual(pilot, object_layers(report))
         graph = build_graph(report, kind='video', duration_ms=5000, object_reconciliation=True)
         self.assertEqual(sum(node['kind'] == 'object_profile' for node in graph['nodes']), 1)
         self.assertEqual(sum(node['kind'] == 'object_observation' for node in graph['nodes']), 2)
+
+    def test_composite_vehicle_box_remains_raw_but_has_no_track_at_24267(self):
+        """Suppress the isolated duplicate from the red-convertible fixture."""
+        from voice_studio.graph.media_graph_model import object_layers
+
+        def measured(box, score):
+            """Represent one NanoDet proposal on the source clock."""
+            return {"label": "truck", "box": box, "score": score}
+
+        combined = measured([.182, .2748, .7869, .632], .615)
+        frames = [
+            {"timeMs": 23967, "objects": [measured([.3359, .2434, .6611, .5071], .6),
+                                          measured([.0033, .3458, .7705, .5449], .572)]},
+            {"timeMs": 24267, "objects": [combined]},
+            {"timeMs": 24533, "objects": [measured([.0034, .3645, .7542, .5332], .664),
+                                          measured([.4412, .2613, .5588, .5556], .476)]},
+        ]
+        raw = {"durationMs": 26000, "sceneEvidence": {"status": "ok", "frames": frames, "shotStartsMs": [21867]}}
+        layers = object_layers(raw)
+        scene = layers["sceneEvidence"]
+        self.assertEqual(scene["frames"][1]["objects"], [combined])
+        self.assertEqual(scene["ambiguousVehicleBoxes"],
+                         [{"timeMs": 24267, "label": "truck", "box": combined["box"], "sourceIndex": 0}])
+        self.assertEqual(len(layers["objectTimeline"]), 2)
+        self.assertFalse(any(sample[0] == 24267 for track in layers["objectTimeline"] for sample in track["boxSamples"]))
+        self.assertNotIn("ambiguousVehicleBoxes", raw["sceneEvidence"])
 
     def test_existing_baseline_chain_preserved_but_explicit_color_conflict_vetoes(self):
         """The pilot extends legacy behavior without silently undoing its safe identities."""

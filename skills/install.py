@@ -21,7 +21,7 @@ CLIENTS = {
     "claude": Path(".claude/skills"),
     "cursor": Path(".cursor/skills"),
 }
-SCENARIOS = ("setup", "interval-review", "ui-review", "dialogue-audit")
+SCENARIOS = ("setup", "interval-review", "ui-review", "dialogue-audit", "speaker-evidence", "track-review")
 
 
 def safe_path(project, path):

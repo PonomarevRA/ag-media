@@ -30,6 +30,10 @@ PROFILES = {
     "screen_analyze_batch": (("picture", "ui"), "batch multiple images screenshots OCR QR пакет изображений анализ"),
     "screen_compare": (("picture", "ui"), "compare images screenshots pixel OCR QR changes сравнить изображения отличия"),
     "video_sync_estimate": (("picture", "sound"), "sync align multicamera video audio offset синхронизация видео две камеры сдвиг"),
+    "media_track_character": (("picture",), "track character animation anime cartoon seed box трекинг аниме мультфильм персонаж рамка"),
+    "media_compare_character_tracks": (("picture", "face"), "compare tracked character boxes ReID A/B simultaneous frame сравнение треков персонажей кадр"),
+    "media_compare_face_tracks": (("face", "picture"), "compare face track views SFace YuNet duplicate different face сравнение лиц дубль профиля"),
+    "media_speaker_evidence": (("sound", "face", "graph"), "speaker coverage lip activity missing faces audio turns кто говорит лицо активность покрытие"),
     "video_background_prepare": (("picture",), "clean plate foreground removal mask inpaint scene очистка фона маска план"),
     "audio_separate": (("sound",), "stems dialogue music effects разделение дорожки реплики музыка звуки шумодав"),
     "audio_denoise": (("sound",), "cleanup noise rnnoise шумодав шумоподавление чистка"),
@@ -89,6 +93,10 @@ def tool_scope(name):
             return scope
     if name in {"media_catalog", "browser_ml_capabilities"}:
         return "runtime"
+    if name in {"media_track_character", "media_compare_character_tracks", "media_compare_face_tracks"}:
+        return "source-video"
+    if name == "media_speaker_evidence":
+        return "source-media"
     if name.startswith(("media_transcribe", "speaker_")):
         return "source-media"
     return "unknown"

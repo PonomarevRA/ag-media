@@ -39,6 +39,26 @@ function renderMoodbook(region, container, shots, video, openShot) {
     container.append(card);
   }
 }
+/** Build display frames while retaining the original detector observations in the report. */
+export function visibleSceneFrames(evidence) {
+  const frames = evidence?.frames ?? [];
+  const exclusions = evidence?.ambiguousVehicleBoxes ?? [];
+  if (!Array.isArray(exclusions) || !exclusions.length) return frames;
+  const byTime = new Map();
+  for (const row of exclusions) {
+    if (!Number.isInteger(row?.timeMs) || !Number.isInteger(row.sourceIndex) || row.sourceIndex < 0) continue;
+    if (!byTime.has(row.timeMs)) byTime.set(row.timeMs, []);
+    byTime.get(row.timeMs).push(row);
+  }
+  return frames.map(frame => {
+    const excluded = byTime.get(frame.timeMs);
+    if (!excluded) return frame;
+    const objects = (frame.objects ?? []).filter((object, index) => !excluded.some(row =>
+      row.sourceIndex === index && row.label === object.label));
+    return {...frame, objects};
+  });
+}
+
 /** Show text and objects for the selected sampled frame and seek the player on demand. */
 export function mountVideoScene(find, video, overlay, openShot) {
   const region = find("media-scene-result");
@@ -83,11 +103,12 @@ export function mountVideoScene(find, video, overlay, openShot) {
 
   return {
     setData(evidence) {
+      const visible = visibleSceneFrames(evidence);
       overlay.setSceneFrame(null);
-      overlay.setSceneData(evidence);
+      overlay.setSceneData(visible === evidence?.frames ? evidence : evidence && {...evidence, frames: visible});
       region.hidden = !evidence || evidence.status === "no-video";
       renderMoodbook(moodbook, moodbookShots, evidence?.moodbook, video, openShot);
-      frames = (evidence?.frames ?? []).filter(frame => frame.text.length || frame.objects.length ||
+      frames = visible.filter(frame => frame.text.length || frame.objects.length ||
         frame.interfaces?.some(panel => panel?.panelType));
       select.replaceChildren();
       for (const [index, frame] of frames.entries()) {

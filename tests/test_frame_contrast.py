@@ -28,6 +28,55 @@ class FrameContrastTests(unittest.TestCase):
         measure_contrast_grid(gray, [0, 0, 1, 1], bgr=np.zeros_like(frame), scratch=scratch)
         self.assertEqual(cell["children"][0]["rgb"], [120, 0, 0])
 
+    def test_fine_rgb_cells_follow_coherent_color_edges_under_the_frame_budget(self):
+        """Refine equal-luminance edges in both directions, including an off-center edge."""
+        import cv2
+        import numpy as np
+
+        from voice_studio.vision.frame_contrast import ContrastScratch, measure_contrast_grid
+
+        scratch = ContrastScratch()
+        for axis, edge_offset, expected in ((0, 8, "horizontal"), (1, 12, "vertical")):
+            with self.subTest(axis=expected):
+                frame = np.full((128, 128, 3), (0, 0, 120), np.uint8)
+                frame.swapaxes(0, axis)[edge_offset:] = (0, 61, 0)
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                grid = measure_contrast_grid(gray, [0, 0, 1, 1], bgr=frame, scratch=scratch)
+                refined = [child for parent in grid["cells"] for child in parent.get("children", [])
+                           if "colorBoundary" in child]
+                self.assertEqual(len(refined), 4)
+                self.assertEqual(refined[0], grid["cells"][0]["children"][0])
+                for child in refined:
+                    boundary = child["colorBoundary"]
+                    self.assertEqual(boundary["axis"], expected)
+                    self.assertEqual(boundary["lumaDelta"], 0)
+                    self.assertGreater(boundary["chromaDelta"], 12)
+                    self.assertEqual(len(child["children"]), 4)
+                    self.assertEqual(child["children"][0]["rgb"], [120, 0, 0])
+                    self.assertNotEqual(child["children"][3]["rgb"], child["children"][0]["rgb"])
+
+    def test_brightness_edges_and_smooth_or_isolated_color_do_not_get_fine_cells(self):
+        """Keep fine sampling off for bright edges, gradual color drift and tiny spots."""
+        import cv2
+        import numpy as np
+
+        from voice_studio.vision.frame_contrast import ContrastScratch, measure_contrast_grid
+
+        scratch = ContrastScratch()
+        bright_edge = np.full((128, 128, 3), (0, 0, 120), np.uint8)
+        bright_edge[:, 8:] = (0, 220, 0)
+        ramp = np.zeros_like(bright_edge)
+        ramp[:, :, 2] = np.linspace(255, 0, 128).round().astype(np.uint8)
+        ramp[:, :, 1] = np.linspace(0, 130, 128).round().astype(np.uint8)
+        spot = np.full_like(bright_edge, (0, 0, 120))
+        spot[:4, 8:12] = (0, 61, 0)
+        for name, frame in (("bright edge", bright_edge), ("ramp", ramp), ("spot", spot)):
+            with self.subTest(case=name):
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                grid = measure_contrast_grid(gray, [0, 0, 1, 1], bgr=frame, scratch=scratch)
+                self.assertFalse(any("children" in child for parent in grid["cells"]
+                                     for child in parent.get("children", [])))
+
     def test_worker_scratch_keeps_exact_percentiles_and_previous_results(self):
         """Preallocated buffers stay in place and do not alias any returned grid."""
         import cv2

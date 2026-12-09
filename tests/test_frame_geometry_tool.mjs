@@ -210,3 +210,20 @@ test("contrast shares bounded RGB subcells and prunes malformed color evidence",
   const {items} = await tool.execute({kind: "contrast"});
   assert.deepEqual(items[0].contrastGrid.cells.slice(0, 2), [{...cell, ...color, children}, {...cell, ...color}]);
 });
+
+test("contrast shares up to four qualified fine splits and strips deeper input", async () => {
+  const cell = {lumaP10: 12, lumaP50: 24, lumaP90: 42, shadowClip: .11, highlightClip: 0, detail: .2};
+  const color = {rgb: [42, 24, 10], rgbSpread: [11, 21, 12]};
+  const colorBoundary = {axis: "horizontal", lumaDelta: 10, chromaDelta: 12};
+  const children = Array(4).fill(color);
+  const fine = {...color, colorBoundary, children: children.map(child => ({...child, children}))};
+  const bright = {...fine, colorBoundary: {...colorBoundary, lumaDelta: 11}};
+  const cells = [{...cell, ...color, children: [bright, fine, fine, fine]},
+    {...cell, ...color, children: [fine, fine, fine, fine]}, ...Array(14).fill(cell)];
+  const contrastGrid = {columns: 4, rows: 4, bounds: [0, 0, 1, 1], cells};
+  const {tool} = connectedFixture({frameGeometry: {status: "ok", samples: [{timeMs: 200, contrastGrid}]}});
+  const {items} = await tool.execute({kind: "contrast"});
+  const fineResult = {...color, colorBoundary, children};
+  const actual = items[0].contrastGrid.cells.slice(0, 2).map(parent => parent.children);
+  assert.deepEqual(actual, [[color, fineResult, fineResult, fineResult], [fineResult, color, color, color]]);
+});

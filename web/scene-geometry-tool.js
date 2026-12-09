@@ -202,13 +202,21 @@ export function contrastGrid(row) {
         || [cell.shadowClip, cell.highlightClip, cell.detail].some(value => value < 0 || value > 1)) return null;
   }
   let splitCells = 0;
+  let fineSplits = 0;
   for (const [index, raw] of grid.cells.entries()) {
     const color = contrastColor(raw);
     if (!color) continue;
     Object.assign(cells[index], color);
     if (splitCells < 8 && Array.isArray(raw.children) && raw.children.length === 4) {
-      const children = raw.children.map(contrastColor);
+      const children = Array.from(raw.children, contrastColor);
       if (children.every(Boolean)) {
+        for (const [part, child] of raw.children.entries()) {
+          if (fineSplits >= 4) break;
+          const refined = contrastRefinement(child);
+          if (!refined) continue;
+          Object.assign(children[part], refined);
+          fineSplits++;
+        }
         cells[index].children = children;
         splitCells += 1;
       }
@@ -223,6 +231,18 @@ function contrastColor(cell) {
     cell[key].every(value => Number.isFinite(value) && value >= 0 && value <= 255);
   if (!channels("rgb") || !channels("rgbSpread")) return null;
   return {rgb: cell.rgb.map(compact), rgbSpread: cell.rgbSpread.map(compact)};
+}
+
+/** Read one optional level of chroma boundaries and never traverse deeper report input. */
+function contrastRefinement(cell) {
+  const boundary = cell.colorBoundary;
+  if (!["vertical", "horizontal"].includes(boundary?.axis) ||
+      !Array.isArray(cell.children) || cell.children.length !== 4) return null;
+  const {lumaDelta, chromaDelta} = numbers(boundary, ["lumaDelta", "chromaDelta"]);
+  if (lumaDelta === null || lumaDelta < 0 || lumaDelta > 10 ||
+      chromaDelta === null || chromaDelta < 12 || chromaDelta > 361) return null;
+  const children = Array.from(cell.children, contrastColor);
+  return children.every(Boolean) ? {children, colorBoundary: {axis: boundary.axis, lumaDelta, chromaDelta}} : null;
 }
 
 /** Include only measured contrast data for this separate tool view. */

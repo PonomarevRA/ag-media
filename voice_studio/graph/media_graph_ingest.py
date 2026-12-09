@@ -17,6 +17,7 @@ import wave
 from voice_studio.core.analysis_stages import ignore_progress, stage
 from voice_studio.audio.audio_scene import analyze_audio_scene, clean_audio_layers
 from voice_studio.audio.timeline_envelope import ENVELOPE_VERSION
+from voice_studio.audio.timeline_spectrogram import SPECTROGRAM_VERSION
 from voice_studio.audio.dialogue_pauses import measure_dialogue_pauses, shift_dialogue_pauses
 from voice_studio.synthesis.engines import ffmpeg
 from voice_studio.vision.facial_expressions import finalize_expressions
@@ -841,7 +842,8 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                     return run_batch_stage(analyze_audio_scene, wav, local["segments"], offset,
                                            local.get("speechOverlaps", []), emit, audio_classifier)
 
-                layers = cache.run("audio", {"classifier": audio_classifier, "envelope": ENVELOPE_VERSION}, speech, measure_audio,
+                layers = cache.run("audio", {"classifier": audio_classifier, "envelope": ENVELOPE_VERSION,
+                                             "spectrogram": SPECTROGRAM_VERSION}, speech, measure_audio,
                                    lambda value: value.get("soundAnalysisStatus") in ("done", "too-short"),
                                    emit=emit, fallback={"audioLayers": []})
                 audio_rows = clean_audio_layers(layers["audioLayers"], audio_end - start)
@@ -849,11 +851,16 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                     result["audioLayers"].append({**row, "startMs": row["startMs"] + start,
                                                   "endMs": row["endMs"] + start})
                 if envelope := layers.get("audioEnvelope"):
-                    result.setdefault("audioEnvelopes", []).append(
-                        {**envelope, "startMs": start + envelope["startMs"]})
-                if preview is not None and (audio_rows or envelope):
-                    if "audioEnvelopes" in result:
-                        preview["audioEnvelopes"] = result["audioEnvelopes"]
+                    envelopes = result.setdefault("audioEnvelopes", [])
+                    envelopes.append({**envelope, "startMs": start + envelope["startMs"]})
+                    if preview is not None:
+                        preview["audioEnvelopes"] = envelopes
+                if spectrogram := layers.get("audioSpectrogram"):
+                    spectrograms = result.setdefault("audioSpectrograms", [])
+                    spectrograms.append({**spectrogram, "startMs": start + spectrogram["startMs"]})
+                    if preview is not None:
+                        preview["audioSpectrograms"] = spectrograms
+                if preview is not None and (audio_rows or envelope or spectrogram):
                     publish("audio", preview)
             evidence = {}
             if is_video:

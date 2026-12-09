@@ -31,9 +31,14 @@ export function imageItems(report) {
       if (!box) continue;
       const score = typeof row.score === "number" && Number.isFinite(row.score) && row.score >= 0 && row.score <= 1
         ? row.score : null;
-      items.push({id: `${layer}-${items.length}`, layer, box, score,
+      const item = {id: `${layer}-${items.length}`, layer, box, score,
         label: layer === "qr" ? String(row.text ?? "") : String(row.label || row.text || row.role || "").slice(0, 400),
-        role: row.role || ""});
+        role: row.role || ""};
+      if (item.role === "repeated_tile") {
+        item.label = String(row.text || "").slice(0, 12);
+        item.marks = Array.isArray(row.marks) ? row.marks.slice(0, 3).map(mark => imageBox(mark?.box)).filter(Boolean) : [];
+      }
+      items.push(item);
     }
   }
   return items;

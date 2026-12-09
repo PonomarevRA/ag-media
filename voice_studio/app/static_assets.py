@@ -65,6 +65,7 @@ STATIC = {
     "/video-reference-comparison.js": ("video-reference-comparison.js", "text/javascript; charset=utf-8"),
     "/timeline-intervals.js": ("timeline-intervals.js", "text/javascript; charset=utf-8"),
     "/timeline-waveform.js": ("timeline-waveform.js", "text/javascript; charset=utf-8"),
+    "/timeline-spectrogram.js": ("timeline-spectrogram.js", "text/javascript; charset=utf-8"),
     "/video-frame-details.js": ("video-frame-details.js", "text/javascript; charset=utf-8"),
     "/video-overlay.js": ("video-overlay.js", "text/javascript; charset=utf-8"),
     "/video-dub.js": ("video-dub.js", "text/javascript; charset=utf-8"),

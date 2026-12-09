@@ -4,11 +4,11 @@
 def ocr_coverage(statuses, *, has_lines=False):
     """Prefer each group's final fallback, then preserve incomplete but useful observations as partial."""
     groups = []
-    for prefix in ("", "controls-"):
+    for prefix in ("", "controls-", "tiles-"):
         apple = statuses.get(prefix + "apple-vision")
         fallback = statuses.get(prefix + "tesseract")
         if prefix and apple is None and fallback is None:
-            continue  # No control-label crops were requested.
+            continue  # This optional group did not submit any OCR crops.
         final = fallback if fallback is not None else apple
         if final == "ok":
             groups.append("ok")

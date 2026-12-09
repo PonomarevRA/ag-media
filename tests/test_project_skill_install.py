@@ -44,6 +44,9 @@ class ProjectSkillInstallTests(unittest.TestCase):
             skills = self.project / client / "skills"
             self.assertTrue((skills / "agent-memory/references/ag-media-analysis.md").is_file())
             self.assertTrue((skills / "ag-media-interval-review/SKILL.md").is_file())
+            for name in ("ag-media-speaker-evidence", "ag-media-track-review"):
+                entry = Path(name) / "SKILL.md"
+                self.assertEqual((skills / entry).read_bytes(), (REPOSITORY / "skills" / entry).read_bytes())
         local = self.project / ".ag-media-memory"
         subprocess.run(("git", "init", "-q", str(self.project)), check=True)
         subprocess.run(("git", "check-ignore", "--quiet", ".ag-media-memory/registry.a2a.yaml"),

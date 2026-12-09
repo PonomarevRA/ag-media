@@ -1,12 +1,20 @@
 """Expose independently queued dialogue checks and vector-free voice profiles to agents."""
 
 from pathlib import Path
-from voice_studio.core.mcp_lanes import AsyncWorkLane
-
-from voice_studio.app.dialogue_audit_service import audit_media, read_report
-from voice_studio.mcp.media_graph_mcp import GraphBuildQueue
-from voice_studio.speech.voice_profile_public import public_voice_profile, public_voice_evidence
 import re
+from time import monotonic
+from typing import Annotated
+
+from mcp.types import ToolAnnotations
+from pydantic import Field
+
+from voice_studio.app.dialogue_audit_service import audit_media, identify_source, read_report, validate_bindings
+from voice_studio.core.mcp_lanes import AsyncWorkLane
+from voice_studio.mcp.media_graph_mcp import GraphBuildQueue
+from voice_studio.speech.visible_speaker_evidence import evidence_window, project_speaker_evidence
+from voice_studio.speech.voice_profile_public import public_voice_profile, public_voice_evidence
+
+StrictInteger = Annotated[int, Field(strict=True)]
 
 
 def register_dialogue_tools(mcp, studio_root):
@@ -35,6 +43,36 @@ def register_dialogue_tools(mcp, studio_root):
     def dialogue_audit_job(job_id: str) -> dict:
         """Read the separate dialogue audit job, artifact path and review-required ASR suggestions."""
         return queue.status(job_id)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @read_lane.offload
+    def media_speaker_evidence(file_path: str, analysis_path: str,
+                               start_ms: StrictInteger = 0, end_ms: StrictInteger | None = None,
+                               limit: StrictInteger = 50, offset: StrictInteger = 0) -> dict:
+        """Inspect saved speech, visual attribution and measured face coverage on one source clock.
+
+        Pass absolute paths to the original media and its SHA-256-bound Studio JSON report.
+        Reads up to 120 seconds starting at start_ms, with at most 100 cues per page.
+        Unknown frames, no-face frames and faces without a saved active marker have separate
+        counts. The report cannot distinguish unscored tracks from negative per-face scores.
+        A sampled active box is a candidate reference. No inference, identity merge or edit runs.
+        """
+        report = read_report(analysis_path)
+        start, end = evidence_window(report, start_ms, end_ms, limit, offset)
+        hashes = validate_bindings(report)
+        if not hashes:
+            raise ValueError("В отчёте отсутствует SHA-256 исходника.")
+        deadline = monotonic() + 30
+
+        def check():
+            """Keep source verification bounded even on a slow disk."""
+            if monotonic() >= deadline:
+                raise TimeoutError("Не удалось проверить исходник за 30 секунд.")
+
+        identity = identify_source(file_path, check)
+        if identity["sha256"] != hashes[0]:
+            raise ValueError("Отчёт относится к другому исходнику.")
+        return project_speaker_evidence(report, identity["sha256"], start, end, limit, offset)
 
     @mcp.tool()
     @read_lane.offload

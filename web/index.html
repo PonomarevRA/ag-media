@@ -383,7 +383,7 @@
                     </select>
                   </label>
                   <small class="muted" id="media-object-window">Поиск по всей длине видео. Не менее 10 кадров на план, если в нём столько кадров.</small>
-                  <label class="inline-check"><input id="media-object-reconciliation" type="checkbox"
+                  <label class="inline-check"><input id="media-object-reconciliation" type="checkbox" checked
                     aria-describedby="media-object-reconciliation-note"> Сверять повторные появления предметов</label>
                   <small id="media-object-reconciliation-note" class="muted">Дополнительный проход по исходным ракурсам. При недостаточных данных предметы остаются раздельными.</small>
                 </div>
@@ -826,9 +826,9 @@
         <strong>Относительная глубина</strong>
         <p>Чем больше значение, тем ближе объект в пределах этого кадра. Отметки показывают только измеренные кадры.</p>
       </div>
-      <div id="media-waveform-help" class="editor-track-help" popover role="tooltip">
-        <strong>Звуковая волна</strong>
-        <p>Высота столбиков показывает, насколько сильными были пики звука. Тонкая линия соответствует тихому участку или тишине. Пропуск означает, что участок не измерен.</p>
+      <div id="media-spectrogram-help" class="editor-track-help" popover role="tooltip">
+        <strong>Спектрограмма</strong>
+        <p>Время идёт слева направо, частоты растут снизу вверх. Нижним частотам отведено больше места, чтобы лучше видеть речь. Яркость показывает силу звука, пропуск — отсутствие замера.</p>
       </div>
       <section id="media-step-window" class="editor-object-window" role="dialog" aria-labelledby="media-step-title" hidden>
         <header class="editor-object-window-heading">

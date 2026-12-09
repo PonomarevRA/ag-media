@@ -971,8 +971,8 @@ export function mountMediaTranscript(request, currentLanguage) {
       if (sceneOption.checked) {
         query.scene = "1";
         query.object_sampling = objectSampling.value;
+        if (objectReconciliation.checked) query.object_reconciliation = "1";
       }
-      if (objectReconciliation.checked) query.object_reconciliation = "1";
     }
     return query;
   }

@@ -8,6 +8,11 @@ PREVIEW_SIDE = 320
 CELL_COUNT = GRID_SIDE ** 2
 COLOR_SIDE = GRID_SIDE * 4
 MAX_SPLIT_CELLS = 8
+FINE_COLOR_SIDE = COLOR_SIDE * 2
+MAX_FINE_SPLITS = 4
+MAX_BOUNDARY_LUMA_DELTA = 10
+MIN_BOUNDARY_CHROMA_DELTA = 12
+SUBGRID_SIDE = GRID_SIDE * 2
 
 
 def preview_size(gray):
@@ -33,6 +38,11 @@ class ContrastScratch:
         self.rgb_min = np.empty(self.rgb_mean.shape, np.uint8)
         self.rgb_max = np.empty_like(self.rgb_min)
         self.rgb_span = np.empty_like(self.rgb_min)
+        self.fine_color = np.empty((FINE_COLOR_SIDE, FINE_COLOR_SIDE, 3), np.uint8)
+        self.fine_lab = np.empty_like(self.fine_color)
+        self.fine_luma = np.empty(self.fine_color.shape[:2], np.uint8)
+        self.fine_cells = self.fine_color.reshape(SUBGRID_SIDE, 4, SUBGRID_SIDE, 4, 3)
+        self.fine_evidence = self.fine_lab.reshape(self.fine_cells.shape)
 
     def configure(self, size):
         """Rebind preview views when dimensions change and grow storage only as needed."""
@@ -107,8 +117,62 @@ def color_statistics(mean, spread):
             "rgbSpread": spread[::-1].tolist()}
 
 
+def color_children(cell):
+    """Summarize four equal parts of a sampled 4×4 color cell in row-major order."""
+    subcells = cell.reshape(2, 2, 2, 2, 3)
+    means = subcells.mean(axis=(1, 3)).reshape(4, 3)
+    spans = (subcells.max(axis=(1, 3)) - subcells.min(axis=(1, 3))).reshape(4, 3)
+    return [color_statistics(mean, span) for mean, span in zip(means, spans)]
+
+
+def color_boundary_evidence(tiles):
+    """Measure a left/right step supported by three of the four parallel samples."""
+    # Tile row, tile column, scan line, sample across the edge, channel.
+    delta = tiles[..., :2, :].mean(axis=-2, dtype=np.float32)
+    delta -= tiles[..., 2:, :].mean(axis=-2, dtype=np.float32)
+    average = delta.mean(axis=-2)
+    luma = np.abs(average[..., 0])
+    chroma = average[..., 1:]
+    strength_squared = np.einsum("...i,...i->...", chroma, chroma)
+    support = np.einsum("...ji,...i->...j", delta[..., 1:], chroma)
+    # Search adjacent pairs in case the boundary is offset from the middle of the cell.
+    steps = np.subtract(tiles[..., :-1, :], tiles[..., 1:, :], dtype=np.float32)
+    step_support = np.einsum("...jki,...i->...jk", steps[..., 1:], chroma)
+    minimum_support = .65 * strength_squared[..., None]
+    # Require a sharp step within one sample of the same offset on three parallel scan lines.
+    coherent = ((support >= minimum_support)[..., None] & (step_support >= minimum_support[..., None])
+                & (np.abs(delta[..., 0]) <= 18)[..., None] & (np.abs(steps[..., 0]) <= 22))
+    nearby = coherent[..., :-1] | coherent[..., 1:]
+    eligible = ((luma <= MAX_BOUNDARY_LUMA_DELTA)
+                & (strength_squared >= MIN_BOUNDARY_CHROMA_DELTA ** 2)
+                & np.any(np.count_nonzero(nearby, axis=-2) >= 3, axis=-1))
+    return luma, np.where(eligible, strength_squared, 0)
+
+
+def fine_color_boundaries(bgr, scratch):
+    """Rank up to four local chroma edges using a single bounded color preview."""
+    size = (FINE_COLOR_SIDE, FINE_COLOR_SIDE)
+    cv2.resize(bgr, size, dst=scratch.fine_color, interpolation=cv2.INTER_AREA)
+    cv2.cvtColor(scratch.fine_color, cv2.COLOR_BGR2LAB, dst=scratch.fine_lab)
+    cv2.cvtColor(scratch.fine_color, cv2.COLOR_BGR2GRAY, dst=scratch.fine_luma)
+    # Gate on the Studio's grayscale brightness and compare Lab a/b independently.
+    scratch.fine_lab[..., 0] = scratch.fine_luma
+    tiles = scratch.fine_evidence.transpose(0, 2, 1, 3, 4)
+    vertical_luma, vertical = color_boundary_evidence(tiles)
+    horizontal_luma, horizontal = color_boundary_evidence(tiles.swapaxes(2, 3))
+    scores = np.maximum(vertical, horizontal).ravel()
+    candidates = np.flatnonzero(scores)
+    for index in candidates[np.argsort(-scores[candidates], kind="stable")[:MAX_FINE_SPLITS]]:
+        row, col = divmod(int(index), SUBGRID_SIDE)
+        vertical_wins = vertical[row, col] >= horizontal[row, col]
+        luma = vertical_luma if vertical_wins else horizontal_luma
+        yield row, col, {"axis": "vertical" if vertical_wins else "horizontal",
+                         "lumaDelta": round(float(luma[row, col]), 1),
+                         "chromaDelta": round(float(np.sqrt(scores[index])), 1)}
+
+
 def color_cells(bgr, cells, scratch):
-    """Split the strongest local color transitions once, with four equal-size children."""
+    """Preserve coarse transitions and add one level at qualified color boundaries."""
     cv2.resize(bgr, (COLOR_SIDE, COLOR_SIDE), dst=scratch.color, interpolation=cv2.INTER_AREA)
     cv2.cvtColor(scratch.color, cv2.COLOR_BGR2LAB, dst=scratch.lab)
     scratch.color_tiles.mean(axis=(1, 3), dtype=np.float32, out=scratch.rgb_mean)
@@ -124,12 +188,19 @@ def color_cells(bgr, cells, scratch):
         row, col = divmod(index, GRID_SIDE)
         cell.update(color_statistics(scratch.rgb_mean[row, col], scratch.rgb_span[row, col]))
     candidates = np.flatnonzero(scores >= 11 ** 2)
-    for index in candidates[np.argsort(-scores[candidates], kind="stable")[:MAX_SPLIT_CELLS]]:
+    ranked = candidates[np.argsort(-scores[candidates], kind="stable")]
+    # Below this source size a 16×16 equivalent subdivision has too little support.
+    fine = list(fine_color_boundaries(bgr, scratch)) if min(bgr.shape[:2]) >= FINE_COLOR_SIDE else []
+    parents = dict.fromkeys((row // 2) * GRID_SIDE + col // 2 for row, col, _ in fine)
+    parents.update(dict.fromkeys(ranked[:MAX_SPLIT_CELLS]))
+    for index in list(parents)[:MAX_SPLIT_CELLS]:
         row, col = divmod(index, GRID_SIDE)
-        subcells = scratch.color_tiles[row, :, col, :].reshape(2, 2, 2, 2, 3)
-        means = subcells.mean(axis=(1, 3)).reshape(4, 3)
-        spans = (subcells.max(axis=(1, 3)) - subcells.min(axis=(1, 3))).reshape(4, 3)
-        cells[index]["children"] = [color_statistics(mean, span) for mean, span in zip(means, spans)]
+        cells[index]["children"] = color_children(scratch.color_tiles[row, :, col, :])
+    for row, col, boundary in fine:
+        parent = cells[(row // 2) * GRID_SIDE + col // 2]
+        child = parent["children"][(row % 2) * 2 + col % 2]
+        child["colorBoundary"] = boundary
+        child["children"] = color_children(scratch.fine_cells[row, :, col, :])
 
 
 def lab_distance_squared(delta):

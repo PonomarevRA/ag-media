@@ -29,6 +29,7 @@ class ImageAnalysisTests(TestCase):
             ({"apple-vision": "partial", "tesseract": "ok"}, "ok"),
             ({"apple-vision": "partial", "tesseract": "unavailable"}, "partial"),
             ({"apple-vision": "ok", "controls-tesseract": "unavailable"}, "partial"),
+            ({"apple-vision": "ok", "tiles-tesseract": "partial"}, "partial"),
             ({"tesseract": "unavailable"}, "unavailable"),
         ]
         for statuses, expected in cases:

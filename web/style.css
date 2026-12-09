@@ -1285,8 +1285,9 @@ button.editor-compact-action:is(:hover, :focus-visible) { color: var(--accent); 
 .editor-band:nth-child(even) { background: #201a15; }
 .editor-band-ruler { position: sticky; top: 0; z-index: 5; min-height: 2.15rem; background: #292019; }
 .editor-band-shots { min-height: 3.75rem; background: #221b16; }
-.editor-band-waveform, .editor-band-depth { min-height: 2.05rem; }
-:is(.editor-band-depth, .editor-band-waveform) .editor-label { gap: .1rem; flex-wrap: wrap; }
+.editor-band-depth { min-height: 2.05rem; }
+.editor-band-spectrogram { min-height: 3rem; }
+:is(.editor-band-depth, .editor-band-spectrogram) .editor-label { gap: .1rem; flex-wrap: wrap; }
 .editor-track-info { margin-inline-start: auto; }
 .frame-depth-status { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; }
 .frame-depth-status[hidden] { display: none; }
@@ -1307,6 +1308,17 @@ button.editor-compact-action:is(:hover, :focus-visible) { color: var(--accent); 
 }
 .editor-track-help p { margin-block: .35rem 0; }
 .editor-waveform { position: absolute; inset-block: 0; block-size: 100%; color: var(--editor-amber); pointer-events: none; }
+.editor-spectrogram { position: absolute; inset-block: 0; block-size: 100%; pointer-events: none; }
+.editor-spectrogram-empty {
+  display: block;
+  position: sticky;
+  left: var(--editor-head);
+  inline-size: fit-content;
+  max-inline-size: min(28rem, calc(100vw - var(--editor-head) - 2rem));
+  padding: .45rem .6rem;
+  color: var(--muted);
+  font-size: .78rem;
+}
 .editor-label {
   display: flex;
   align-items: center;

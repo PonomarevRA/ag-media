@@ -19,11 +19,11 @@ ROLES = {
     "ru": {"text_line": "Текст", "button_candidate": "Кнопка?", "field_candidate": "Поле ввода?",
            "icon_candidate": "Иконка?", "block_candidate": "Блок?", "window": "Окно",
            "list": "Список", "list_row": "Строка списка", "timeline_clip": "Клип", "object": "Предмет",
-           "qr_code": "QR-код"},
+           "qr_code": "QR-код", "repeated_tile": "Элемент ряда"},
     "en": {"text_line": "Text", "button_candidate": "Button?", "field_candidate": "Field?",
            "icon_candidate": "Icon?", "block_candidate": "Block?", "window": "Window",
            "list": "List", "list_row": "List row", "timeline_clip": "Clip", "object": "Object",
-           "qr_code": "QR code"},
+           "qr_code": "QR code", "repeated_tile": "Row item"},
 }
 
 

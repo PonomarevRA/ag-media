@@ -29,6 +29,8 @@ from voice_studio.mcp.voice_catalog import register_catalog
 from voice_studio.mod_api import register_mod_tools
 from voice_studio.mcp.screen_mcp import register_screen_tools
 from voice_studio.mcp.video_sync_mcp import register_video_sync
+from voice_studio.mcp.character_tracking_mcp import register_character_tracking
+from voice_studio.mcp.face_comparison_mcp import register_face_comparison
 from voice_studio.mcp.background_mcp import register_background
 from voice_studio.mcp.dialogue_audit_mcp import register_dialogue_tools
 from voice_studio.mcp.ui_bridge_mcp import register_ui_bridge_tools
@@ -192,6 +194,9 @@ def build_server(studio, *, studio_root=None, graph_root=None):
     resources.append(register_audio_tools(mcp, studio.output))
     register_screen_tools(mcp)
     resources.append(register_video_sync(mcp))
+    character_lane = register_character_tracking(mcp)
+    resources.append(character_lane)
+    register_face_comparison(mcp, character_lane)
     resources.append(register_background(mcp, studio.output))
     resources.extend(register_dialogue_tools(mcp, studio_root))
     register_catalog(mcp)

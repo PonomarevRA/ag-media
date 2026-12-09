@@ -15,24 +15,31 @@ export function prepareRgbGrid(sample) {
     if (!cell.rgb) continue;
     const x = left + (index % grid.columns) * cellWidth;
     const y = top + Math.floor(index / grid.columns) * cellHeight;
-    if (!cell.children) {
-      leaves.push(rgbLeaf(cell.rgb, x, y, cellWidth, cellHeight, false));
-      continue;
-    }
-    const halfWidth = cellWidth / 2;
-    const halfHeight = cellHeight / 2;
-    for (const [part, child] of cell.children.entries()) {
-      leaves.push(rgbLeaf(child.rgb, x + (part % 2) * halfWidth, y + Math.floor(part / 2) * halfHeight,
-                          halfWidth, halfHeight, true));
-    }
+    appendColorLeaves(leaves, cell, x, y, cellWidth, cellHeight, 0);
   }
   return leaves;
 }
 
-/** Store the normalized rectangle and its display values outside the paint loop. */
-function rgbLeaf(rgb, x, y, width, height, divided) {
-  return {x, y, width, height, divided, color: `rgb(${rgb.join(",")})`, label: rgb.map(Math.round).join(" / ")};
+/** Project only leaf cells of the bounded tree returned by contrastGrid. */
+function appendColorLeaves(leaves, cell, x, y, width, height, depth) {
+  if (!cell.children) {
+    leaves.push(rgbLeaf(cell.rgb, x, y, width, height, depth));
+    return;
+  }
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
+  for (const [part, child] of cell.children.entries()) {
+    appendColorLeaves(leaves, child, x + (part % 2) * halfWidth, y + Math.floor(part / 2) * halfHeight,
+                      halfWidth, halfHeight, depth + 1);
+  }
 }
+
+/** Store the normalized rectangle and its display values outside the paint loop. */
+function rgbLeaf(rgb, x, y, width, height, depth) {
+  return {x, y, width, height, depth, color: `rgb(${rgb.join(",")})`, label: rgb.map(Math.round).join(" / ")};
+}
+
+const OUTLINES = ["rgba(250, 247, 240, .72)", "rgba(255, 197, 118, .78)", "rgba(117, 223, 218, .88)"];
 
 /** Paint cell bounds, representative colors and RGB values when a label fits. */
 export function paintRgbGrid(ctx, width, height, leaves) {
@@ -51,7 +58,7 @@ export function paintRgbGrid(ctx, width, height, leaves) {
     ctx.strokeStyle = "rgba(0, 0, 0, .55)";
     ctx.strokeRect(x, y, w, h);
     ctx.lineWidth = 1;
-    ctx.strokeStyle = cell.divided ? "rgba(255, 197, 118, .78)" : "rgba(250, 247, 240, .72)";
+    ctx.strokeStyle = OUTLINES[cell.depth];
     ctx.strokeRect(x, y, w, h);
     if (w < 20 || h < 19) continue;
     const labelWidth = cell.label.length * characterWidth;

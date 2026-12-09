@@ -31,6 +31,7 @@ BOTTOM = (0, .40, 1, .59)
 CENTER = (.02, .23, .96, .54)
 SIGNATURE_SIZE = (24, 24)
 SIGNATURE_CHANGE = 5 * SIGNATURE_SIZE[0] * SIGNATURE_SIZE[1]
+ISOLATED_LINE_MODE = 13
 
 
 class OcrSignatureScratch:
@@ -142,13 +143,13 @@ def vision_binary(*, compile_missing=True):
     return target
 
 
-def merge_lines(lines, *, line_limit=24, keep_numbers=False):
+def merge_lines(lines, *, line_limit=24, keep_numbers=False, min_alnum=3):
     """Keep reliable text and remove repeated reads of the same line across tiles."""
     kept = []
     for line in sorted(lines, key=lambda row: (bool(row.get("adaptiveRead")), -row["score"])):
         text = line["text"].strip()
         numeric = re.fullmatch(r"[+−-]?\d+(?:[.,:]\d+)*(?:\s*[°%])?", text) is not None
-        minimum = 1 if keep_numbers and numeric else 3
+        minimum = 1 if keep_numbers and numeric else min_alnum
         if sum(char.isalnum() for char in text) < minimum or (not keep_numbers and text.isdecimal()) or line["score"] < .49:
             continue
         if any(iou(line["box"], row["box"]) >= .35 and
@@ -207,7 +208,8 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
             stages["apple-vision"] = "partial" if None in batches else "ok"
     except (OSError, ValueError, subprocess.SubprocessError):
         stages["apple-vision"] = "partial"
-    missing = [index for index, batch in enumerate(batches) if batch is None or (page_mode == 7 and not batch)]
+    missing = [index for index, batch in enumerate(batches)
+               if batch is None or (page_mode in (7, ISOLATED_LINE_MODE) and not batch)]
     if backend == 'apple-ocr' and missing:
         raise RuntimeError('Explicit Apple OCR provider could not recognize all crops.')
     if not missing:
@@ -256,7 +258,7 @@ def measure_scene_ocr(operation):
 @measure_scene_ocr
 @model_provider('vision.ocr', 'builtin.apple-ocr')
 def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_vision=True, backend=None):
-    """Project raw crop-relative OCR onto the current source, then merge its lines."""
+    """Project OCR onto the source, allowing a short label in an isolated-line crop."""
     if not jobs:
         return {}, {}
     scope = ACTIVE_SCENE_OCR.get()
@@ -288,7 +290,8 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
     else:
         options = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"), use_adaptive)
         batches, statuses = scope.read_native(jobs, read, options)
-    return collect_lines(jobs, batches, line_limit=line_limit, keep_numbers=keep_numbers), statuses
+    minimum = 1 if page_mode == ISOLATED_LINE_MODE else 3
+    return collect_lines(jobs, batches, line_limit=line_limit, keep_numbers=keep_numbers, min_alnum=minimum), statuses
 
 
 def collect_lines(jobs, batches, **options):

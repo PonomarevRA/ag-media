@@ -82,6 +82,43 @@ def valid_number(value, lower, upper):
     return type(value) in (int, float) and isfinite(value) and lower <= value <= upper
 
 
+def validated_edge_profile(profile):
+    """Keep at most one measured texture axis per cell of the fixed crop grid."""
+    if not isinstance(profile, dict) or profile.get("columns") != 4 or profile.get("rows") != 4:
+        return None
+    axes = profile.get("axes")
+    if not isinstance(axes, list) or len(axes) > 16:
+        return None
+    clean = []
+    cells = set()
+    for axis in axes:
+        if not isinstance(axis, dict):
+            continue
+        cell = axis.get("cell")
+        if type(cell) is not int or not 0 <= cell < 16 or cell in cells:
+            continue
+        if not valid_number(axis.get("angleDeg"), -90., 90.) or any(
+            not valid_number(axis.get(key), 0., 1.) for key in ("coherence", "strength")
+        ):
+            continue
+        cells.add(cell)
+        clean.append({key: axis[key] for key in ("cell", "angleDeg", "coherence", "strength")})
+    return {"columns": 4, "rows": 4, "axes": clean} if clean else None
+
+
+def validated_edge_alignment(data):
+    """Validate optional measurements attached to a verified projective comparison."""
+    if not isinstance(data, dict) or data.get("basis") != "projected-texture-axes":
+        return None
+    cells = data.get("sharedCells")
+    if type(cells) is not int or not 4 <= cells <= 16 or not valid_number(data.get("agreement"), 0., 1.):
+        return None
+    if data.get("rotationDeg") is not None and not valid_number(data["rotationDeg"], -180., 180.):
+        return None
+    return {"basis": data["basis"], "sharedCells": cells, "agreement": data["agreement"],
+            "rotationDeg": data.get("rotationDeg")}
+
+
 def part_score(match):
     """Accept distributed, geometrically verified local-feature correspondences only."""
     if match.get('basis') != 'orb-local-parts':
@@ -121,13 +158,13 @@ def pair_evidence(left, right):
             previous = known.get(key)
             score = part_score(match)
             if previous is not None and previous['startMs'] < node['startMs'] and score:
-                witnesses.append((score, previous['id'], node['id']))
+                witnesses.append((score, previous['id'], node['id'],
+                                  validated_edge_alignment(match.get("edgeAlignment"))))
     if not witnesses:
         return None
-    witnesses.sort(reverse=True)
-    score, source, target = witnesses[0]
+    score, source, target, alignment = max(witnesses, key=lambda row: row[:3])
     return {'score': score, 'fromObservationId': source, 'toObservationId': target,
-            'basis': 'measured-local-parts'}
+            'basis': 'measured-local-parts', **({"edgeAlignment": alignment} if alignment else {})}
 
 
 def preferred(choices):
@@ -258,6 +295,29 @@ def source_gallery(samples, preferred_ids=()):
     """Publish real source crop locators without synthesizing unobserved object views."""
     group = ('', [{'id': 'gallery'}], '')
     rows = gallery(group, {'gallery': samples}, preferred_ids)
-    return {'basis': 'measured-source-crops-not-3d', 'views': [
+    views = [
         {'observationId': row['id'], 'timeMs': row['startMs'], 'label': row['label'],
-         'box': list(row['data']['box']), 'palette': row['data'].get('objectPalette', [])} for row in rows]}
+         'box': list(row['data']['box']), 'palette': row['data'].get('objectPalette', []),
+         **({"edgeProfile": edges} if (edges := row["data"].get("objectEdgeProfile")) else {})} for row in rows]
+    return {'basis': 'measured-source-crops-not-3d', 'views': views,
+            **({"edgeComparisons": comparisons} if (comparisons := gallery_edge_comparisons(rows)) else {})}
+
+
+def gallery_edge_comparisons(rows):
+    """Expose evidence between displayed source views independently of the identity score."""
+    known = {observation_key(row): row for row in rows}
+    found = {}
+    for row in rows:
+        pairs = row["data"].get("objectPartMatches")
+        for match in pairs[:3] if isinstance(pairs, list) else ():
+            key = source_match_key(match)
+            if key is None or key not in known or not part_score(match):
+                continue
+            alignment = validated_edge_alignment(match.get("edgeAlignment"))
+            before = known[key]
+            if alignment and before["startMs"] < row["startMs"]:
+                found[before["id"], row["id"]] = {
+                    "fromTimeMs": before["startMs"], "toTimeMs": row["startMs"], **alignment
+                }
+    return sorted(found.values(), key=lambda row: (-row["sharedCells"], -row["agreement"],
+                                                   row["toTimeMs"], row["fromTimeMs"]))[:6]

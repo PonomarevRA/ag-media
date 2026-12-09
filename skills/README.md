@@ -11,6 +11,8 @@ project can be separate from Studio and does not need a copy of its source.
 | [ag-media-interval-review](ag-media-interval-review/SKILL.md) | Read a timed media interval with transcript, visual evidence and uncertain findings. |
 | [ag-media-ui-review](ag-media-ui-review/SKILL.md) | Start with offline OCR and UI layout for screenshots, then inspect uncertain regions; also measure live UI. |
 | [ag-media-dialogue-audit](ag-media-dialogue-audit/SKILL.md) | Review speaker boundaries, overlapping voices and missing dialogue. |
+| [ag-media-speaker-evidence](ag-media-speaker-evidence/SKILL.md) | Check recorded visual and acoustic evidence for who speaks in a saved analysis. |
+| [ag-media-track-review](ag-media-track-review/SKILL.md) | Compare character tracking runs and review overlapping tracks or possible duplicate face IDs. |
 
 ## Install into your project
 
@@ -56,5 +58,7 @@ Example prompts after reconnecting the client:
 - `$ag-media-interval-review` Show what was said and visible from 12 to 24 seconds. Keep source timecodes.
 - `$ag-media-ui-review` Check the gap and baseline alignment between the image detail selector and run button.
 - `$ag-media-dialogue-audit` Find mixed speakers or speech with missing text and separate evidence from proposed changes.
+- `$ag-media-speaker-evidence` Check who is visible during the dialogue from 24 to 29 seconds in this Studio report.
+- `$ag-media-track-review` Compare these tracking runs and show where the measured boxes disagree.
 
 When reading the folders directly, open the guides linked by the skill in this repository. When using an installed copy, use the same repository's guide paths from its root.

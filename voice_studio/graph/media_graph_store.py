@@ -63,13 +63,15 @@ def signature(path):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
-def identify(path):
-    """Verify the selected file has a stable identity while calculating its digest."""
+def identify(path, *, max_bytes=None):
+    """Verify a stable file digest and reject oversized input before hashing when capped."""
     path = Path(path).expanduser()
     if not path.is_absolute():
         raise ValueError("Укажи абсолютный путь к локальному медиафайлу.")
     path = path.resolve()
     before = signature(path)
+    if max_bytes is not None and before[2] > max_bytes:
+        raise ValueError("Размер исходника превышает допустимый.")
     with path.open("rb") as source:
         digest = file_digest(source, "sha256").hexdigest()
     if signature(path) != before:
@@ -395,7 +397,8 @@ class MediaGraphStore:
                         continue
                     evidence = {name: data[name] for name in ("box", "score", "basis", "detailBasis", "objectPalette",
                                                              "objectMatches", "objectPartMatches", "objectForegroundMatches",
-                                                             "vehicleBodyColor", "trackingWitness") if name in data}
+                                                             "objectEdgeProfile", "vehicleBodyColor",
+                                                             "trackingWitness") if name in data}
                     item = {"label": row["label"], **evidence}
                     if row["kind"] == "object_alias":
                         aliases.append((frame, data["sourceIndex"], item))

@@ -8,6 +8,7 @@ from time import perf_counter
 
 from voice_studio.core.analysis_stages import ignore_progress, stage
 from voice_studio.vision.image_input import IMAGE_SLOT, MAX_SCREENSHOT_BYTES, verify_image
+from voice_studio.vision.screen_mark_profiles import build_mark_profiles
 from voice_studio.vision.screen_markdown import screenshot_markdown
 from voice_studio.vision.video_revolver import VISION, run_worker
 from voice_paths import temporary_directory
@@ -56,6 +57,9 @@ def analyze_image(path, options, *, emit=ignore_progress):
                        or result.get("qrStatus") == "failed")
         if language := options.get("markdown_language"):
             result["markdown"] = screenshot_markdown(result, language)
+        if options["mode"] == "full" and options["include_ui"]:
+            result["markProfiles"] = build_mark_profiles([{"source": {"sha256": digest},
+                                                          "interface": result.get("interface")}])
         return {**result, "schemaVersion": "ag-media-image-analysis/1", "status": "partial" if unavailable else "ok",
                 "coordinateSpace": "normalized-oriented-image", "requestElapsedMs": round((perf_counter() - started) * 1000, 1),
                 "source": {"sha256": digest, "bytes": source.stat().st_size}}

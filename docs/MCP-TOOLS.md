@@ -32,6 +32,93 @@ corresponding reference timecode. A status of `ambiguous`, `no-match` or
 `audio-unavailable` means the tool could not estimate a reliable shift. Use
 representative overlapping windows when the recordings start far apart.
 
+## Tracking a character in video
+
+Use a frame from `media_graph_frame` or the source video to select a visible
+character. Call `media_track_character` with the absolute `file_path`, an
+`anchor_ms` on the source clock, and the oriented frame's normalized
+`box: [x, y, width, height]`. `duration_ms` defaults to 3000 and accepts
+250–5000. Run one call per character.
+
+The result reports `anchorFrameMs` and the measured boxes and times in
+`samples`. A cut or loss of evidence ends tracking at `stopMs`. An interval
+without a usable frame near the anchor returns `no-anchor`. The tool uses the
+reference box to follow a subject locally, including drawn and nonhuman
+characters. Results are returned to the caller for review.
+If the interval contains the anchor alone, the status is `no-followup`.
+
+A short loss can be followed by a verified recovery within 160 ms of the last
+measured box. The `gaps` field lists skipped intervals on the source clock.
+
+Use `search_scope: "source"` to look for the same identity before and after the
+anchor across the video stream. Supply other verified views in `reference_views`
+and lookalikes in `distractor_views`, with `time_ms` and `box` in each view.
+For two similar characters, use each character's verified views as distractors
+in the other character's search.
+Use `profile_kind: "face"` with a visible human face. The default appearance
+profile also works with drawn subjects. The result includes a stable profile
+ID, the sampled coverage and sightings supported by consecutive measured frames
+on the same side of a detected hard cut.
+Each automatic sample names the reference frame that supported the match.
+Large scale changes require stronger appearance agreement. Borderline matches
+require a closer color distribution to filter out unrelated fragments.
+
+In source mode with the appearance profile, add optional `feature_boxes` to
+the primary anchor and any reference or distractor view. Names include
+`outline`, `ears`, `left_eye`, `right_eye`, `mouth`, `mark`, `hair`,
+`beard` and `skin`. Boxes use normalized full-frame coordinates inside the
+corresponding view. The profile returns measured crop swatches and regions
+under `profile.visualFeatures`. Accepted samples with measurable detail may
+include `featureEvidence` for the selected reference. See the
+[character profile rules](CHARACTER-PROFILES.md) for quality checks and limits.
+
+In window mode for a stylized face, pass `feature_boxes` with normalized full-frame boxes
+inside the same anchor for `left_eye`, `right_eye` and/or `mouth`. Left and
+right are screen sides. In accepted frames the tool aligns the outlines around
+these masks and measures how their apertures change. `faceSignals` includes
+the measured masks, single-eye closure candidates, and paired blink candidates.
+Pass known speech intervals as `speech_intervals_ms: [[start, end], …]` to
+flag repeated mouth motion that overlaps speech as a candidate visible speaker.
+If only a frontal head box is available, pass it as `head_box` inside the same
+anchor. Stable local-contrast proposals appear as `faceSignals.featureCandidates`
+with supporting frame counts. Review them before passing them as `feature_boxes`.
+
+## Reviewing tracked subjects and visible speakers
+
+The [speaker evidence skill](../skills/ag-media-speaker-evidence/SKILL.md)
+and the [track review skill](../skills/ag-media-track-review/SKILL.md)
+cover these workflows in an agent project.
+
+Use `media_speaker_evidence` with the absolute original `file_path` and its
+saved `analysis_path`. The tool verifies the source digest and reads one
+half-open window of up to 120 seconds. It joins transcript cues, raw acoustic
+turns, labeled overlaps and recorded visual evidence without running the
+models again. Compare frames with a saved active-face marker, frames with
+detected faces and no such marker, frames without detected faces and windows
+without usable observations. A missing active marker combines negative
+scores and gaps in per-face scoring. A raw speaker label
+can span multiple voices, and a missing link does not determine whether
+someone spoke on-screen. Use `limit` and `offset` for long cue lists.
+
+Use `media_compare_character_tracks` when both inputs are intact
+`media_track_character` source-mode reports with the same SHA-256 and source
+coordinate space. In `ab` mode, compare reruns of the same profile. In
+`co-visibility` mode, compare different profiles and inspect exact shared
+timestamps, with possible duplicate boxes flagged at IoU of 0.5 or more.
+The tool excludes manual references, returns bounded rows and does not fill
+gaps. A measurement found on only one side is counted as such because the
+reports may have sampled different frames.
+
+Where a speaker appears under multiple face IDs, use
+`media_compare_face_tracks` with the absolute video path, optional
+`expected_sha256` and one to four `{time_ms, box}` views per side.
+Mark one clearly visible face per view in normalized source coordinates.
+The tool matches each mark to a qualified face, records the actual frame
+time and returns the cross-frame score matrix. Same-frame box relations are
+reported separately. Review several independent frame pairs and keep
+uncertain results open. The tool returns no embeddings and applies no
+changes to the transcript or profiles.
+
 ## Background plates and environment references
 
 `video_background_prepare` takes an absolute local video path, one half-open

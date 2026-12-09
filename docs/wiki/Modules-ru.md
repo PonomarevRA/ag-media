@@ -89,6 +89,7 @@
 | `voice_studio/speech/speech_overlap.py` | Represent simultaneous audio or visual speech without assigning mixed words. |
 | `voice_studio/speech/subtitle_script.py` | Convert the writing system of Chinese subtitle text with bundled OpenCC dictionaries. |
 | `voice_studio/speech/transcription_languages.py` | Keep clip recognition languages separate from studio languages and live capture. |
+| `voice_studio/speech/visible_speaker_evidence.py` | Project saved visual-speaker observations onto bounded transcript intervals. |
 | `voice_studio/speech/voice_profile_evidence.py` | Validate speaking evidence separately from face presence and acoustic identity. |
 | `voice_studio/speech/voice_profile_public.py` | Whitelist vector-free profile/evidence facts at every public JSON boundary. |
 | `voice_studio/speech/voice_profiles.py` | Bounded, source-scoped acoustic identities with explicit speaking-video priority. |
@@ -112,6 +113,7 @@
 | `voice_studio/audio/speech_cuts.py` | Plan excerpts that retain whole source and dubbed dialogue on a common clock. |
 | `voice_studio/audio/speech_intonation.py` | Estimate phrase-level pitch contours from the original speech PCM. |
 | `voice_studio/audio/timeline_envelope.py` | Read bounded timeline peaks from prepared mono PCM. |
+| `voice_studio/audio/timeline_spectrogram.py` | Measure a bounded time-frequency raster from prepared PCM. |
 | `voice_studio/audio/voice_character.py` | Measure acoustic voice characteristics independently of speaker identity. |
 | `voice_studio/audio/voice_quality.py` | Measure dialogue and render an optional restored copy on its original clock. |
 | `voice_studio/audio/zipformer_audio.py` | Run the local Sherpa-ONNX audio tagger on overlapping PCM windows. |
@@ -129,6 +131,13 @@
 | `voice_studio/vision/background_scene.py` | Decode masked source frames and export one background plate and evidence maps. |
 | `voice_studio/vision/background_surfaces.py` | Register static environment surfaces across cuts using local visual anchors. |
 | `voice_studio/vision/camera_motion.py` | Estimate shot-local apparent camera motion from sparse background matches. |
+| `voice_studio/vision/character_face_reidentification.py` | Verify seeded human face identities with the installed face models. |
+| `voice_studio/vision/character_face_signals.py` | Measure eye and mouth changes in an already matched character crop. |
+| `voice_studio/vision/character_profile_features.py` | Compare visible details of a character against explicitly marked reference regions. |
+| `voice_studio/vision/character_reidentification.py` | Find a seeded identity away from the previous position and across shot cuts. |
+| `voice_studio/vision/character_track_comparison.py` | Compare measured boxes from two source-mode character reports. |
+| `voice_studio/vision/character_track_service.py` | Decode a bounded source interval for one user- or agent-seeded character. |
+| `voice_studio/vision/character_tracking.py` | Track a user-selected visual character within one contiguous image sequence. |
 | `voice_studio/vision/clothing_match.py` | Use segmented clothing as corroboration for borderline within-video face matches. |
 | `voice_studio/vision/clothing_review.py` | Sample a small set of outfit references between the face and audio stages. |
 | `voice_studio/vision/depth_anything.py` | Optional local relative-depth inference with pinned Depth Anything V2 Small weights. |
@@ -137,6 +146,7 @@
 | `voice_studio/vision/face_color_alignment.py` | Cheap eye-aligned source crop used solely by the colour-change sampler. |
 | `voice_studio/vision/face_reid.py` | Match separate visual tracks within one upload using bounded face signatures. |
 | `voice_studio/vision/face_speakers.py` | Bind the numbered face boxes to transcript speakers using aligned evidence. |
+| `voice_studio/vision/face_track_comparison.py` | Measure selected face pairs on the same local video clock without merging tracks. |
 | `voice_studio/vision/facial_expression_model.py` | Classify visible facial expression using the pinned OpenCV Zoo model locally. |
 | `voice_studio/vision/facial_expressions.py` | Project measured expression samples onto source time without inferring mental states. |
 | `voice_studio/vision/frame_change_events.py` | Group shot-local pixel changes and retain useful source-frame witnesses. |
@@ -146,6 +156,7 @@
 | `voice_studio/vision/frame_change_recognition.py` | Read the contents of selected frame-change crops without inventing objects. |
 | `voice_studio/vision/frame_change_reference.py` | Detect local changes relative to adjacent and last stable frame tiles. |
 | `voice_studio/vision/frame_changes.py` | Measure bounded pixel-change candidates before selecting OCR and object frames. |
+| `voice_studio/vision/frame_contrast.py` | Measure local exposure and fine-scale contrast for sampled video geometry. |
 | `voice_studio/vision/frame_fences.py` | Identify measured boundaries of rail fences and rough roadside enclosures. |
 | `voice_studio/vision/frame_geometry.py` | Report straight edges, visible junctions, supported perspective and repeated motifs. |
 | `voice_studio/vision/frame_graphics.py` | Track candidates for screen-fixed graphics from their appearance and persistent pixels. |
@@ -157,6 +168,7 @@
 | `voice_studio/vision/frame_road.py` | Find candidate road surfaces with widening sides and a different shoulder material. |
 | `voice_studio/vision/frame_surfaces.py` | Propose structural surfaces from measured edges and local material evidence. |
 | `voice_studio/vision/frame_texture.py` | Measure local ground and boundary directions inside visible structural regions. |
+| `voice_studio/vision/frame_texture_grid.py` | Measure one dominant texture axis per cell of a bounded luminance preview. |
 | `voice_studio/vision/frame_trend.py` | Maintain a spatial trend while successive bands still corroborate it. |
 | `voice_studio/vision/gaze_targets.py` | Estimate candidate gaze targets from measured directions and same-shot observations. |
 | `voice_studio/vision/gaze_tracking.py` | Estimate screen-relative gaze and stabilize exact visible-track samples. |
@@ -168,12 +180,15 @@
 | `voice_studio/vision/image_status.py` | Reduce screenshot OCR coverage without hiding failed crops behind successful control-label reads. |
 | `voice_studio/vision/local_visible_speech.py` | Keep short audiovisual confirmations on the measured part of a speech cue. |
 | `voice_studio/vision/object_appearance.py` | Measure object appearance on the scene worker's decoded frames. |
+| `voice_studio/vision/object_edge_profile.py` | Compare local object texture axes after projecting an already verified crop match. |
 | `voice_studio/vision/object_foreground.py` | Optional foreground-only diagnostics from the unmodified source crop. |
 | `voice_studio/vision/object_reconciliation.py` | Run optional local-part crop measurement in the existing vision environment. |
 | `voice_studio/vision/object_reconciliation_parts.py` | Bounded optional local-part measurements on original video object crops. |
 | `voice_studio/vision/object_track_continuation.py` | Continue confirmed tracks with a single nearby weak detector measurement. |
 | `voice_studio/vision/object_tracking_camera.py` | Measure camera displacement outside object boxes for a disputed track continuation. |
 | `voice_studio/vision/object_tracking_contract.py` | Wire contract for detector proposals retained only as existing track evidence. |
+| `voice_studio/vision/ocr_frame_quality.py` | Bounded local stroke measurements for ranking already verified OCR crops. |
+| `voice_studio/vision/ocr_texture_retry.py` | Prepare texture-assisted OCR retries for an already tracked line. |
 | `voice_studio/vision/person_face_pilot.py` | Sample visible people and retry YuNet on source-resolution head crops. |
 | `voice_studio/vision/person_layers.py` | Select and execute bounded body, gaze or clothing-mask tasks. |
 | `voice_studio/vision/person_motion.py` | Estimate shot-local person motion and relative depth from existing geometry. |
@@ -182,6 +197,7 @@
 | `voice_studio/vision/recognition_input_policy.py` | Bound optional photometric corrections to temporary recognition inputs. |
 | `voice_studio/vision/recognition_ocr_retry.py` | Retry empty OCR crops with photometric corrections and optional enlargement. |
 | `voice_studio/vision/recognition_photometry.py` | Measure and condition pixels for recognition while leaving source images intact. |
+| `voice_studio/vision/road_boundary_tracking.py` | Carry a missing lane boundary across one verified pair of frames in a shot. |
 | `voice_studio/vision/scene_object_motion.py` | Measure scene-relative displacement from tracked boxes and supported background geometry. |
 | `voice_studio/vision/scene_objects.py` | Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime. |
 | `voice_studio/vision/scene_ocr.py` | Run local bilingual OCR and project sector coordinates back onto the video. |
@@ -196,9 +212,13 @@
 | `voice_studio/vision/screen_geometry.py` | Find candidate interface blocks inside visually separated screen recordings. |
 | `voice_studio/vision/screen_geometry_rhythm.py` | Qualify observed screen tiles with local repeat spacing and image motifs. |
 | `voice_studio/vision/screen_layout.py` | Recover visible layout evidence from an already decoded frame and its OCR boxes. |
+| `voice_studio/vision/screen_mark_profiles.py` | Aggregate visible label and symbol co-occurrences from analyzed screenshots. |
 | `voice_studio/vision/screen_markdown.py` | Serialize recorded interface evidence as a readable Markdown layout and coordinate index. |
 | `voice_studio/vision/screen_markdown_layout.py` | Project screen boxes onto an HTML table embedded in a Markdown document. |
+| `voice_studio/vision/screen_perspective.py` | Find and rectify filmed displays from device proposals and visible bezel edges. |
+| `voice_studio/vision/screen_perspective_ocr.py` | Add bounded, projectively verified display readings to the ordinary scene OCR. |
 | `voice_studio/vision/screen_regions.py` | Select large, persistent visual regions for bounded original-frame OCR. |
+| `voice_studio/vision/screen_repeated_tiles.py` | Recover short labels and visible marks in rows of repeated UI tiles. |
 | `voice_studio/vision/screen_scroll.py` | Register vertical screen motion and keep each OCR reading on the source clock. |
 | `voice_studio/vision/screen_session.py` | Bound private screenshot results by both session age and generation count. |
 | `voice_studio/vision/screen_small_controls.py` | Bounded native-pixel detection of small controls in a verified UI region. |
@@ -217,6 +237,7 @@
 | `voice_studio/vision/track_speech_refinement.py` | Verify speech on opt-in recovered head samples using the original local audio. |
 | `voice_studio/vision/track_text_verification.py` | Verify an OCR track using independent reads of its aligned native-frame crops. |
 | `voice_studio/vision/tracking.py` | Record experiment metadata in a local MLflow SQLite store. |
+| `voice_studio/vision/traffic_signal_pass.py` | Recover small traffic-light boxes from colored regions in sampled video frames. |
 | `voice_studio/vision/transient_object_recheck.py` | Select consecutive source frames and verify two-frame object detections. |
 | `voice_studio/vision/ui_activity.py` | Track sampled visual anchors without inferring speech, people, or identity. |
 | `voice_studio/vision/ui_static_regions.py` | Cheap, color-independent geometry proposals from an already decoded BGR frame. |
@@ -328,7 +349,9 @@
 | --- | --- |
 | `voice_studio/mcp/agent_audio_mcp.py` | Publish bounded, pollable audio work to MCP clients. |
 | `voice_studio/mcp/background_mcp.py` | Expose shot-local background preparation and refinement evidence to agents. |
+| `voice_studio/mcp/character_tracking_mcp.py` | Expose seeded character tracking through the local Studio MCP server. |
 | `voice_studio/mcp/dialogue_audit_mcp.py` | Expose independently queued dialogue checks and vector-free voice profiles to agents. |
+| `voice_studio/mcp/face_comparison_mcp.py` | Expose local face comparison as evidence for transcript and tracking review. |
 | `voice_studio/mcp/media_graph_mcp.py` | Register the Video as Code workflow on the existing local MCP server. |
 | `voice_studio/mcp/runtime_info.py` | Describe the MCP source baseline so clients can detect a long-lived process after updates. |
 | `voice_studio/mcp/screen_mcp.py` | Expose local screenshot OCR and geometry as an editable first-pass description. |
@@ -376,6 +399,7 @@
 | `web/dialogue-audit.js` | Независимая проверка границ диалога, переход к кандидатам по времени исходника и черновики ASR без замены исходного текста. |
 | `web/dub-comparison.js` | Слепое прослушивание дорожек дубляжа и оригинальной речи на общей шкале времени. |
 | `web/editor-monitor-actions.js` | Компактные действия монитора: перенос существующих контролов экспорта/разметки, раскрытие масок и восстановление при dispose. |
+| `web/editor-monitor-fullscreen.js` | Сохраняет монитор и его инспектор в полноэкранном режиме. |
 | `web/editor-object-window.js` | Открытие, сворачивание, разворачивание и восстановление окон деталей. |
 | `web/editor-panel-resizer.js` | Переиспользуемый AG-adapter изменения размеров панели мышью и клавиатурой. |
 | `web/editor-workspace.js` | Компоновка монитора/инспектора/шкалы, ограничения размеров и сохранение предпочтений рабочей области. |
@@ -396,6 +420,7 @@
 | `web/profile-moment-timeline.js` | Общая компактная шкала моментов профиля с маркерами, таймкодами и выборкой по времени. |
 | `web/reference-live.js` | Черновое распознавание реплик короткими аудиофрагментами во время записи эталона. |
 | `web/scene-geometry-tool.js` | Показывает грани, перспективу и ритмы текущего кадра в инструментах анализа. |
+| `web/scene-ocr-tool.js` | Показывает текстовые области и свидетельства распознавания поверх исходного кадра. |
 | `web/speaker-gaze.js` | Интервалы направления взгляда, их метки/иконки и статистика по спикеру. |
 | `web/speaker-label.js` | Единая эффективная метка спикера с учётом редакторских исправлений и смешанных реплик. |
 | `web/speaker-profile-dialog.js` | Диалог цифрового профиля спикера: свойства, JSON, взгляд, выражения и переходы ко времени. |
@@ -415,6 +440,7 @@
 | `web/studio-shell.js` | Сворачивание sidebar в icon rail, хранение предпочтения и подсказки скрытых подписей. |
 | `web/studio-storage.js` | Представление инвентаря хранения, кандидатов очистки и явных операций пользователя. |
 | `web/timeline-intervals.js` | Поиск активных интервалов и выборка сегментов в пределах окна монтажной шкалы. |
+| `web/timeline-spectrogram.js` | Спектрограмма на монтажной шкале с исходными таймкодами и пропусками замеров. |
 | `web/timeline-waveform.js` | Показывает на шкале измеренные пики звука и оставляет пропуски без данных. |
 | `web/tool-names.js` | Общие актуальные имена инструментов WebMCP и моста открытой страницы. |
 | `web/transcript-chat.js` | Компактные сообщения расшифровки, сохраняющие исходные действия и подробности анализа. |
@@ -425,6 +451,7 @@
 | `web/ui-measurement-geometry.js` | Рамки экрана, отступы текста и попарное выравнивание в CSS-пикселях. |
 | `web/ui-measurements.js` | Измерение DOM и поиск отображаемых элементов для агентов студии. |
 | `web/video-analysis.js` | Чтение потока прогресса, слияние частичных результатов и восстановление состояния анализа. |
+| `web/video-color-grid.js` | Показывает измеренную RGB-сетку поверх видео. |
 | `web/video-color-palette.js` | Палитра измеренных цветов кадра/предмета и доступные текстовые значения. |
 | `web/video-dub.js` | UI перевода и сборки английского дубляжа, состояния задания и выдачи результата. |
 | `web/video-evidence.js` | Кандидаты фото лица для реплики, основания Light-ASD и действия прикрепления/удаления подтверждённого фото спикера. |
@@ -439,6 +466,7 @@
 | `web/video-statistics-chart.js` | Адаптивный SVG-график статистики: дискретные интервалы, точные подсказки и выбор с мыши, клавиатуры или касания; освобождение наблюдателей. |
 | `web/video-statistics-view.js` | Нативный диалог статистики с SVG-графиками, точными таблицами и переходом в исходное видео. |
 | `web/video-statistics.js` | Агрегация готового отчёта: уникальные профили, слова и измеренные временные ряды без запуска моделей. |
+| `web/video-texture-grid.js` | Показывает измеренные направления текстур и локальное дробление сетки поверх видео. |
 | `web/video-timeline.js` | Построение и управление многослойной монтажной шкалой: дорожки, seek, масштаб, fit и плотность. |
 | `web/voice-accent-profiles.js` | Загрузка и прослушивание голосовых образцов для дубляжа с выбором подачи. |
 | `web/voice-catalog.js` | Выбор сохранённой версии голоса и показ измерений эталонных записей. |

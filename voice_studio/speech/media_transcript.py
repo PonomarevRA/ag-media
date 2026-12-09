@@ -25,6 +25,7 @@ from voice_studio.speech.asr_recovery import recover_clip
 from voice_studio.audio.audio_scene import analyze_audio_scene, select_sound_classifier
 from voice_studio.audio.dialogue_pauses import measure_dialogue_pauses
 from voice_studio.audio.timeline_envelope import ENVELOPE_VERSION
+from voice_studio.audio.timeline_spectrogram import SPECTROGRAM_VERSION
 from voice_studio.synthesis.engines import ffmpeg
 from voice_studio.vision.person_layers import layer_plan, person_layer_input, preview_people
 from voice_studio.vision.person_motion import measure_people_motion
@@ -187,7 +188,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
         speech_input = deepcopy(result)
         prepared_scan = ignore_progress
         if not allow_empty:
-            detail = cache.run("audio", {"classifier": audio_classifier, "envelope": ENVELOPE_VERSION}, speech_input,
+            detail = cache.run("audio", {"classifier": audio_classifier, "envelope": ENVELOPE_VERSION,
+                                         "spectrogram": SPECTROGRAM_VERSION}, speech_input,
                                lambda: run_batch_stage(analyze_audio_scene, prepared_audio(), result["segments"], audio_start_ms,
                                                            result.get("speechOverlaps", []), emit, audio_classifier),
                                lambda report: report.get("soundAnalysisStatus") in ("done", "too-short"), emit=emit)

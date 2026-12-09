@@ -18,6 +18,7 @@ from voice_studio.graph.dialogue_audit_graph import add_dialogue_review
 from voice_studio.graph.media_graph_mod_extensions import add_mod_extensions
 from voice_studio.graph.media_graph_objects import DISPLAY_LABELS, add_object_tracks, add_speaker_context, box_coverage
 from voice_studio.graph.media_object_profiles import add_object_profiles
+from voice_studio.graph.object_reconciliation import validated_edge_profile
 from voice_studio.graph.speech_screen_evidence import add_speech_screen_evidence
 from voice_studio.speech.person_mentions import clean_mentions
 from voice_studio.speech.speaker_profiles import APPEARANCE_FIELDS, cue_number
@@ -687,6 +688,7 @@ def add_scene_observation(graph, stamp, kind, source, index, label, box, item, *
     if kind == "object":
         if source == "nanodet":
             data["rawLabel"] = label
+            data["sourceIndex"] = index
         if witness := tracking_witness(item, stamp):
             data["trackingWitness"] = witness
         if screen:
@@ -701,6 +703,8 @@ def add_scene_observation(graph, stamp, kind, source, index, label, box, item, *
         pairs = item.get("objectPartMatches")
         if isinstance(pairs, list):
             data["objectPartMatches"] = [dict(pair) for pair in pairs[:3] if isinstance(pair, dict)]
+        if edges := validated_edge_profile(item.get("objectEdgeProfile")):
+            data["objectEdgeProfile"] = edges
         if body_color := validated_body_color(item.get("vehicleBodyColor")):
             data["vehicleBodyColor"] = body_color
     graph.node(observation, node_kind, label, (stamp, stamp + 1), data)
@@ -967,6 +971,10 @@ def object_layers(report):
     review = bool(report.get("objectReconciliationEnabled"))
     tracks = add_object_tracks(graph, object_reconciliation=review)
     profiles = add_object_profiles(graph, tracks, object_reconciliation=review)
+    excluded = [{"timeMs": node["startMs"], "label": node["label"], "box": node["data"]["box"],
+                 "sourceIndex": node["data"]["sourceIndex"]}
+                for node in graph.nodes.values() if node["kind"] == "object_observation"
+                and node["data"].get("vehicleIdentityAmbiguous") and "sourceIndex" in node["data"]]
     previews = panel_scroll_previews(graph, tracks, scene.get("interfaceScrolls", ()), box_coordinates)
     screens = panel_screen_states(graph, tracks, scene.get("frames", []), box_coordinates)
     clips = []
@@ -980,7 +988,9 @@ def object_layers(report):
                         "representative": node["data"]["representative"], "profileId": node["data"]["profileId"],
                         "boxSamples": [[sample["startMs"], sample["data"]["box"], sample["data"].get("score")]
                                        for sample in samples]})
-    return {"objectTimeline": sorted(clips, key=lambda clip: (clip["startMs"], clip["endMs"], clip["id"])),
+    return {**({"sceneEvidence": {**scene, "ambiguousVehicleBoxes": excluded}}
+               if excluded or "ambiguousVehicleBoxes" in scene else {}),
+            "objectTimeline": sorted(clips, key=lambda clip: (clip["startMs"], clip["endMs"], clip["id"])),
             "objectProfiles": [{"id": node["id"], "label": node["label"], **node["data"],
                                 **({"scrollPreviews": previews[node["id"]]} if node["id"] in previews else {}),
                                 **({"uiScreens": screens[node["id"]]} if node["id"] in screens else {})}

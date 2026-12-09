@@ -199,7 +199,7 @@ def split_tracks(frames, *, displays=False, panel_checks=(), vehicle_review=Fals
         active = remaining
         if stamp in merged:
             observations[0]["data"]["vehicleIdentityAmbiguous"] = True
-            completed.append(observations)
+            # The raw observation survives, while the two established tracks bridge this sample.
             continue
         incoming, outgoing = defaultdict(list), defaultdict(list)
         for i, track in enumerate(active):
@@ -337,7 +337,7 @@ def add_object_tracks(graph, *, object_reconciliation=False):
         displays = label in DISPLAY_LABELS
         checks = panels.get(shot, ()) if displays else ()
         baseline = confirmed_tracks(base_frames, fragments, displays=displays, panel_checks=checks,
-                                    vehicle_review=object_reconciliation and label in VEHICLE_LABELS)
+                                    vehicle_review=label in VEHICLE_LABELS)
         detail = confirmed_tracks(detail_frames, fragments, displays=displays, panel_checks=checks)
         groups = append_detail_tracks(baseline, detail, panel_checks=checks)
         attach_weak_samples(groups, weak.get((shot, label), ()))

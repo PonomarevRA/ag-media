@@ -447,7 +447,7 @@ def sparse_caption_jobs(image, folder, band):
 
 
 def read_screenshot(image, region, mode, work_dir=None):
-    """Return OCR and a job count for either a one-pass overview or a bounded detailed read."""
+    """Return OCR, engine states, job count and optional repeated tile evidence."""
     scope = tuple(region["box"])
     workspace = nullcontext(work_dir) if work_dir is not None else temporary_directory()
     with workspace as folder:
@@ -477,10 +477,16 @@ def read_screenshot(image, region, mode, work_dir=None):
                 if job := control_job(image, root / f"label-{index}.png", box, 0):
                     label_jobs.append(job)
         labels, label_statuses = recognize(label_jobs, line_limit=48, keep_numbers=True, page_mode=7)
+        tiles, tile_statuses, tile_count = [], {}, 0
+        if mode == "full":
+            from voice_studio.vision.screen_repeated_tiles import read_repeated_tiles
+
+            tiles, tile_statuses, tile_count = read_repeated_tiles(image, scope, root)
     statuses.update({f"controls-{key}": value for key, value in label_statuses.items()})
     statuses.update({f"heading-{key}": value for key, value in heading_statuses.items()})
+    statuses.update(tile_statuses)
     return (merge_readings(labels.get(0, ()), compact_readings, headings.get(0, ())),
-            statuses, len(jobs) + len(label_jobs) + len(heading_jobs))
+            statuses, len(jobs) + len(label_jobs) + len(heading_jobs) + tile_count, tiles)
 
 
 def screenshot_layout(source, mode="full", region=None, session_dir=None, work_dir=None,
@@ -503,7 +509,7 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
     if session_dir:
         fingerprint = sha256(pixels.tobytes())
         fingerprint.update(json.dumps(
-            [mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, include_qr, 9,
+            [mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, include_qr, 11,
              RECOGNITION_INPUT_REVISION, adaptive_inputs_enabled()],
         ).encode())
         cache_path = Path(session_dir) / (fingerprint.hexdigest() + ".json")
@@ -514,8 +520,12 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
     layout, structure = None, {"windows": [], "lists": [], "timelineClips": []}
     with recognition_input_run() as recognition:
         if include_ui:
-            lines, statuses, count = read_screenshot(image, scope, mode, work_dir)
+            lines, statuses, count, tiles = read_screenshot(image, scope, mode, work_dir)
             layout = analyze_interface(image, scope, lines, detailed=mode == "full")
+            if tiles:
+                if layout is None:
+                    layout = {**scope, "elements": [], "connections": []}
+                layout["elements"].extend(tiles)
             structure = describe_structure(image, lines, region=scope["box"])
         detected = {}
         if include_objects:
@@ -537,7 +547,7 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
         result["uiStatus"] = ocr_coverage(statuses, has_lines=bool(lines))
     if cache_path and result.get("objectStatus", "ok") == result.get("qrStatus", "ok") == "ok" and all(
         statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
-        for prefix in ("", "controls-")
+        for prefix in ("", "controls-", "tiles-")
     ):
         save_layout(cache_path, result)
     return {**result, "reuse": None, "elapsedMs": round(1000 * (perf_counter() - started), 1)}

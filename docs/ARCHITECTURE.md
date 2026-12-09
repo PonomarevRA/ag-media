@@ -59,3 +59,7 @@ The graph keeps the raw candidate pairs in
 `objectForegroundMatches` and the pairs within a profile in
 `foregroundComparisons`. These scores are experimental diagnostics. Track
 and profile identity use the existing evidence and safeguards.
+
+The [video motion pilot](VIDEO-MOTION-PILOT.md) records the color and texture
+comparison and the separate experiment on corroborating static background
+points before measuring scene-relative motion.

@@ -37,3 +37,23 @@ test("narrow images retain cell outlines and omit numbers that would overflow", 
   paintRgbGrid(ctx, 480, 320, leaves);
   assert.deepEqual(texts, ["50 / 100 / 150"]);
 });
+
+test("fine cells use their own outlines and video coordinates", () => {
+  const cells = [...grid.cells];
+  const refined = {...color, colorBoundary: {axis: "vertical", lumaDelta: 4, chromaDelta: 24},
+    children: [color, color, color, color]};
+  cells[0] = {...measured, ...color, children: [color, refined, color, color]};
+  const leaves = prepareRgbGrid({contrastGrid: {...grid, cells}});
+  assert.deepEqual(leaves.map(({depth}) => depth), [1, 2, 2, 2, 2, 1, 1]);
+  assert.deepEqual(leaves.slice(1, 5).map(({x, y, width, height}) =>
+    [x, Math.round(y * 100) / 100, width, height]),
+  [[.125, .1, .0625, .05], [.1875, .1, .0625, .05], [.125, .15, .0625, .05], [.1875, .15, .0625, .05]]);
+  const styles = [];
+  const ctx = {
+    save() {}, restore() {}, fillRect() {}, fillText() {}, measureText: () => ({width: 6.5}),
+    strokeRect() { if (this.lineWidth === 1) styles.push(this.strokeStyle); },
+  };
+  paintRgbGrid(ctx, 240, 160, leaves);
+  assert.notEqual(styles[0], styles[1]);
+  assert.equal(styles.filter(style => style === styles[1]).length, 4);
+});

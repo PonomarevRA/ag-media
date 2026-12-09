@@ -87,6 +87,7 @@ class MediaGraphIngestTests(TestCase):
 
     def test_window_scoped_speaker_ids_do_not_merge_and_samples_stay_bounded(self):
         end = SPEECH_WINDOW_MS + 3000
+        published_spectrograms = []
         metadata = {"kind": "video", "durationMs": end, "hasAudio": True,
                     "streams": [{"kind": "audio", "index": 0, "startMs": 0, "durationMs": end}]}
 
@@ -95,6 +96,11 @@ class MediaGraphIngestTests(TestCase):
 
         def speech(*args, **kwargs):
             return {"segments": [{"startMs": 1000, "endMs": 2000, "text": "Example", "speaker": 1}]}
+
+        def publish(phase, preview):
+            """Record source-clock windows at each audio preview."""
+            if phase == "audio":
+                published_spectrograms.append([window["startMs"] for window in preview["audioSpectrograms"]])
 
         def video(source, work, window, analysis, visual, scene, *, object_sampling, revolver, people_count, emit, body=False, gaze=False):
             self.assertEqual(object_sampling, "every-third")
@@ -114,13 +120,16 @@ class MediaGraphIngestTests(TestCase):
                 patch('voice_studio.graph.media_graph_ingest.transcribe_wav', side_effect=speech), \
                 patch('voice_studio.graph.media_graph_ingest.collect_visual', side_effect=video), \
                 patch('voice_studio.graph.media_graph_ingest.analyze_audio_scene', return_value={"soundAnalysisStatus": "done",
+                      "audioSpectrogram": {"startMs": 850, "durationMs": 1000},
                       "audioLayers": [{"startMs": 100, "endMs": 900, "kind": "music", "label": "music"}]}), \
                 patch('voice_studio.graph.media_graph_ingest.scan_shots', return_value=[]):
             (Path(root) / 'test.mov').write_bytes(b'fixture-source')
             report = analyze_source(Path(root), Path(root) / "test.mov", "video", "en",
-                                    object_sampling="every-third")
+                                    object_sampling="every-third", publish=publish)
         self.assertEqual(report["speakerScope"], "window")
         self.assertEqual([row["startMs"] for row in report["audioLayers"]], [100, SPEECH_WINDOW_MS + 100])
+        self.assertEqual([row["startMs"] for row in report["audioSpectrograms"]], [850, SPEECH_WINDOW_MS + 850])
+        self.assertEqual(published_spectrograms, [[850], [850, SPEECH_WINDOW_MS + 850]])
         self.assertEqual([cue["speaker"] for cue in report["segments"]], [1, ID_BLOCK + 1])
         self.assertEqual([cue["speakerLocalNumber"] for cue in report["segments"]], [1, 1])
         self.assertEqual([cue["speakerWindowStartMs"] for cue in report["segments"]], [0, SPEECH_WINDOW_MS])

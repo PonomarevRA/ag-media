@@ -12,6 +12,8 @@ import cv2
 import numpy as np
 
 from voice_studio.vision.object_foreground import compare_foregrounds, describe_foreground
+from voice_studio.vision.frame_texture_grid import TextureGridScratch
+from voice_studio.vision.object_edge_profile import compare_edges, describe_edges
 from voice_studio.vision.object_tracking_contract import WEAK_CONTINUATION
 from voice_studio.vision.vehicle_body_color import measure_vehicle_bodies
 from voice_studio.vision.vehicle_evidence import VEHICLE_LABELS
@@ -37,7 +39,7 @@ def spread(rows, maximum):
     return [rows[round(index * (len(rows) - 1) / (maximum - 1))] for index in range(maximum)]
 
 
-def crop_features(image, box, detector):
+def crop_features(image, box, detector, *, edge_scratch=None):
     """Measure ORB on a source crop resized to at most 384 pixels on either side."""
     if len(box) != 4 or not all(type(v) in (float, int) and np.isfinite(v) for v in box):
         return None
@@ -60,7 +62,11 @@ def crop_features(image, box, detector):
     if descriptors is None or len(points) < 8:
         return None
     coords = np.float32([point.pt for point in points])
-    return coords, descriptors, (crop.shape[1], crop.shape[0])
+    if edge_scratch is not None:
+        edges = describe_edges(gray, mask, edge_scratch)
+    else:
+        edges = None
+    return coords, descriptors, (crop.shape[1], crop.shape[0]), edges
 
 
 def coverage(points, size):
@@ -108,9 +114,12 @@ def compare_parts(first, second):
     target_area, target_cells = coverage(b[chosen], second[2])
     if min(source_area, target_area) < .12 or min(source_cells, target_cells) < 3:
         return None
-    return {'basis': 'orb-local-parts', 'inliers': count, 'inlierFraction': round(fraction, 4),
-            'sourceCoverage': source_area, 'targetCoverage': target_area,
-            'sourceCells': source_cells, 'targetCells': target_cells}
+    result = {'basis': 'orb-local-parts', 'inliers': count, 'inlierFraction': round(fraction, 4),
+              'sourceCoverage': source_area, 'targetCoverage': target_area,
+              'sourceCells': source_cells, 'targetCells': target_cells}
+    if alignment := compare_edges(first[3], second[3], first[2], second[2], matrix):
+        result["edgeAlignment"] = alignment
+    return result
 
 
 def candidate_views(previous, item, stamp):
@@ -181,6 +190,7 @@ def prepare_object_reconciliation(source: Path, report: dict) -> dict:
         for item in frame.get('objects', []):
             item.pop('objectPartMatches', None)
             item.pop('objectForegroundMatches', None)
+            item.pop('objectEdgeProfile', None)
             item.pop('vehicleBodyColor', None)
     detected_frames = [(frame, [item for item in frame.get('objects', [])
                                 if item.get("detailBasis") != WEAK_CONTINUATION][:12]) for frame in frames]
@@ -212,6 +222,7 @@ def prepare_object_reconciliation(source: Path, report: dict) -> dict:
     result['objectReconciliationEvidence'] = stats
     capture = cv2.VideoCapture(str(source))
     detector = cv2.ORB_create(nfeatures=MAX_FEATURES, edgeThreshold=12, fastThreshold=12)
+    edge_scratch = TextureGridScratch()
     previous, previous_foregrounds = [], []
     foreground_seconds = 0
     try:
@@ -239,10 +250,12 @@ def prepare_object_reconciliation(source: Path, report: dict) -> dict:
                     foreground_seconds += perf_counter() - started
                     if observation is not None:
                         current_foregrounds.append(observation)
-                features = crop_features(image, item.get('box', []), detector)
+                features = crop_features(image, item.get('box', []), detector, edge_scratch=edge_scratch)
                 stats['describedCrops'] += 1
                 if features is None:
                     continue
+                if features[3]:
+                    item["objectEdgeProfile"] = features[3]
                 matches = []
                 for old_stamp, old, descriptor in candidate_views(previous, item, stamp):
                     stats['comparisons'] += 1

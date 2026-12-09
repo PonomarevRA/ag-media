@@ -190,7 +190,14 @@ def fit_similarity(first, second, roll_limit, *, check_local_motion=False):
     matches = match_background(first, second)
     if matches is None:
         return None
+    return fit_background_matches(matches, first[0].shape, roll_limit, check_local_motion=check_local_motion)
+
+
+def fit_background_matches(matches, shape, roll_limit, *, check_local_motion=False):
+    """Apply the camera fit and its spatial acceptance rules to prepared pixel matches."""
     origin, target, candidates = matches
+    if len(origin) < MIN_MATCHES:
+        return None
     affine, inliers = cv2.estimateAffinePartial2D(
         origin, target, method=cv2.RANSAC, ransacReprojThreshold=1.8, maxIters=150,
     )
@@ -200,7 +207,7 @@ def fit_similarity(first, second, roll_limit, *, check_local_motion=False):
     count = np.count_nonzero(accepted)
     if count < MIN_MATCHES or count / len(origin) < .70 or count / candidates < .28:
         return None
-    height, width = first[0].shape
+    height, width = shape
     spread = spatial_support(origin[accepted], width, height)
     if not spread:
         return None

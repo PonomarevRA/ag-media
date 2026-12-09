@@ -18,10 +18,12 @@ def review_objects(source, report, cache, *, emit):
         return report
     raw = deepcopy(scene)
     # Derived pair evidence must never become its own next-run input.
+    raw.pop("ambiguousVehicleBoxes", None)
     for frame in raw.get("frames", []):
         for item in frame.get("objects", []):
             item.pop("objectPartMatches", None)
             item.pop("objectForegroundMatches", None)
+            item.pop("objectEdgeProfile", None)
             item.pop("vehicleBodyColor", None)
 
     def compute():
@@ -34,7 +36,8 @@ def review_objects(source, report, cache, *, emit):
                 progress["state"] = "failed"
         return {key: reviewed[key] for key in ("sceneEvidence", "objectReconciliationEvidence") if key in reviewed}
 
-    result = cache.run("object_review", {"vehicleBodyColorVersion": 1, "foregroundDiagnosticsVersion": 1}, raw, compute,
+    result = cache.run("object_review", {"vehicleBodyColorVersion": 1, "foregroundDiagnosticsVersion": 1,
+                                         "edgeProfileVersion": 1}, raw, compute,
                        lambda value: isinstance(value.get("sceneEvidence"), dict)
                        and (value.get("objectReconciliationEvidence") or {}).get("status") in ("measured", "no-evidence"), emit=emit)
     report.update(result)

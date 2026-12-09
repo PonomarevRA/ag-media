@@ -1518,6 +1518,10 @@
       "ru": "Компактные действия монитора: перенос существующих контролов экспорта/разметки, раскрытие масок и восстановление при dispose.",
       "en": "Compact monitor actions: reuse export/overlay controls, mirror clothing disclosure state and restore owned nodes on dispose."
     },
+    "editor-monitor-fullscreen.js": {
+      "en": "Keeps the monitor and its inspector together in fullscreen.",
+      "ru": "Сохраняет монитор и его инспектор в полноэкранном режиме."
+    },
     "editor-object-window.js": {
       "ru": "Открытие, сворачивание, разворачивание и восстановление окон деталей.",
       "en": "Opening, minimizing, expanding and restoring floating detail windows."
@@ -1598,6 +1602,10 @@
       "ru": "Показывает грани, перспективу и ритмы текущего кадра в инструментах анализа.",
       "en": "Exposes frame edges, perspective and visual rhythm to analysis tools."
     },
+    "scene-ocr-tool.js": {
+      "en": "Shows text regions and recognition evidence over the source frame.",
+      "ru": "Показывает текстовые области и свидетельства распознавания поверх исходного кадра."
+    },
     "speaker-gaze.js": {
       "ru": "Интервалы направления взгляда, их метки/иконки и статистика по спикеру.",
       "en": "Speaker gaze intervals, labels/icons and direction statistics."
@@ -1674,6 +1682,10 @@
       "ru": "Поиск активных интервалов и выборка сегментов в пределах окна монтажной шкалы.",
       "en": "Active-interval lookup and segment selection within the timeline viewport."
     },
+    "timeline-spectrogram.js": {
+      "ru": "Спектрограмма на монтажной шкале с исходными таймкодами и пропусками замеров.",
+      "en": "Timeline spectrogram with source timestamps and gaps in measured coverage."
+    },
     "timeline-waveform.js": {
       "ru": "Показывает на шкале измеренные пики звука и оставляет пропуски без данных.",
       "en": "Draws measured sound peaks on the timeline and preserves gaps without evidence."
@@ -1713,6 +1725,10 @@
     "video-analysis.js": {
       "ru": "Чтение потока прогресса, слияние частичных результатов и восстановление состояния анализа.",
       "en": "Analysis progress stream parsing, partial-result merging and recovery presentation."
+    },
+    "video-color-grid.js": {
+      "en": "Draws the measured RGB grid over the video.",
+      "ru": "Показывает измеренную RGB-сетку поверх видео."
     },
     "video-color-palette.js": {
       "ru": "Палитра измеренных цветов кадра/предмета и доступные текстовые значения.",
@@ -1769,6 +1785,10 @@
     "video-statistics.js": {
       "ru": "Агрегация готового отчёта: уникальные профили, слова и измеренные временные ряды без запуска моделей.",
       "en": "Pure report aggregation: unique profiles, literal word counts and bounded source-time series without running models."
+    },
+    "video-texture-grid.js": {
+      "en": "Draws measured texture directions and local subdivisions over the video.",
+      "ru": "Показывает измеренные направления текстур и локальное дробление сетки поверх видео."
     },
     "video-timeline.js": {
       "ru": "Построение и управление многослойной монтажной шкалой: дорожки, seek, масштаб, fit и плотность.",

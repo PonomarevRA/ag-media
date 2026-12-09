@@ -147,7 +147,7 @@ def analyze_screenshot(file_path, language, *, mode="full", region=None, session
                 statuses = result["ocrStatuses"]
                 if result.get("qrStatus") != "failed" and all(
                        statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
-                       for prefix in ("", "controls-")):
+                       for prefix in ("", "controls-", "tiles-")):
                     retain(known, key, result)
     finally:
         SLOT.release()
@@ -207,7 +207,7 @@ def analyze_scroll_screenshots(file_paths, region=None, timestamps_ms=None, sess
 
 
 def analyze_screenshot_batch(file_paths, language, mode, session_id):
-    """Run the normal still-image pipeline in order and isolate per-file failures."""
+    """Run still-image analysis in order and join matching marks across full reads."""
     if not 1 <= len(file_paths) <= MAX_BATCH_IMAGES:
         raise ValueError(f"Передай от 1 до {MAX_BATCH_IMAGES} файлов PNG или JPEG.")
     items = []
@@ -217,7 +217,12 @@ def analyze_screenshot_batch(file_paths, language, mode, session_id):
             items.append({"path": path, "status": "ok", "report": report})
         except ValueError as exc:
             items.append({"path": path, "status": "failed", "error": str(exc)})
-    return {"items": items}
+    result = {"items": items}
+    if mode == "full":
+        from voice_studio.vision.screen_mark_profiles import build_mark_profiles
+
+        result["markProfiles"] = build_mark_profiles(item["report"] for item in items if item["status"] == "ok")
+    return result
 
 
 def changed_observations(before, after):
@@ -290,6 +295,7 @@ def register_screen_tools(mcp):
                                    language: Literal["ru", "en"] = "ru", session_id: str | None = None) -> dict:
         """Analyze up to 16 local PNG/JPEG files in order, returning separate OCR, QR and layout reports.
         Each item reports its own error or result. Use absolute paths and reuse session_id when comparing later.
+        Full mode also returns markProfiles with shape-to-label and label-to-shape links, positions and image support.
         """
         return await UI_LANE.run(analyze_screenshot_batch, file_paths, language, mode, session_id)
 

@@ -3,7 +3,18 @@ import {imageFileError, imageItems} from "./image-analysis-model.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const ROLES = {button_candidate: "Кнопка · кандидат", field_candidate: "Поле · кандидат",
-  block_candidate: "Блок · кандидат"};
+  block_candidate: "Блок · кандидат", repeated_tile: "Элемент ряда"};
+
+/** Draw a normalized evidence box in the image overlay. */
+function imageRect(box, className) {
+  const [x, y, width, height] = box;
+  const rect = document.createElementNS(SVG, "rect");
+  for (const [key, value] of Object.entries({x, y, width, height}))
+    rect.setAttribute(key, value * 1000);
+  rect.setAttribute("class", className);
+  rect.setAttribute("vector-effect", "non-scaling-stroke");
+  return rect;
+}
 
 /** Own one browser-selected image, its local analysis and object URLs independently of speech results. */
 export function mountImageAnalysis(find, request, {onOpen, setBusy, workbench}) {
@@ -106,19 +117,25 @@ export function mountImageAnalysis(find, request, {onOpen, setBusy, workbench}) 
     entries[target].tab.focus();
   };
 
+  /** Highlight the isolated marks only for the selected repeated element. */
+  function renderMarks(group, item) {
+    group.replaceChildren();
+    for (const box of item?.marks || []) {
+      const mark = imageRect(box, "image-box image-box-ui selected");
+      mark.setAttribute("stroke-dasharray", "3 2");
+      group.append(mark);
+    }
+  }
+
   /** Render a bounded text-only list and matching outline layer; selection never trusts model text as HTML. */
   function render() {
     overlay.replaceChildren();
     list.replaceChildren();
     if (!active) return;
+    const selectedMarks = document.createElementNS(SVG, "g");
     for (const item of active.items) {
       if (!layers[item.layer].checked) continue;
-      const [x, y, width, height] = item.box;
-      const rect = document.createElementNS(SVG, "rect");
-      for (const [key, value] of Object.entries({x: x * 1000, y: y * 1000, width: width * 1000, height: height * 1000}))
-        rect.setAttribute(key, value);
-      rect.setAttribute("class", `image-box image-box-${item.layer}${active.selected === item.id ? " selected" : ""}`);
-      rect.setAttribute("vector-effect", "non-scaling-stroke");
+      const rect = imageRect(item.box, `image-box image-box-${item.layer}${active.selected === item.id ? " selected" : ""}`);
       overlay.append(rect);
       const button = document.createElement("button");
       button.type = "button";
@@ -130,7 +147,8 @@ export function mountImageAnalysis(find, request, {onOpen, setBusy, workbench}) 
         label.dir = "auto";
         label.textContent = item.label || uiText("Код не прочитан");
       } else {
-        label.textContent = ROLES[item.role] ? `${uiText(ROLES[item.role])}: ${item.label}` : item.label;
+        const role = ROLES[item.role];
+        label.textContent = role && item.label ? `${uiText(role)}: ${item.label}` : (role ? uiText(role) : item.label);
       }
       button.append(label);
       const detail = document.createElement("small");
@@ -146,9 +164,12 @@ export function mountImageAnalysis(find, request, {onOpen, setBusy, workbench}) 
         // Keep keyboard focus and scroll position instead of rebuilding the list on each selection.
         for (const row of list.children) row.setAttribute("aria-pressed", String(row === button));
         for (const box of overlay.children) box.classList.toggle("selected", box === rect);
+        renderMarks(selectedMarks, item);
       };
       list.append(button);
     }
+    overlay.append(selectedMarks);
+    renderMarks(selectedMarks, active.items.find(item => item.id === active.selected && layers[item.layer].checked));
     find("image-empty").hidden = list.children.length > 0 || !active.report;
   }
 

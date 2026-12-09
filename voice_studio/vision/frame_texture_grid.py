@@ -54,7 +54,7 @@ class TextureGridScratch:
                                                   FINE_SIDE, width // FINE_SIDE)
         self.size = size
 
-    def measure(self, gray, pixel_scale):
+    def measure(self, gray, pixel_scale, interior=None):
         """Accumulate squared derivatives and cross-products in source-axis units."""
         height, width = gray.shape
         pixels = gray
@@ -66,6 +66,14 @@ class TextureGridScratch:
         correction = sqrt(ratio)
         cv2.Sobel(pixels, cv2.CV_32F, 1, 0, dst=self.gx, scale=SOBEL_SCALE / correction)
         cv2.Sobel(pixels, cv2.CV_32F, 0, 1, dst=self.gy, scale=SOBEL_SCALE * correction)
+        if interior is not None:
+            cover = interior if interior.shape == pixels.shape else cv2.resize(
+                interior, self.size, interpolation=cv2.INTER_AREA)
+            # Sobel must not see pixels outside the valid crop, including at a mask boundary.
+            supported = cv2.erode(cover, np.ones((3, 3), np.uint8),
+                                  borderType=cv2.BORDER_CONSTANT, borderValue=0) == 255
+            np.multiply(self.gx, supported, out=self.gx)
+            np.multiply(self.gy, supported, out=self.gy)
         for out, (first, second) in zip(self.fine_moments,
                                         ((self.gx, self.gx), (self.gy, self.gy), (self.gx, self.gy))):
             cv2.multiply(first, second, dst=self.product)
@@ -122,13 +130,13 @@ def split_score(values, indices):
     return 0.
 
 
-def measure_texture_grid(gray, bounds, *, scratch=None, pixel_scale=(1., 1.)):
+def measure_texture_grid(gray, bounds, *, scratch=None, pixel_scale=(1., 1.), interior=None):
     """Return a 4×4 grid with one bounded level of row-major subdivision where useful."""
     scratch = TextureGridScratch() if scratch is None else scratch
     # Equal child areas let both levels reuse the same normalized gradient moments.
     size = tuple(max(FINE_SIDE, round(side / FINE_SIDE) * FINE_SIDE) for side in preview_size(gray))
     scratch.configure(size)
-    scratch.measure(gray, pixel_scale)
+    scratch.measure(gray, pixel_scale, interior)
     cells = []
     for moments in zip(*scratch.parent_axes):
         texture_values(*moments, scratch.parent_values)

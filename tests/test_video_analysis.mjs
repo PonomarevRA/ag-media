@@ -2,6 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {mergeAnalysisPartial, readAnalysisStream, analysisStageStatus, pipelineDuration} from "../web/video-analysis.js";
 import {studioWebTools} from "../web/web-mcp.js";
+import {visibleSceneFrames} from "../web/video-scene.js";
+
+test("composite vehicle boxes disappear from monitor and selected frame but stay in raw evidence", () => {
+  const composite = {label: "truck", box: [.182, .2748, .8181, .632], score: .615};
+  const other = {label: "truck", box: [.1, .2, .3, .4], score: .6};
+  const frames = [{timeMs: 24267, objects: [composite, other]}, {timeMs: 24533, objects: [composite]}];
+  const visible = visibleSceneFrames({frames, ambiguousVehicleBoxes: [
+    {timeMs: 24267, label: "truck", box: [.182, .2748, .818, .632], sourceIndex: 0},
+  ]});
+  assert.deepEqual(visible[0].objects, [other]);
+  assert.equal(visible[1], frames[1]);
+  assert.deepEqual(frames[0].objects, [composite, other]);
+});
 
 test("WebMCP accepts both boolean people count settings and rejects string flags", async () => {
   let selected = true;
