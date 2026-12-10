@@ -10,7 +10,8 @@ if HAS_VISION:
     import cv2
     import numpy as np
     from voice_studio.vision.scene_objects import (
-        MEAN, PIXEL_LUT, STD, ObjectDetector, calibrate_tiles, refine_drinkware, unique_proposals,
+        MEAN, PIXEL_LUT, SIDE, STD, DetectorInputScratch, DetectorOutputScratch,
+        ObjectDetector, calibrate_tiles, refine_drinkware, unique_proposals,
     )
     from voice_studio.vision.small_object_pass import SmallObjectPass
 
@@ -35,6 +36,34 @@ class ObjectViewCacheTests(TestCase):
         pixels = np.arange(256, dtype=np.uint8).reshape(1, 256, 1).repeat(3, axis=2)
         expected = np.asarray((pixels.astype(np.float32) - MEAN) / STD, dtype=np.float32)
         self.assertTrue(np.array_equal(cv2.LUT(pixels, PIXEL_LUT), expected))
+
+    def test_reusable_letterbox_clears_old_pixels_after_shape_changes(self):
+        """Padding and channel order match a fresh blob when views change shape."""
+        scratch = DetectorInputScratch()
+        blob = scratch.blob
+        for height, width, level in ((12, SIDE, 225), (SIDE, 7, 30), (SIDE, 7, 55)):
+            image = np.full((height, width, 3), level, dtype=np.uint8)
+            left, top = (SIDE - width) // 2, (SIDE - height) // 2
+            fresh = np.full((SIDE, SIDE, 3), 114, dtype=np.uint8)
+            fresh[top:top + height, left:left + width] = image
+            expected = cv2.dnn.blobFromImage(cv2.LUT(fresh, PIXEL_LUT))
+            self.assertIs(scratch.prepare(image, left, top), blob)
+            np.testing.assert_array_equal(blob, expected)
+
+    def test_head_workspace_ignores_data_after_a_dense_larger_head(self):
+        """The following smaller head reads only its own initialized slice."""
+        scratch = DetectorOutputScratch()
+        probabilities = np.zeros((2704, 80), np.float32)
+        probabilities[:, 1] = .7
+        anchors, _, _ = scratch.candidates(probabilities, people=False, minimum_score=.5)
+        self.assertEqual(len(anchors), 2704)
+        offsets = scratch.distances(np.zeros((2704, 32), np.float32), anchors, 8)
+        np.testing.assert_array_equal(offsets, np.full((2704, 4), 28))
+        smaller = np.zeros((169, 80), np.float32)
+        smaller[168, :2] = .5  # A tied winning score retains the first class.
+        anchors, confidence, classes = scratch.candidates(smaller, people=True, minimum_score=.5)
+        self.assertEqual(anchors.tolist(), [168])
+        self.assertEqual((confidence[168], classes[168]), (.5, 0))
 
     def test_corrected_view_cannot_replace_an_original_box(self):
         raw = {"label": "cup", "box": [.3, .3, .15, .2], "score": .44}
@@ -125,6 +154,17 @@ class SmallObjectPassTests(TestCase):
         baseline = second_pass.observe_anchor(detector, image, shot=2)
         self.assertEqual([item["score"] for item in baseline], [.8, .7, .69])
         self.assertEqual(second_pass.targets, {2: {1: {"cup"}}})
+
+    def test_retained_anchors_own_boxes_and_exclude_adaptive_only_proposals(self):
+        """Only independent, strong original proposals can bypass a repeated inference."""
+        path = Path("shot.jpg")
+        measured = {"label": "cup", "score": .75, "box": [.1, .3, .1, .1]}
+        recovered = {**measured, "box": [.6, .4, .1, .1], "recognitionInput": "adaptive"}
+        pipeline = SmallObjectPass()
+        pipeline.remember_anchor(path, [(0, [measured]), (1, [recovered])], {0: {"cup"}, 1: {"cup"}})
+        self.assertEqual(set(pipeline.anchor_regions[path]), {0})
+        measured["box"][0] = .2
+        self.assertEqual(pipeline.anchor_regions[path][0][0]["box"], [.1, .3, .1, .1])
 
     @patch("voice_studio.vision.small_object_pass.cv2.imread")
     def test_detail_appends_without_replacing_or_resorting_confirmed_objects(self, read):

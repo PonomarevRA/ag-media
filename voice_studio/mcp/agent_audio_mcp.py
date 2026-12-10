@@ -3,7 +3,10 @@
 from voice_studio.audio.agent_audio import (Language, clean_audio, inspect_voice_quality,
                                            render_voice_restoration, separate_audio, separation_ready)
 from voice_studio.audio.voice_quality import RestorationMode
+from voice_studio.audio.agent_prosody import compare_dub_prosody
 from voice_studio.mcp.media_graph_mcp import GraphBuildQueue
+from voice_studio.prosody.anchor_matrix import validate_block_plan
+from voice_studio.speech.transcription_languages import ClipLanguage
 
 
 def register_audio_tools(mcp, output):
@@ -62,6 +65,31 @@ def register_audio_tools(mcp, output):
             raise ValueError("Выбери один или несколько разных режимов обработки.")
         return queue.submit(render_voice_restoration, output, file_path, start_ms, end_ms,
                             speech_intervals_ms, modes)
+
+    @mcp.tool()
+    def audio_prosody_matrix(source_path: str, dub_path: str, source_language: ClipLanguage,
+                            dub_language: ClipLanguage, source_text: str = "", dub_text: str = "",
+                            source_interval_ms: tuple[int, int] | None = None,
+                            dub_interval_ms: tuple[int, int] | None = None,
+                            source_blocks: list[str] | None = None,
+                            translated_blocks: list[str] | None = None,
+                            spoken_order: list[int] | None = None) -> dict:
+        """Compare aligned accents in two local dialogue clips of up to 24 seconds. Poll audio_job.
+
+        Optionally supply both block arrays indexed in original order. spoken_order is the
+        zero-based permutation already spoken in dub_path. The tool measures timings itself.
+        Output includes source, before and after WAVs and a JSON matrix with match evidence.
+        """
+        if len(source_text) > 2000 or len(dub_text) > 2000:
+            raise ValueError("Ограничь исходный текст и перевод двумя тысячами символов.")
+        plan = None
+        if source_blocks is not None or translated_blocks is not None or spoken_order is not None:
+            plan = validate_block_plan({"sourceBlocks": source_blocks, "translatedBlocks": translated_blocks,
+                                        "spokenOrder": spoken_order})
+            source_text = " ".join(plan["sourceBlocks"])
+            dub_text = " ".join(plan["translatedBlocks"][i] for i in plan["spokenOrder"])
+        return queue.submit(compare_dub_prosody, output, source_path, dub_path, source_language, dub_language,
+                            source_text, dub_text, source_interval_ms, dub_interval_ms, plan)
 
     @mcp.tool()
     def audio_job(job_id: str) -> dict:

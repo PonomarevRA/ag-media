@@ -38,7 +38,7 @@ final class StudioApplication: NSObject, NSApplicationDelegate {
         }
         runtime.onReady = { [weak self] status in
             guard let self = self, !self.quitting, let address = status["origin"] as? String, let origin = URL(string: address) else { return }
-            let window = StudioWindow(origin: origin, data: self.data)
+            let window = StudioWindow(origin: origin, data: self.data, captureToken: self.runtime.captureToken)
             self.studio = window
             installStudioMenus(window)
             window.show()
@@ -76,10 +76,14 @@ final class StudioApplication: NSObject, NSApplicationDelegate {
         studio?.persist()
         studio?.window.orderOut(nil)
         errorAlert?.window.orderOut(nil)
-        runtime.stop { [weak self] in
-            self?.studio?.endBackgroundActivity()
-            self?.terminationReady = true
-            NSApp.reply(toApplicationShouldTerminate: true)
+        Task { @MainActor [self] in
+            studio?.stopVirtualMixer()
+            await studio?.finishScreenCapture()
+            runtime.stop { [weak self] in
+                self?.studio?.endBackgroundActivity()
+                self?.terminationReady = true
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
         }
         return .terminateLater
     }

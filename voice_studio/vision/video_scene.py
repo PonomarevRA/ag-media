@@ -120,13 +120,13 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
             decoded = perf_counter()
             request = {"sampling": "shots", "objectSampling": object_sampling, "samples": plan,
                        "colorsOnly": colors_only}
+            features = {} if colors_only else scene_pilot_features()
             if not colors_only:
                 request["includeMosaicFiles"] = publish_mosaic is not None
                 request["scrollInputs"] = inputs
                 request["nativeCheckSource"] = {"source": str(source), "formats": formats,
                                                 "offsetMs": window[0] if window else 0}
                 request["scrollClock"] = scroll_clock(frames, cuts)
-                features = scene_pilot_features()
                 if features:
                     request["pilotFeatures"] = features
                 if pilot := scene_ocr_pilot(features):
@@ -149,6 +149,8 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
                 objects_status = (result.get("frameChangeObjects") or {}).get("status", "ok")
                 if objects_status != "ok":
                     result.setdefault("stages", {})["frame-change-objects"] = objects_status
+            if features.get("motionEvidence"):
+                result["motionEvidence"] = read_motion_evidence(inputs, root, frames, cuts)
             result["shotStartsMs"] = shot_starts
             starts = [0, *result["shotStartsMs"]]
             for shot in result.get("shotColors", []):
@@ -180,7 +182,8 @@ def scene_pilot_features():
     settings = mod.get("settings") or {}
     keys = ("parallelPrimaryOcr", "trafficSignalRecovery")
     if mod.get("enabled"):
-        keys += ("interfaceStateOcr", "smallUiControls", "objectTrackContinuation")
+        keys += ("interfaceStateOcr", "smallUiControls", "objectTrackContinuation", "motionEvidence",
+                 "textTrackContinuation")
     return {key: True for key in keys if settings.get(key) is True}
 
 
@@ -219,6 +222,29 @@ def scan_scene(inputs, folder, *, colors_only):
                 changes = {"status": "failed", "basis": BASIS}
     frames, cuts = scan_frames(inputs, folder)
     return frames, cuts, changes
+
+
+def read_motion_evidence(inputs, work, frames, cuts):
+    """Measure a bounded lossless sample without affecting the base scene result."""
+    from voice_studio.core.optional_runtime import runtime_ready
+    from voice_studio.vision.motion_evidence import empty_motion, motion_sample_plan
+
+    if not runtime_ready("vision"):
+        return empty_motion()
+    plan = motion_sample_plan(frames, cuts)
+    if len(plan) < 2:
+        return empty_motion()
+    motion_work = work / "local-motion"
+    try:
+        motion_work.mkdir()
+        (motion_work / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        decode_samples(inputs, motion_work, plan, lossless=True, max_side=320, timeout=90)
+        return run_worker("voice_studio.vision.motion_evidence", [motion_work], [VISION], timeout=30)
+    except (BrokenPipeError, ConnectionResetError):
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError):
+        logging.getLogger(__name__).warning("Local motion evidence failed.", exc_info=True)
+        return empty_motion("failed")
 
 
 def scan_frames(inputs, folder):
@@ -451,7 +477,8 @@ def read_shot_colors(folder, samples, cv2):
 def analyze_frames(folder):
     """Execute bounded tasks and keep all results tied to their sampled source time."""
     import cv2
-    cv2.setNumThreads(1)
+    # GCD treats a positive thread count as the system pool size.
+    cv2.setNumThreads(0)
     request = json.loads((folder / "samples.json").read_bytes())
     if request.get("colorsOnly"):
         return read_shot_colors(folder, request["samples"], cv2)
@@ -504,6 +531,16 @@ def prepare_primary_ocr(folder, samples, cv2):
     return recognize_primary_ocr(jobs)
 
 
+def graphic_preparation_parallel():
+    """Leave native frame preparation serial when CPU or memory is constrained."""
+    from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
+
+    limits = pilot_resources()
+    threads = limits.threads if limits is not None else host_threads()
+    memory_mib = limits.memory_mib if limits is not None else host_memory_mib()
+    return threads >= 8 and memory_mib >= 8192
+
+
 def analyze_scene_frames(folder, request, cv2, *, ocr=None):
     """Optionally overlap independent OCR and object work in a single scene worker."""
     if not (request.get("pilotFeatures") or {}).get("parallelPrimaryOcr"):
@@ -511,10 +548,10 @@ def analyze_scene_frames(folder, request, cv2, *, ocr=None):
     context = copy_context()
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-primary-ocr") as pool:
         primary = pool.submit(context.run, prepare_primary_ocr, folder, request["samples"], cv2)
-        return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary)
+        return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary, auxiliary=pool)
 
 
-def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
+def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxiliary=None):
     """Run whole-frame, panel, and targeted recognition under one optional OCR policy."""
     from voice_studio.vision.camera_motion import CameraMotion
     from voice_studio.vision.depth_scene import annotate_depth
@@ -592,7 +629,7 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
             try:
                 extra = []
                 if small_objects is not None and sample["sectors"]:
-                    frame["objects"] = small_objects.observe_anchor(detector, image, shot)
+                    frame["objects"] = small_objects.observe_anchor(detector, image, shot, source_path=path)
                 else:
                     sectors = sample["sectors"] or shot in tiled_shots
                     if track_objects:
@@ -648,6 +685,13 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
         except (OSError, RuntimeError, ValueError, cv2.error):
             logging.getLogger(__name__).exception("Perspective display OCR failed; preserving scene evidence")
             perspective_ocr = {"status": "failed"}
+    from voice_studio.vision.scene_graphic_ui import measure_scene_graphic_ui, prepare_scene_graphic_ui
+
+    graphic_prepare = None
+    if auxiliary is not None and graphic_preparation_parallel():
+        # Primary OCR has finished. Reuse its thread for the independent native crops.
+        graphic_prepare = submit_with_context(auxiliary, prepare_scene_graphic_ui,
+                                              folder, request, frame_paths, readings, decode_samples)
     scroll_started = perf_counter()
     screens.retain_recognized_screens(readings)
     supplemental = dense_scroll_samples(folder, request, screens.scroll_candidates)
@@ -682,6 +726,13 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
         pilot_results, state_samples_extra = analyze_screen_pilots(
             folder, request, interfaces, supplemental, screens.scroll_candidates, decode_samples, ocr=ocr,
         )
+    try:
+        pilot_results["graphicUiDetails"] = measure_scene_graphic_ui(
+            folder, request, frame_paths, readings, interfaces, decode_samples, ocr=ocr, prepare=graphic_prepare,
+        )
+    except (OSError, ValueError, RuntimeError, cv2.error, ModError, subprocess.SubprocessError):
+        logging.getLogger(__name__).exception("Graphic UI detail failed; preserving scene evidence")
+        pilot_results["graphicUiDetails"] = {"status": "failed"}
     present = {frame["timeMs"] for frame in frames}
     for shot, stamp, _, _, source_frame in (*supplemental, *state_samples_extra):
         if stamp not in present and stamp in interfaces:
@@ -689,6 +740,13 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
                            "text": [], "objects": [], "objectChecked": False})
             present.add(stamp)
     frames.sort(key=lambda row: row["timeMs"])
+    if features.get("textTrackContinuation"):
+        from voice_studio.vision.scene_text_tracking import read_scene_text_tracks
+
+        with ocr.targeted() if ocr is not None else nullcontext():
+            pilot_results["textTrackContinuation"] = read_scene_text_tracks(
+                folder, request, frames, readings, frame_paths, recognize, cv2,
+            )
     if track_objects:
         from voice_studio.vision.object_track_continuation import continue_object_tracks
         try:
@@ -719,7 +777,8 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None):
         for prefix in ("", "controls-", "scroll-", "states-")
     )
     screen_complete = screen_complete and not any(
-        stages.get(feature) in ("failed", "partial") for feature in ("interfaceStateOcr", "smallUiControls")
+        stages.get(feature) in ("failed", "partial") for feature in
+        ("interfaceStateOcr", "smallUiControls", "graphicUiDetails")
     )
     depth_assist = annotate_depth(frames, request["samples"], folder, cv2)
     cpu_ms, peak_mib = process_usage()

@@ -13,7 +13,7 @@ from time import perf_counter
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from mcp.types import AudioContent, ImageContent, TextContent
+from mcp.types import AudioContent, ImageContent, TextContent, ToolAnnotations
 from pydantic import StrictBool, StrictInt
 from base64 import b64encode
 
@@ -568,6 +568,19 @@ def register_media_graph_tools(mcp, root, studio_root):
         Follow contained_in to its measured frame parent, or incoming contained_in to its children.
         An alias_of edge records an alternate detector label for the same display."""
         return store.node(snapshot_id, node_id, limit, offset)
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @read_lane.offload
+    def media_graph_motion_evidence(snapshot_id: str, start_ms: StrictInt = 0, end_ms: StrictInt | None = None,
+                                    offset: StrictInt = 0, limit: StrictInt = 20) -> dict[str, Any]:
+        """Read bounded local change evidence from a saved snapshot in source milliseconds.
+
+        Regions are measured visual changes, not object identities or camera pose.
+        A confirmed result has consecutive sampled witnesses. Check windows and skippedPairs
+        for incomplete coverage. An unavailable layer requires a new scene analysis with
+        Local changes after stabilization enabled in the Frame change regions mod.
+        """
+        return store.motion_evidence(snapshot_id, start_ms, end_ms, offset, limit)
 
     @mcp.tool()
     @render_lane.offload

@@ -4,10 +4,10 @@ from voice_studio.mod_runtime import model_resource, is_replacement
 
 from argparse import ArgumentParser
 from base64 import b64encode
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
-from itertools import islice
 from functools import lru_cache
 import os
 import sys
@@ -26,12 +26,13 @@ from voice_studio.core.analysis_stages import MAX_ACTIVITY_CUES
 from voice_studio.vision.clothing_review import clothing_worker_session, review_clothing
 from voice_studio.speech.speaker_photos import collect as collect_photos, thumbnail
 from voice_studio.vision.face_reid import Signatures, distinct_faces, face_references, group_tracks
-from voice_studio.core.media_resources import stage_threads
+from voice_studio.core.media_resources import host_threads, stage_threads
 from voice_studio.vision.visual_attributes import visible_attributes
 from voice_studio.vision.facial_expression_model import ExpressionClassifier
 from voice_studio.vision.spatial_color import FaceColorSampler
 
-cv2.setNumThreads(1)
+# Disable nested OpenCV scheduling inside the process's bounded YuNet pool.
+cv2.setNumThreads(0)
 
 def overlap(left, right):
     """Measure IoU between two face boxes."""
@@ -121,11 +122,16 @@ def load_frames(video_path, yunet_path, signatures, storage, sampling="dense", p
 
 def detect_source_frames(source, create_detector, sampling):
     """Select dense or adaptive detection while preserving source frame order."""
-    cores = stage_threads(os.cpu_count() or 1)
-    workers = os.getenv("VOICE_YUNET_WORKERS", "2" if cores >= 8 else "1")
-    if sampling == "dense" and workers == "2" and cores >= 6:
-        yield from parallel_detections(source, create_detector)
-        return
+    cores = stage_threads(host_threads())
+    worker_default = "3" if cores >= 10 else "2" if cores >= 8 else "1"
+    workers = os.getenv("VOICE_YUNET_WORKERS", worker_default)
+    if sampling == "dense":
+        if workers == "3" and cores >= 10:
+            yield from parallel_detections(source, create_detector, workers=3)
+            return
+        if workers == "2" and cores >= 6:
+            yield from parallel_detections(source, create_detector)
+            return
     detector = create_detector()
     if sampling == "adaptive":
         yield from detect_adaptively(source, lambda frame: detector.detect(frame)[1])
@@ -134,8 +140,8 @@ def detect_source_frames(source, create_detector, sampling):
             yield sample, detector.detect(sample.color)[1], True
 
 
-def parallel_detections(source, create_detector):
-    """Use two separate YuNet instances with at most four decoded frames queued."""
+def parallel_detections(source, create_detector, *, workers=2):
+    """Run private detector instances with an ordered queue of four decoded frames."""
     state = local()
 
     def initialize():
@@ -146,9 +152,15 @@ def parallel_detections(source, create_detector):
         """Return measurements linked to the exact input frame."""
         return sample, state.detector.detect(sample.color)[1], True
 
-    with ThreadPoolExecutor(max_workers=2, initializer=initialize, thread_name_prefix="yunet") as workers:
-        while batch := list(islice(source, 4)):
-            yield from workers.map(detect, batch)
+    # Refill one slot at a time so a slow frame cannot stall all subsequent submissions.
+    with ThreadPoolExecutor(max_workers=workers, initializer=initialize, thread_name_prefix="yunet") as executor:
+        pending = deque()
+        for sample in source:
+            pending.append(executor.submit(detect, sample))
+            if len(pending) == 4:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
 
 
 def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=None, expressions=None):
@@ -218,7 +230,24 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
     return FaceScan(frames, tracks, width, height, shots, previews, identity_cuts, estimated_frames,
                     pilot.data() if pilot is not None else None, expressions, color)
 
-def mouth_crop(frame, size, x_center, y_center):
+class CropScratch:
+    """Own frame reads, resizing and temporary border padding for one scoring call."""
+
+    def __init__(self, shape):
+        self.frame = np.empty(shape, dtype=np.uint8)
+        self.frame_bytes = memoryview(self.frame).cast("B")
+        self.resized = np.empty((224, 224), dtype=np.uint8)
+        self.padding = np.empty(0, dtype=np.uint8)
+
+    def padded_raster(self, height, width):
+        """Borrow a contiguous raster until the next crop reuses the scratch."""
+        count = height * width
+        if count > self.padding.size:
+            self.padding = np.empty(max(count, self.padding.size * 2), dtype=np.uint8)
+        return self.padding[:count].reshape(height, width)
+
+
+def mouth_crop(frame, size, x_center, y_center, *, scratch=None):
     """Extract the model crop with the same constant border as a padded full frame."""
     padding = int(size * 1.8)
     x_center += padding
@@ -229,14 +258,23 @@ def mouth_crop(frame, size, x_center, y_center):
     top, bottom, left, right = (value - padding for value in (top, bottom, left, right))
     crop = frame[max(0, top):max(0, bottom), max(0, left):max(0, right)]
     if not crop.size:
-        return np.full((max(0, bottom - top), max(0, right - left)), 110, dtype=frame.dtype)
+        shape = (max(0, bottom - top), max(0, right - left))
+        if scratch is None:
+            return np.full(shape, 110, dtype=frame.dtype)
+        crop = scratch.padded_raster(*shape)
+        crop.fill(110)
+        return crop
     border = (max(0, -top), max(0, bottom - height), max(0, -left), max(0, right - width))
-    if any(border):
-        crop = np.pad(crop, (border[:2], border[2:]), mode="constant", constant_values=110)
-    return crop
+    if not any(border):
+        return crop
+    if scratch is None:
+        return np.pad(crop, (border[:2], border[2:]), mode="constant", constant_values=110)
+    above, below, before, after = border
+    output = scratch.padded_raster(crop.shape[0] + above + below, crop.shape[1] + before + after)
+    return cv2.copyMakeBorder(crop, *border, cv2.BORDER_CONSTANT | cv2.BORDER_ISOLATED, dst=output, value=110)
 
 
-def build_features(frames, track, samples):
+def build_features(frames, track, samples, *, scratch=None):
     """Align normalized face crops with 16 kHz MFCC features."""
     from voice_studio.vendor.speech_features.base import mfcc as speech_mfcc
     from scipy.ndimage import median_filter
@@ -255,14 +293,13 @@ def build_features(frames, track, samples):
     count = min(len(frame_indices), len(mfcc) // 4)
     # Only retain the model's 112px crop and reuse one resize buffer.
     crops = np.empty((count, 112, 112), dtype=np.uint8)
-    resized = np.empty((224, 224), dtype=np.uint8)
-    frame = np.empty(frames.shape, dtype=np.uint8)
-    writable_frame = memoryview(frame).cast("B")
+    if scratch is None:
+        scratch = CropScratch(frames.shape)
     for index in range(count):
-        frames.read_into(frame_indices[index], writable_frame)
-        crop = mouth_crop(frame, sizes[index], centers_x[index], centers_y[index])
-        cv2.resize(crop, (224, 224), dst=resized)
-        crops[index] = resized[56:168, 56:168]
+        frames.read_into(frame_indices[index], scratch.frame_bytes)
+        crop = mouth_crop(scratch.frame, sizes[index], centers_x[index], centers_y[index], scratch=scratch)
+        cv2.resize(crop, (224, 224), dst=scratch.resized)
+        crops[index] = scratch.resized[56:168, 56:168]
     return crops, mfcc[:count * 4]
 
 @lru_cache(maxsize=1)
@@ -272,7 +309,9 @@ def load_model(weights_path):
     from voice_studio.vendor.light_asd.Model import ASD_Model
     from voice_studio.vendor.light_asd.loss import lossAV
 
-    torch.set_num_threads(stage_threads(4))
+    # Six threads capture most of the measured CPU speedup on larger hosts.
+    cores = stage_threads(host_threads())
+    torch.set_num_threads(min(cores, 6 if cores >= 10 else 4))
     weights = torch.load(weights_path, map_location='cpu', weights_only=True)
     network = ASD_Model()
     classifier = lossAV()
@@ -281,22 +320,71 @@ def load_model(weights_path):
         module.eval()
     return network, classifier
 
-def audio_visual_scores(network, classifier, video, audio):
-    """Average the same six votes, computing identical clipped windows only once."""
+class AudioVisualScratch:
+    """Reuse float model inputs across overlapping windows and consecutive tracks."""
+
+    def __init__(self):
+        self.video = None
+        self.audio = None
+
+    def prepare(self, video, audio, max_frames):
+        """Reserve at most one model window before traversing overlapping windows."""
+        import torch
+
+        frame_capacity = min(len(video), max_frames)
+        audio_capacity = min(len(audio), max_frames * 4)
+        if self.video is None or self.video.shape[1] < frame_capacity:
+            self.video = torch.empty((1, frame_capacity, *video.shape[1:]), dtype=torch.float32)
+        if self.audio is None or self.audio.shape[1] < audio_capacity:
+            self.audio = torch.empty((1, audio_capacity, *audio.shape[1:]), dtype=torch.float32)
+
+    def inputs(self, video, audio):
+        """Return model input views valid until the next synchronous prediction."""
+        import torch
+
+        visual = self.video[:, :len(video)]
+        acoustic = self.audio[:, :len(audio)]
+        visual[0].copy_(torch.from_numpy(video))
+        acoustic[0].copy_(torch.from_numpy(audio))
+        return acoustic, visual
+
+
+def acoustic_features(network, acoustic):
+    """Run the audio frontend under the worker thread's own inference context."""
     import torch
 
+    with torch.inference_mode():
+        return network.forward_audio_frontend(acoustic)
+
+
+def audiovisual_embeddings(network, acoustic, visual, audio_worker):
+    """Overlap independent frontends without letting a task outlive borrowed inputs."""
+    if audio_worker is None:
+        return network.forward_audio_frontend(acoustic), network.forward_visual_frontend(visual)
+    acoustic_task = audio_worker.submit(acoustic_features, network, acoustic)
+    try:
+        visual_embedding = network.forward_visual_frontend(visual)
+    finally:
+        acoustic_embedding = acoustic_task.result()
+    return acoustic_embedding, visual_embedding
+
+
+def audio_visual_scores(network, classifier, video, audio, *, scratch=None, audio_worker=None):
+    """Average the same six votes, computing identical clipped windows only once."""
+    if scratch is None:
+        scratch = AudioVisualScratch()
+    durations = (1, 2, 3, 4, 5, 6)
+    scratch.prepare(video, audio, max(durations) * 25)
     votes = []
     windows = {}
-    for duration in (1, 2, 3, 4, 5, 6):
+    for duration in durations:
         window_scores = []
         for begin in range(0, len(video), duration * 25):
             end = min(len(video), begin + duration * 25)
             bounds = (begin, end)
             if bounds not in windows:
-                a = torch.as_tensor(audio[None, begin * 4:end * 4], dtype=torch.float32)
-                v = torch.as_tensor(video[None, begin:end], dtype=torch.float32)
-                embed_a = network.forward_audio_frontend(a)
-                embed_v = network.forward_visual_frontend(v)
+                acoustic, visual = scratch.inputs(video[begin:end], audio[begin * 4:end * 4])
+                embed_a, embed_v = audiovisual_embeddings(network, acoustic, visual, audio_worker)
                 scores = classifier(network.forward_audio_visual_backend(embed_a, embed_v), labels=None)
                 windows[bounds] = scores.tolist()
             window_scores.extend(windows[bounds])
@@ -373,11 +461,18 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     remaining = MAX_RECHECKS if threshold or (color and color.mouth) else 0
     rechecks = {"attempted": 0, "accepted": 0}
 
+    inputs = AudioVisualScratch()
+
     def infer(video, audio):
         """Use the resident Light-ASD model for a baseline or clipped follow-up."""
-        return audio_visual_scores(network, classifier, video, audio)
+        return audio_visual_scores(network, classifier, video, audio, scratch=inputs,
+                                   audio_worker=audio_worker)
 
-    with torch.inference_mode():
+    crop_scratch = None
+    cores = stage_threads(host_threads())
+    can_overlap = cores >= 14 and 2 * torch.get_num_threads() + 2 <= cores
+    audio_scope = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-audio") if can_overlap else nullcontext()
+    with torch.inference_mode(), audio_scope as audio_worker:
         for number, track in enumerate(tracks, 1):
             if len(track) < 12:
                 continue
@@ -388,7 +483,9 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
             ]
             if not overlapping or first_frame * 640 >= len(samples):
                 continue
-            video, audio = build_features(frames, track, samples)
+            if crop_scratch is None:
+                crop_scratch = CropScratch(frames.shape)
+            video, audio = build_features(frames, track, samples, scratch=crop_scratch)
             if len(video) < 2:
                 continue
             scores = infer(video, audio)

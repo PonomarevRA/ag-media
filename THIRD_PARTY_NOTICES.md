@@ -56,3 +56,10 @@ The existing resource record flags these release questions:
 
 Use the official source links in `THIRD-PARTY.md` for that review. Preserve
 uncertainty where source-code licensing and artifact redistribution differ.
+
+## macOS virtual audio driver
+
+The optional driver installer contains [libASPL](https://github.com/gavv/libASPL/tree/633e0f70203edd87d320fc5a3cae901e1363aac5)
+by Victor Gaydov and contributors (MIT). The driver bundle includes the upstream
+LICENSE, LICENSE.apple2012 and LICENSE.apple2020 notices in Contents/Resources.
+The installer runs only when the user chooses to install the driver.

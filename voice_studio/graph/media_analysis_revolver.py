@@ -10,6 +10,7 @@ from shutil import which
 import sys
 import zlib
 from tempfile import NamedTemporaryFile
+from threading import Lock
 
 from voice_studio.synthesis.engines import ROOT
 from voice_studio.speech.person_mentions import BRIDGE
@@ -73,13 +74,19 @@ def analysis_fingerprint(source_digest, settings, *, environment_names=None):
 class AnalysisRevolver:
     """Run a stage or a nested group, sharing one exact-input checkpoint directory."""
 
-    def __init__(self, directory=None, counts=None):
+    def __init__(self, directory=None, counts=None, counter_lock=None):
         self.directory = directory
         self.counts = counts if counts is not None else {"reused": 0, "saved": 0, "writeFailures": 0}
+        self.counter_lock = counter_lock if counter_lock is not None else Lock()
+
+    def add_count(self, name, difference=1):
+        """Update telemetry shared by nested stages without locking report processing."""
+        with self.counter_lock:
+            self.counts[name] += difference
 
     def child(self, name):
         """Give a subtask a separate namespace and share the parent's counters."""
-        return AnalysisRevolver(self.directory / name if self.directory else None, self.counts)
+        return AnalysisRevolver(self.directory / name if self.directory else None, self.counts, self.counter_lock)
 
     def child_for_input(self, name, value):
         """Namespace a child by its upstream result so different results cannot share state."""
@@ -101,7 +108,7 @@ class AnalysisRevolver:
             return None
         if not isinstance(value, dict) or not all(key in value for key in required):
             return None
-        self.counts["reused"] += 1
+        self.add_count("reused")
         return value
 
     def save(self, stage, value):
@@ -118,9 +125,9 @@ class AnalysisRevolver:
                 handle.flush()
                 os.fsync(handle.fileno())
             temporary.replace(self.directory / (stage + ".json.gz"))
-            self.counts["saved"] += 1
+            self.add_count("saved")
         except (OSError, ValueError):
-            self.counts["writeFailures"] += 1
+            self.add_count("writeFailures")
             LOGGER.warning("Could not checkpoint media stage %s", stage, exc_info=True)
         finally:
             if temporary:

@@ -1,6 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {frameAnalysisAt, frameAnnotation, indexFrameAnalysis, paintFrameAnalysis, paintRhythmDetails, paintTechnicalFrame, personCountAt, previewChangeRegions, previewExportPlan, sceneFrameAt} from "../web/video-overlay.js";
+import {frameAnalysisAt, frameAnnotation, frameMarkAt, indexFrameAnalysis, paintFrameAnalysis, paintRhythmDetails, paintTechnicalFrame, personCountAt, previewChangeRegions, previewExportPlan, sceneFrameAt} from "../web/video-overlay.js";
+
+test("graphic UI children are selectable without previews from a later frame", () => {
+  const elements = [{role: "repeated_tile", box: [.1, .1, .2, .2]},
+    {role: "tile_label", box: [.12, .12, .04, .05], text: "10"},
+    {role: "pictogram", box: [.12, .18, .04, .05], shapeGroup: 1}];
+  const sample = [{timeMs: 1000, interfaces: [{panelType: "graphic-ui", box: [0, 0, 1, 1], elements}]}];
+  const context = {save() {}, restore() {}, strokeRect() {}, setLineDash() {}};
+  const frameAt = time => {
+    let frame;
+    paintTechnicalFrame(context, {}, [], [], [0, 1300], time, 100, 100, null, [], undefined,
+      value => { frame = value; }, sample);
+    return frame;
+  };
+  assert.deepEqual(frameAt(999).panels, []);
+  assert.equal(frameMarkAt(frameAt(1000), .13, .14).text, "10");
+  assert.equal(frameMarkAt(frameAt(1200), .13, .19).frame.panels[0].role, "pictogram");
+  assert.deepEqual(frameAt(1300).panels, []);
+});
 
 test("reviewed change regions remain inspectable briefly on the same shot", () => {
   const region = {box: [.61, .15, .30, .28], recognition: {status: "unclassified"}};

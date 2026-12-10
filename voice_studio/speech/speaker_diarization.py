@@ -27,7 +27,7 @@ def ready():
 
 
 @model_provider('speech.diarization', 'builtin.pyannote-segmentation')
-def detect_turns(wav, speaker_count, *, merge_similar=False):
+def detect_turns(wav, speaker_count, *, merge_similar=False, timeout=180):
     """Isolate native inference in a child process and return millisecond intervals."""
     if not ready():
         raise ValueError("Локальная модель разделения говорящих недоступна.")
@@ -35,7 +35,7 @@ def detect_turns(wav, speaker_count, *, merge_similar=False):
         output = analysis_check_output(
             worker_command(sys.executable, "voice_studio.speech.speaker_diarization", wav, speaker_count or -1,
                            "0.72" if merge_similar else "0.50"),
-            env=runtime_environment("sherpa", worker_environment()), stderr=subprocess.DEVNULL, timeout=180,
+            env=runtime_environment("sherpa", worker_environment()), stderr=subprocess.DEVNULL, timeout=timeout,
         )
         return json.loads(output)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

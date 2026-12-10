@@ -227,3 +227,53 @@ test("contrast shares up to four qualified fine splits and strips deeper input",
   const actual = items[0].contrastGrid.cells.slice(0, 2).map(parent => parent.children);
   assert.deepEqual(actual, [[color, fineResult, fineResult, fineResult], [fineResult, color, color, color]]);
 });
+
+test("motion filters overlapping source intervals, paginates, and leaves report coverage explicit", async () => {
+  const event = (startMs, endMs, evidence = "candidate") => ({startMs, endMs,
+    representativeMs: endMs - 1, evidence, sampleCount: evidence === "confirmed" ? 2 : 1,
+    box: [.1, .2, .3, .4], changedPixels: 60, private: "private-region"});
+  const motionEvidence = {status: "ok", basis: "stabilized-local-motion", omittedEvents: 1,
+    coverage: {sampleCount: 22, pairCount: 21, measuredPairCount: 13, skippedPairs: 8, windows: [
+      {startMs: 0, endMs: 1400, private: "private-window"},
+      {startMs: 1700, endMs: 3000}, {startMs: 3100, endMs: 3900},
+    ]}, events: [event(300, 1000), event(950, 1101, "confirmed"),
+      {...event(1101, 1102), representativeMs: 1102}, event(1200, 1201), event(3000, 3100)],
+  };
+  const {tool, bridge, signal} = connectedFixture({durationMs: 4000, sceneEvidence: {motionEvidence}});
+  assert.ok(tool.inputSchema.properties.kind.enum.includes("motion"));
+  const first = await tool.execute({kind: "motion", start_ms: 1000, end_ms: 3000, limit: 1});
+  assert.equal(first.status, "ok");
+  assert.equal(first.basis, "stabilized-local-motion");
+  assert.equal(first.omittedEvents, 1);
+  assert.equal(first.total, 2);
+  assert.equal(first.nextOffset, 1);
+  assert.deepEqual(first.coverage, {...motionEvidence.coverage, windows: [
+    {startMs: 0, endMs: 1400}, {startMs: 1700, endMs: 3000},
+  ]});
+  assert.deepEqual(first.items, [{startMs: 950, endMs: 1101, representativeMs: 1100,
+    evidence: "confirmed", sampleCount: 2, changedPixels: 60, box: [.1, .2, .3, .4]}]);
+  assert.doesNotMatch(JSON.stringify(first), /private-/);
+  const second = await tool.execute({kind: "motion", start_ms: 1000, end_ms: 3000, offset: first.nextOffset});
+  assert.deepEqual(second.items.map(item => item.startMs), [1200]);
+  assert.equal(second.nextOffset, null);
+  const result = await bridge.execute({name: "ui_frame_geometry", revision: bridge.inspect().revision,
+    expiresAtMs: Date.now() + 3000,
+    arguments: {kind: "motion", start_ms: 1000, end_ms: 3000, limit: 1}}, signal);
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.result, first);
+});
+
+test("motion status distinguishes report absence, unmeasured, measured empty and worker failure", async () => {
+  for (const status of ["ok", "unavailable", "failed"]) {
+    const coverage = {sampleCount: 2, pairCount: 1, measuredPairCount: Number(status === "ok"),
+      skippedPairs: Number(status !== "ok"), windows: []};
+    const {tool} = connectedFixture({sceneEvidence: {motionEvidence: {status, coverage, events: []}}});
+    const page = await tool.execute({kind: "motion"});
+    assert.equal(page.status, status);
+    assert.deepEqual(page.coverage, coverage);
+    assert.deepEqual(page.items, []);
+    assert.equal(page.nextOffset, null);
+  }
+  assert.equal((await connectedFixture(null).tool.execute({kind: "motion"})).status, "no-report");
+  assert.equal((await connectedFixture({}).tool.execute({kind: "motion"})).status, "not-measured");
+});

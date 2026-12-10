@@ -1,6 +1,9 @@
 """Measure optional scene geometry on bounded samples of the native video clock."""
 
 from bisect import bisect_left
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 import json
 import logging
 from math import atan2, cos, degrees, hypot, radians, sin
@@ -8,10 +11,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from threading import Event, local
 from time import perf_counter
 
 from voice_paths import temporary_directory
+from voice_studio.core.analysis_cancel import CANCELLATION, analysis_cancellation
 from voice_studio.core.analysis_stages import queued_stage_slot
+from voice_studio.mod_runtime import submit_with_context
 from voice_studio.vision.scene_sampling import evenly_spaced, label_visible_faces
 from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, run_worker
 from voice_studio.vision.video_scene import decode_samples, merge_shot_cuts, scan_frames, scene_source_inputs
@@ -77,9 +83,6 @@ def analyze_window(source, formats, window, cuts, timeline, budget, geometry, rh
         plan = geometry_plan(frames, merged, budget)
         if not plan:
             return [], []
-        # JPEG can erase soft card boundaries before the rhythm check can qualify them.
-        encoding = {"lossless": True, "max_side": MAX_GEOMETRY_FRAME_SIDE} if geometry else {}
-        decode_samples(inputs, folder, plan, timeout=120, **encoding)
         for row in plan:
             row["timeMs"] += start
             if "previousMs" in row:
@@ -88,10 +91,34 @@ def analyze_window(source, formats, window, cuts, timeline, budget, geometry, rh
             label_visible_faces(plan, timeline)
         request = {"samples": plan, "geometry": geometry, "rhythm": rhythm,
                    "lossless": geometry, "sourceSize": source_size, "perspective": perspective_mode()}
-        (folder / "geometry.json").write_text(json.dumps(request), encoding="utf-8")
         native_times = [frames[index][1] + start for index in merged if 0 < index < len(frames)]
-        rows = run_worker("voice_studio.vision.geometry_track", [folder], [VISION], timeout=120)
-        return rows, native_times
+        return measure_window_frames(inputs, folder, plan, request), native_times
+
+
+def measure_window_frames(inputs, folder, plan, request):
+    """Prefer the bounded lossless pipe and retain file sampling on decoder failure."""
+    from voice_studio.vision.geometry_frame_pipe import geometry_frame_command
+
+    geometry = request["geometry"]
+    descriptor = folder / "geometry.json"
+    worker = "voice_studio.vision.geometry_track"
+    if geometry:
+        try:
+            command = geometry_frame_command(inputs, folder, plan, MAX_GEOMETRY_FRAME_SIDE)
+            descriptor.write_text(json.dumps({**request, "frameCommand": command}), encoding="utf-8")
+            # Even direct callers need a process group for the nested decoder on timeout.
+            scope = nullcontext() if CANCELLATION.get() is not None else analysis_cancellation(Event())
+            with scope:
+                return run_worker(worker, [folder], [VISION], timeout=120)
+        except (BrokenPipeError, ConnectionResetError):
+            raise
+        except (OSError, ValueError, subprocess.SubprocessError):
+            logging.getLogger(__name__).warning("Geometry sample pipe failed; retrying with files.", exc_info=True)
+    # JPEG can erase soft card boundaries before the rhythm check can qualify them.
+    encoding = {"lossless": True, "max_side": MAX_GEOMETRY_FRAME_SIDE} if geometry else {}
+    decode_samples(inputs, folder, plan, timeout=120, **encoding)
+    descriptor.write_text(json.dumps(request), encoding="utf-8")
+    return run_worker(worker, [folder], [VISION], timeout=120)
 
 
 def measure_video_geometry(source, formats, duration, report, *, geometry, rhythm, emit, source_size=None):
@@ -188,49 +215,115 @@ def source_rhythm_steps(rhythms, decoded_shape, source_size):
 
 
 def run(folder):
-    """Read the selected frames in order, holding only the last image for roll estimates."""
+    """Read one bounded sample stream or use the compatible file representation."""
     import cv2
-    from voice_studio.vision.camera_motion import CameraScratch, estimate_camera_motion
+    from voice_studio.vision.geometry_frame_pipe import geometry_frame_pipe
+
+    cv2.setNumThreads(0)
+    request = json.loads((folder / "geometry.json").read_text(encoding="utf-8"))
+    workers = min(len(request["samples"]), geometry_workers())
+    if "frameCommand" in request:
+        with geometry_frame_pipe(request["frameCommand"], MAX_GEOMETRY_FRAME_SIDE, slots=max(2, workers + 1)) as read:
+            return measure_frames(request, read, workers=workers)
+    extension = "png" if request.get("lossless") else "jpg"
+    return measure_frames(request, lambda index: cv2.imread(str(folder / f"{index:04d}.{extension}")),
+                          workers=workers)
+
+
+def geometry_workers():
+    """Enable bounded per-frame concurrency only within the host or configured budget."""
+    from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
+
+    resources = pilot_resources()
+    threads = resources.threads if resources is not None else host_threads()
+    memory = resources.memory_mib if resources is not None else host_memory_mib()
+    maximum = 3 if threads >= 8 and memory >= 8192 else 1
+    configured = os.environ.get("VOICE_GEOMETRY_WORKERS", "")
+    return min(maximum, int(configured)) if configured in {"1", "2", "3"} else maximum
+
+
+def ordered_frames(samples, read_frame, analyze, workers):
+    """Yield evidence in source order while keeping at most one input per worker pending."""
+    if workers <= 1:
+        for index, sample in enumerate(samples):
+            image = read_frame(index)
+            yield sample, image, analyze(sample, image)
+        return
+    pending = deque()
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="geometry-frame") as pool:
+        for index, sample in enumerate(samples):
+            image = read_frame(index)
+            future = submit_with_context(pool, analyze, sample, image)
+            pending.append((sample, image, future))
+            if len(pending) == workers:
+                first, raster, result = pending.popleft()
+                yield first, raster, result.result()
+        while pending:
+            first, raster, result = pending.popleft()
+            yield first, raster, result.result()
+
+
+def frame_analyzer(request):
+    """Make a per-frame analyzer with one lazily allocated workspace per thread."""
     from voice_studio.vision.frame_contrast import ContrastScratch
     from voice_studio.vision.frame_geometry import analyze_frame_geometry
     from voice_studio.vision.frame_texture import TextureScratch
     from voice_studio.vision.frame_texture_grid import TextureGridScratch
-    from voice_studio.vision.perspective_tracking import corroborate_families, corroborate_surfaces
-    from voice_studio.vision.road_boundary_tracking import carry_road_boundary
     from voice_studio.vision.screen_geometry import interface_blocks
 
-    cv2.setNumThreads(2)
-    request = json.loads((folder / "geometry.json").read_text(encoding="utf-8"))
-    previous = None
-    rows = []
-    extension = "png" if request.get("lossless") else "jpg"
     mode = request.get("perspective", perspective_mode())
+    geometry = request["geometry"]
+    rhythm = request["rhythm"]
     texture_grid = request.get("textureGrid", True)
     source_size = request.get("sourceSize")
-    texture_scratch = TextureScratch()
-    texture_grid_scratch = TextureGridScratch()
-    contrast_scratch = ContrastScratch()
-    camera_scratch = CameraScratch()
-    for index, sample in enumerate(request["samples"]):
-        image = cv2.imread(str(folder / f"{index:04d}.{extension}"))
+    scratch = local()
+
+    def analyze(sample, image):
+        """Measure only the current frame using this worker's exclusive scratch."""
         if image is None:
-            previous = None
-            continue
-        stamp = sample["timeMs"]
+            return None, None
+        if not hasattr(scratch, "texture"):
+            scratch.texture = TextureScratch()
+            scratch.texture_grid = TextureGridScratch()
+            scratch.contrast = ContrastScratch()
         pixel_scale = (1., 1.)
         if source_size and all(source_size):
             height, width = image.shape[:2]
             pixel_scale = (source_size[0] / width, source_size[1] / height)
-        facts = analyze_frame_geometry(image, geometry=request["geometry"], rhythm=request["rhythm"], perspective=mode,
-                                       texture_scratch=texture_scratch, contrast_scratch=contrast_scratch,
-                                       texture_grid=texture_grid, texture_grid_scratch=texture_grid_scratch,
-                                       decoded_pixel_scale=pixel_scale)
+        facts = analyze_frame_geometry(
+            image, geometry=geometry, rhythm=rhythm, perspective=mode,
+            texture_scratch=scratch.texture, contrast_scratch=scratch.contrast,
+            texture_grid=texture_grid, texture_grid_scratch=scratch.texture_grid,
+            decoded_pixel_scale=pixel_scale,
+        )
         source_rhythm_steps(facts["rhythms"], image.shape, source_size)
+        mask = None
+        if geometry:
+            blocks = interface_blocks(image, frame_rhythms=facts.get("rhythms"))
+            facts["interfaceBlocks"] = source_interface_steps(blocks, image.shape, source_size)
+            mask = excluded_pixels(image, sample.get("faces"))
+        return facts, mask
+
+    return analyze
+
+
+def measure_frames(request, read_frame, *, workers=1):
+    """Join native observations in order and associate only the previous image."""
+    from voice_studio.vision.camera_motion import CameraScratch, estimate_camera_motion
+    from voice_studio.vision.perspective_tracking import corroborate_families, corroborate_surfaces
+    from voice_studio.vision.road_boundary_tracking import carry_road_boundary
+
+    previous = None
+    rows = []
+    mode = request.get("perspective", perspective_mode())
+    camera_scratch = CameraScratch()
+    for sample, image, (facts, mask) in ordered_frames(request["samples"], read_frame, frame_analyzer(request), workers):
+        if image is None:
+            previous = None
+            continue
+        stamp = sample["timeMs"]
         row = {"timeMs": stamp, **facts}
         if request["geometry"]:
-            blocks = interface_blocks(image, frame_rhythms=facts.get("rhythms"))
-            row["interfaceBlocks"] = source_interface_steps(blocks, image.shape, source_size)
-            mask = excluded_pixels(image, sample.get("faces"))
             if (previous is not None and sample.get("previousMs") == previous[0]
                     and previous[1].shape == image.shape):
                 before, prior_image, prior_facts, prior_mask = previous

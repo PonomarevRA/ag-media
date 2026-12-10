@@ -11,6 +11,8 @@ import wave
 
 from voice_paths import temporary_directory
 from voice_studio.audio.pauses import quiet_spans
+from voice_studio.prosody.matrix_semantics import MatrixSemantics
+from voice_studio.synthesis.dub_local_prosody import shape_local_prosody
 from voice_studio.synthesis.expressive_dub import level_shape, mix_correction, pitch_candidate
 from voice_studio.synthesis.prosody_alignment import RATE, write_pcm
 
@@ -99,7 +101,7 @@ def _bounded_gains(source_levels, dry_levels, dry, pitched):
     return gains
 
 
-def shape_cue(reference, dry, folder):
+def shape_cue(reference, dry, folder, *, background=None):
     """Return equal-length dynamics-only and dynamics+pitch versions and block evidence."""
     reference_shape, dry_shape = level_shape(reference), level_shape(dry)
     ref_level, dub_level = reference_shape[0], dry_shape[0]
@@ -117,7 +119,8 @@ def shape_cue(reference, dry, folder):
         generated = _relative_levels(before_dub, dub_level)
         # Pitch is independent of the gain curve, and an absent filter still allows dynamics.
         try:
-            pitched, pitch = pitch_candidate(source_block, dry_block, folder)
+            bed_block = background[2 * first:2 * last] if background is not None else None
+            pitched, pitch = pitch_candidate(source_block, dry_block, folder, background=bed_block)
         except AUDIO_ERRORS:
             pitched, pitch = dry_block, {"status": "skipped", "reason": "pitch processing unavailable"}
         gains = _bounded_gains(original, generated, dry_block, pitched)
@@ -147,17 +150,20 @@ def _copy_until(source, targets, end):
             target.writeframesraw(pcm)
 
 
-def render_phrase_prosody(reference_path, dry_path, cues, output, *, dynamics_output=None):
+def render_phrase_prosody(reference_path, dry_path, cues, output, *, dynamics_output=None, background_path=None,
+                          matrix_languages=None, matrix_automatic=True):
     """Render contour transfer on the video clock and leave gaps and unmatched cues intact.
 
     The source stem and dub are 24 kHz mono PCM16 starting at the video origin.
     Supplying a second destination produces a level-only comparison in the same pass.
     """
     rows = []
+    semantics = MatrixSemantics(*matrix_languages) if matrix_languages and matrix_automatic else None
     with ExitStack() as stack:
         reference = stack.enter_context(wave.open(str(reference_path), "rb"))
         dry = stack.enter_context(wave.open(str(dry_path), "rb"))
-        for stream in (reference, dry):
+        background = stack.enter_context(wave.open(str(background_path), "rb")) if background_path else None
+        for stream in (reference, dry) if background is None else (reference, dry, background):
             if (stream.getframerate(), stream.getnchannels(), stream.getsampwidth()) != (RATE, 1, 2):
                 raise ValueError("Phrase prosody requires 24 kHz mono PCM16.")
         targets = []
@@ -179,9 +185,21 @@ def render_phrase_prosody(reference_path, dry_path, cues, output, *, dynamics_ou
             source = _slot(reference, _sample(source_start), _sample(source_end))
             if not source:
                 continue
+            bed = _slot(background, _sample(source_start), _sample(source_end)) if background else None
             _copy_until(dry, targets, left)
             candidate = dry.readframes(right - left)
-            level, full, evidence = shape_cue(source, candidate, folder)
+            level, full, evidence = shape_cue(source, candidate, folder, background=bed if bed else None)
+            if matrix_languages and (matrix_automatic or cue.get("prosodyBlockPlan")):
+                source_language, dub_language = matrix_languages
+                text_key = "englishText" if dub_language == "en" else "targetText"
+                full, local = shape_local_prosody(source, full, folder, source_language=source_language,
+                                                  dub_language=dub_language, source_text=cue.get("sourceText", ""),
+                                                  dub_text=cue.get("spokenText") or cue.get(text_key, ""),
+                                                  background=bed or None, semantics=semantics,
+                                                  block_plan=cue.get("prosodyBlockPlan"))
+                evidence["localMatrix"] = local
+                if local["status"] == "applied":
+                    evidence["status"] = "applied"
             targets[0].writeframesraw(full)
             if dynamics_output is not None:
                 targets[1].writeframesraw(level)
@@ -191,11 +209,13 @@ def render_phrase_prosody(reference_path, dry_path, cues, output, *, dynamics_ou
     return rows
 
 
-def apply_phrase_prosody(reference, dialogue, cues):
+def apply_phrase_prosody(reference, dialogue, cues, *, background_path=None, matrix_languages=None,
+                         matrix_automatic=True):
     """Replace fitted dialogue atomically only when the optional acoustic stage succeeds."""
     output = dialogue.with_name("dialogue-with-source-prosody.wav")
     try:
-        rows = render_phrase_prosody(reference, dialogue, cues, output)
+        rows = render_phrase_prosody(reference, dialogue, cues, output, background_path=background_path,
+                                     matrix_languages=matrix_languages, matrix_automatic=matrix_automatic)
         changed = sum(row["status"] == "applied" for row in rows)
         if changed:
             output.replace(dialogue)

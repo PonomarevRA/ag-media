@@ -32,6 +32,76 @@ CHANNEL_VALUES = np.arange(256, dtype=np.float32).reshape(1, 256, 1)
 PIXEL_LUT = np.asarray((CHANNEL_VALUES - MEAN) / STD, dtype=np.float32)
 
 
+class DetectorInputScratch:
+    """Prepare NanoDet input in buffers owned by one detector."""
+
+    def __init__(self):
+        """Allocate the letterbox, interleaved pixels and planar input once."""
+        self.padded = np.full((SIDE, SIDE, 3), 114, dtype=np.uint8)
+        self.pixels = np.empty((SIDE, SIDE, 3), dtype=np.float32)
+        self.blob = np.empty((1, 3, SIDE, SIDE), dtype=np.float32)
+        self.planes = tuple(self.blob[0])
+        self.shape = None
+
+    def prepare(self, resized, left, top):
+        """Reuse the padding when consecutive inputs share the same dimensions."""
+        height, width = resized.shape[:2]
+        if self.shape != (height, width):
+            self.padded.fill(114)
+            self.shape = (height, width)
+        self.padded[top:top + height, left:left + width] = resized
+        cv2.LUT(self.padded, PIXEL_LUT, dst=self.pixels)
+        cv2.split(self.pixels, self.planes)
+        return self.blob
+
+
+class DetectorOutputScratch:
+    """Reuse array storage while decoding the NanoDet output heads."""
+
+    def __init__(self, dtype=np.float32):
+        """Size storage for the finest output stride and use views for smaller grids."""
+        count = (SIDE // 8) ** 2
+        self.row_offsets = np.arange(count, dtype=np.intp) * len(LABELS)
+        self.class_ids = np.empty(count, dtype=np.intp)
+        self.gather = np.empty(count, dtype=np.intp)
+        self.confidence = np.empty(count, dtype=dtype)
+        self.eligible = np.empty(count, dtype=bool)
+        self.above_threshold = np.empty(count, dtype=bool)
+        self.logits = np.empty((count, 4, 8), dtype=dtype)
+        self.normalizer = np.empty((count, 4, 1), dtype=dtype)
+        self.offsets = np.empty((count, 4), dtype=np.result_type(dtype, np.int64))
+        self.bins = np.arange(8)
+
+    def candidates(self, probabilities, *, people, minimum_score):
+        """Select the original winning class per row and keep its exact confidence."""
+        count, _ = probabilities.shape
+        classes, confidence = self.class_ids[:count], self.confidence[:count]
+        gather, mask = self.gather[:count], self.eligible[:count]
+        np.argmax(probabilities, axis=1, out=classes)
+        np.add(self.row_offsets[:count], classes, out=gather)
+        np.take(probabilities.reshape(-1), gather, out=confidence, mode="clip")
+        role = np.equal if people else np.not_equal
+        role(classes, 0, out=mask)
+        np.greater_equal(confidence, minimum_score, out=self.above_threshold[:count])
+        np.logical_and(mask, self.above_threshold[:count], out=mask)
+        return np.flatnonzero(mask), confidence, classes
+
+    def distances(self, head, anchors, stride):
+        """Evaluate softmax and its expectation without intermediate output rasters."""
+        count = len(anchors)
+        logits = self.logits[:count]
+        normalizer, offsets = self.normalizer[:count], self.offsets[:count]
+        np.take(head, anchors, axis=0, out=logits.reshape(count, 32), mode="clip")
+        np.max(logits, axis=2, keepdims=True, out=normalizer)
+        np.subtract(logits, normalizer, out=logits)
+        np.exp(logits, out=logits)
+        np.sum(logits, axis=2, keepdims=True, out=normalizer)
+        np.divide(logits, normalizer, out=logits)
+        np.matmul(logits, self.bins, out=offsets)
+        np.multiply(offsets, stride, out=offsets)
+        return offsets
+
+
 class ObjectDetector:
     """Detect prominent objects from a 416px letterboxed view of a frame."""
 
@@ -46,6 +116,8 @@ class ObjectDetector:
         self.adaptive_measured = 0
         self.net = cv2.dnn.readNet(str(weights))
         self.outputs = self.net.getUnconnectedOutLayersNames()
+        self._input_scratch = None
+        self._output_scratch = None
 
     def clear_view_cache(self):
         """Drop input pixels and proposals at a shot boundary while keeping run counters."""
@@ -152,12 +224,15 @@ class ObjectDetector:
         """Letterbox a resized BGR image and decode one inference in its normalized coordinates."""
         scaled_h, scaled_w = resized.shape[:2]
         left, top = (SIDE - scaled_w) // 2, (SIDE - scaled_h) // 2
-        padded = np.full((SIDE, SIDE, 3), 114, dtype=np.uint8)
-        padded[top:top + scaled_h, left:left + scaled_w] = resized
-        pixels = cv2.LUT(padded, PIXEL_LUT)
-        self.net.setInput(cv2.dnn.blobFromImage(pixels))
+        if self._input_scratch is None:
+            self._input_scratch = DetectorInputScratch()
+        self.net.setInput(self._input_scratch.prepare(resized, left, top))
         self.model_runs += 1
-        boxes, scores, classes = decode_boxes(self.net.forward(self.outputs), people=people, minimum_score=minimum_score)
+        outputs = self.net.forward(self.outputs)
+        if self._output_scratch is None or self._output_scratch.logits.dtype != outputs[0].dtype:
+            self._output_scratch = DetectorOutputScratch(outputs[0].dtype)
+        boxes, scores, classes = decode_boxes(outputs, people=people, minimum_score=minimum_score,
+                                              scratch=self._output_scratch)
         picked = cv2.dnn.NMSBoxesBatched(boxes, scores, classes, minimum_score, 0.45)
         objects = []
         for index in np.asarray(picked).reshape(-1)[:20]:
@@ -321,20 +396,21 @@ def confirm_objects(frames):
         frame["objects"] = confirmed[:12]
 
 
-def decode_boxes(outputs, *, people=False, minimum_score=PROPOSAL_SCORE):
+def decode_boxes(outputs, *, people=False, minimum_score=PROPOSAL_SCORE, scratch=None):
     """Pair output heads by grid size so inference works across OpenCV output orderings."""
     heads = {(out.shape[1], out.shape[2]): out[0] for out in outputs}
+    if scratch is None:
+        scratch = DetectorOutputScratch(outputs[0].dtype)
     boxes, scores, classes = [], [], []
     for stride in (8, 16, 32):
         side = SIDE // stride
         count = side ** 2
         probabilities = heads[count, len(LABELS)]
-        class_ids = probabilities.argmax(axis=1)
-        confidence = probabilities[np.arange(count), class_ids]
-        anchors = np.flatnonzero(((class_ids == 0) if people else (class_ids != 0)) & (confidence >= minimum_score))
-        logits = heads[count, 32][anchors].reshape(-1, 4, 8)
-        exp = np.exp(logits - logits.max(axis=2, keepdims=True))
-        offsets = (exp / exp.sum(axis=2, keepdims=True)) @ np.arange(8) * stride
+        anchors, confidence, class_ids = scratch.candidates(probabilities, people=people,
+                                                            minimum_score=minimum_score)
+        if not len(anchors):
+            continue
+        offsets = scratch.distances(heads[count, 32], anchors, stride)
         for anchor, (left, top, right, bottom) in zip(anchors, offsets):
             x = (anchor % side) * stride + (stride - 1) / 2
             y = (anchor // side) * stride + (stride - 1) / 2

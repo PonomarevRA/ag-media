@@ -44,6 +44,7 @@ CREATE VIEW edge_refs AS
     JOIN nodes a ON a.seq=e.source JOIN nodes b ON b.seq=e.target;
 CREATE VIRTUAL TABLE search USING fts5(label, description, content='nodes', content_rowid='rowid', tokenize='unicode61');
 CREATE TABLE face_chunks (bucket INTEGER PRIMARY KEY, payload BLOB NOT NULL);
+CREATE TABLE motion_evidence (value TEXT NOT NULL);
 """
 
 
@@ -162,7 +163,17 @@ def write_snapshot(path, manifest, graph):
         ))
         db.execute("INSERT INTO search(search) VALUES ('rebuild')")
         db.executemany("INSERT INTO face_chunks VALUES (?, ?)", face_chunks(graph.get("faceFrames", [])))
+        if (motion := graph.get("motionEvidence")) is not None:
+            db.execute("INSERT INTO motion_evidence VALUES (?)", (encode(motion),))
     path.chmod(0o600)
+
+
+def stored_motion_evidence(db):
+    """Read one bounded layer and support snapshots created before its table existed."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='motion_evidence' AND type='table'").fetchone():
+        return None
+    row = db.execute("SELECT value FROM motion_evidence LIMIT 1").fetchone()
+    return json.loads(row["value"]) if row is not None else None
 
 
 def brief(row):
@@ -440,10 +451,34 @@ class MediaGraphStore:
                 facts = json.loads(row["data"])
                 ui_activity["truncated"] = ui_activity["truncated"] or facts.get("truncated") is True
                 ui_activity[key].append(facts)
+            motion = stored_motion_evidence(db)
         frame_changes = {key: list(rows.values()) for key, rows in changes.items() if rows}
         return {"status": "ok", "uiActivity": ui_activity, "frames": list(frames.values()), "shotColors": shot_colors, "moodbook": moodbook,
                 "cameraMotion": camera_motion,
-                **({"frameChanges": frame_changes} if frame_changes else {})}, coverage
+                **({"frameChanges": frame_changes} if frame_changes else {}),
+                **({"motionEvidence": motion} if motion is not None else {})}, coverage
+
+    def motion_evidence(self, identity, start_ms, end_ms, offset=0, limit=20):
+        """Page sampled local changes from an immutable graph, including negative coverage."""
+        from voice_studio.vision.motion_evidence import empty_motion
+
+        if type(limit) is not int or type(offset) is not int:
+            raise ValueError("Motion pagination requires integer limit and offset.")
+        page_limit(limit, offset)
+        with self.database(identity) as db:
+            metadata = self.manifest(db)
+            duration = metadata["durationMs"]
+            end = min(duration, start_ms + MAX_WINDOW_MS) if end_ms is None and type(start_ms) is int else end_ms
+            if (type(start_ms) is not int or type(end) is not int or not 0 <= start_ms < end <= duration
+                    or end - start_ms > MAX_WINDOW_MS):
+                raise ValueError("Укажи интервал до пяти минут в границах снимка.")
+            result = stored_motion_evidence(db) or empty_motion()
+        coverage = result["coverage"]
+        coverage["windows"] = [row for row in coverage["windows"] if row["startMs"] < end and row["endMs"] > start_ms]
+        events = [row for row in result.pop("events") if row["startMs"] < end and row["endMs"] > start_ms]
+        return {**result, "snapshotId": identity, "startMs": start_ms, "endMs": end, "total": len(events),
+                "items": events[offset:offset + limit],
+                "nextOffset": offset + limit if offset + limit < len(events) else None}
 
     def frame_context(self, identity, at_ms=None, node_id=None):
         """Resolve a timestamp and fetch only evidence valid at that time."""

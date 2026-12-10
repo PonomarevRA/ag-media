@@ -360,6 +360,26 @@ def timed_ocr_rows(rows, start, end):
             if isinstance(row, dict) and type(row.get("timeMs")) is int and 0 <= row["timeMs"] < end - start]
 
 
+def text_track_window(evidence, start, end):
+    """Rebase measured text lifetimes while preserving unknown and window-local boundaries."""
+    tracks = []
+    clock_fields = ("readingMs", "lastReadingMs", "lastVisibleMs", "endMs",
+                    "patchLostByMs", "firstMissingMs", "verificationDueMs")
+    for track in evidence.get("tracks", ()):
+        if not isinstance(track, dict) or type(track.get("readingMs")) is not int:
+            continue
+        if not 0 <= track["readingMs"] < end - start:
+            continue
+        times = {key: start + track[key] if 0 <= track[key] <= end - start else None
+                 for key in clock_fields if type(track.get(key)) is int}
+        tracks.append({**track, **times, "observations": timed_ocr_rows(track.get("observations"), start, end)})
+    checks = timed_ocr_rows(evidence.get("verification"), start, end)
+    for check in checks:
+        if type(check.get("readingMs")) is int:
+            check["readingMs"] += start
+    return {**evidence, "startMs": start, "endMs": end, "tracks": tracks, "verification": checks}
+
+
 def apply_scene_evidence(result, scene, start, end):
     """Align window-local scene facts to the source clock without changing checkpoints.
 
@@ -372,6 +392,15 @@ def apply_scene_evidence(result, scene, start, end):
         if "interfaces" in row:
             row["interfaces"] = [offset_screen_panel(panel, start) for panel in row["interfaces"]]
     result["sceneEvidence"]["frames"].extend(sampled)
+    if isinstance(text_tracking := scene.get("textTrackContinuation"), dict):
+        result["sceneEvidence"].setdefault("textTrackContinuation", {"windows": []})["windows"].append(
+            text_track_window(text_tracking, start, end))
+    if scene.get("motionEvidence") is not None:
+        from voice_studio.vision.motion_evidence import clean_motion_report, empty_motion, merge_motion_window
+        batch = clean_motion_report(scene["motionEvidence"], end - start)
+        if batch is not None:
+            target = result["sceneEvidence"].setdefault("motionEvidence", empty_motion())
+            merge_motion_window(target, batch, start, end)
     if recognition := scene.get("recognitionPreprocessing"):
         evidence = {**recognition, "startMs": start, "endMs": end,
                     "examples": [{**sample, **({"timeMs": sample["timeMs"] + start} if "timeMs" in sample else {})}

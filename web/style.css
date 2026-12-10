@@ -951,6 +951,11 @@ main .intro { padding: 20px 24px; background: var(--instrument-metal); border-ra
 
 .capture-options { margin-block: 12px; }
 .capture-options summary { cursor: pointer; color: var(--accent); padding-block: 10px; }
+#media-motion-evidence { box-sizing: border-box; margin-inline: 0; padding-inline: .75rem; }
+.motion-evidence-list { padding-inline-start: 1.25rem; max-block-size: 16rem; overflow: auto; }
+.motion-evidence-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; margin-block: .35rem; }
+.motion-evidence-list button { font-variant-numeric: tabular-nums; }
+.motion-evidence-list span { overflow-wrap: anywhere; }
 .media-dub { padding-block: 6px; border-block: 1px solid var(--line); overflow-wrap: anywhere; }
 .media-dub-options { align-items: end; }
 .media-dub-cues { display: grid; gap: 12px; padding-inline-start: 1.45rem; }

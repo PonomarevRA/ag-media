@@ -1743,8 +1743,8 @@
       "en": "Per-cue face-photo candidates, Light-ASD basis and attachment/removal of a confirmed speaker photo."
     },
     "video-frame-details.js": {
-      "ru": "Компактные сведения текущего кадра: планы, речь, лица, фигуры и предметы.",
-      "en": "Compact current-frame details for shots, speech, faces, bodies and objects."
+      "ru": "Сведения текущего кадра и панель локальных изменений с переходом к исходному таймкоду.",
+      "en": "Current-frame details and a local change panel with navigation to measured source times."
     },
     "video-frame-inspection.js": {
       "ru": "Интерактивные данные кадра и переходы к деталям обнаруженных элементов.",
@@ -1757,6 +1757,10 @@
     "video-object-profile.js": {
       "ru": "Представление цифрового профиля предмета, исходных меток/уверенности, кадров и склейки прокрутки.",
       "en": "Object profile presentation, original labels/confidence, frame previews and scroll mosaics."
+    },
+    "video-ui-components.js": {
+      "ru": "Отображаемые подписи измеренных элементов экранного интерфейса.",
+      "en": "Display labels for measured on-screen interface elements."
     },
     "video-overlay.js": {
       "ru": "Единый план и canvas-отрисовка технического слоя: спикеры, рамки, предметы, реплики и экспорт.",

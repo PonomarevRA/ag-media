@@ -72,7 +72,7 @@ def native_helper():
     return target
 
 
-def request_translation(payload):
+def request_translation(payload, *, timeout=None):
     """Read status or translate text over stdin without writing any media or transcripts."""
     if not supported_platform():
         return {"status": "unavailable"}
@@ -81,8 +81,10 @@ def request_translation(payload):
     except (OSError, ValueError):
         return {"status": "unavailable"}
     try:
+        if timeout is None:
+            timeout = 180 if payload["texts"] else 15
         output = subprocess.run([str(executable)], input=json.dumps(payload).encode(),
-                                capture_output=True, check=True, timeout=180 if payload["texts"] else 15)
+                                capture_output=True, check=True, timeout=timeout)
         reply = json.loads(output.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return {"status": "failed"}

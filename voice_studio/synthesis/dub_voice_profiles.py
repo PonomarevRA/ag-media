@@ -148,17 +148,18 @@ def render_voice_profiles(original, background, cues, offset, folder):
     isolated = folder / "reference-dialogue.wav"
     isolate_reference_audio(original, background, isolated, offset)
     profiles = {}
-    with wave.open(str(isolated), "rb") as audio, wave.open(str(original), "rb") as original_audio:
+    with wave.open(str(isolated), "rb") as audio:
         groups = reference_candidates(cues, offset, audio.getnframes() * 1000 // RATE, audio=audio)
         vectors = collect_embeddings(isolated, groups, offset)
         for number, candidates in groups.items():
             clips, agreement = verified_clips(candidates, vectors)
             path = folder / f"speaker-{number}.wav"
-            transcript = write_prompt(audio if agreement is not None else original_audio, clips, offset, path)
+            transcript = write_prompt(audio, clips, offset, path)
             profiles[number] = {"path": str(path), "text": transcript,
                                 "startMs": clips[0]["startMs"], "endMs": clips[-1]["endMs"],
                                 "clips": [{key: cue[key] for key in ("startMs", "endMs")} for cue in clips],
                                 "voiceAgreement": agreement,
+                                "sourceAudio": "separated-dialogue",
                                 "selectionBasis": "signal-and-encoder" if agreement is not None else "signal-only"}
             with wave.open(str(path), "rb") as prompt:
                 samples = pcm_samples(prompt.readframes(prompt.getnframes()))
@@ -166,10 +167,10 @@ def render_voice_profiles(original, background, cues, offset, folder):
             if character := characterize(samples, active):
                 profiles[number]["voiceCharacter"] = character
             if agreement is not None:
-                # Retry with one member of the accepted pair on the original mix.
+                # A shorter prompt can help timing retries while keeping the same dialogue stem.
                 anchor = max(clips, key=lambda cue: cue["qualityScore"])
-                fallback = folder / f"speaker-{number}-original.wav"
-                text = write_prompt(original_audio, [anchor], offset, fallback)
+                fallback = folder / f"speaker-{number}-single.wav"
+                text = write_prompt(audio, [anchor], offset, fallback)
                 profiles[number]["fallback"] = {"path": str(fallback), "text": text,
                                                 "startMs": anchor["startMs"], "endMs": anchor["endMs"]}
     return profiles
@@ -186,7 +187,7 @@ def reference_report(profiles):
                 summary[number]["accentStyle"] = style
             continue
         row = {key: profile[key] for key in ("startMs", "endMs", "clips", "voiceAgreement")}
-        for key in ("selectionBasis", "voiceCharacter"):
+        for key in ("selectionBasis", "sourceAudio", "voiceCharacter"):
             if key in profile:
                 row[key] = profile[key]
         fallback = profile.get("fallback")

@@ -13,6 +13,7 @@ import {timelineIntervalLookup} from "./timeline-intervals.js";
 import {waveformWindows} from "./timeline-waveform.js";
 import {mountTimelineSpectrogram, spectrogramWindows} from "./timeline-spectrogram.js";
 import {depthPairLabels} from "./video-frame-details.js";
+import {uiComponentLabel} from "./video-ui-components.js";
 export {timelineIntervalLookup} from "./timeline-intervals.js";
 
 const LEVELS = [.035, .065, .11, .19, .32];
@@ -1703,7 +1704,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   /** Open an observed object or viewport from the monitor without rebuilding the timeline. */
   function inspectFrameObject(target, kind, frame, trigger) {
     const timeMs = target.timeMs ?? (kind === "interface" ? frame.panelTimeMs : frame.objectTimeMs) ?? frame.timeMs;
-    const label = target.panelType ?? target.label;
+    const label = target.role ? uiComponentLabel(target) : (target.panelType ?? target.label);
     const preferred = clips.find(item => target.trackId && item.clip.id === target.trackId);
     let nearest = preferred;
     let best = 0;

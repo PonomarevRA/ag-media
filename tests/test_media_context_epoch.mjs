@@ -62,7 +62,7 @@ async function mountedHost(upload = true) {
   const panel = () => new Proxy({}, {get: () => noWork});
   let emitChunk, stopLiveCapture;
   const known = {...words, ...speakers, mergeAnalysisPartial, retainedSpeakerEdits, speakerEditKey,
-    mountTranscriptOcrChecks, mountTranscriptSrt,
+    mountTranscriptOcrChecks, mountTranscriptSrt, mountMotionEvidence: () => noWork,
     mountMediaAnalysis: (_find, rerun) => { retry = rerun; return panel(); },
     editorFaceBindings: () => null, speakerProfiles: () => [],
     captureAudio: async (_kind, _device, chunk, stopped) => {

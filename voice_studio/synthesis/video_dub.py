@@ -11,12 +11,14 @@ from zipfile import ZIP_STORED, ZipFile
 
 from voice_studio.synthesis.commercial_voice import ready
 from voice_studio.audio.voice_quality import measure_dialogue, restore_dialogue
+from voice_studio.prosody.anchor_matrix import normalized, validate_block_plan
 from voice_studio.synthesis.accent_profiles import ANIME_PITCH_RATIO
 from voice_studio.synthesis.dub_background import (
     BACKGROUND_WAV, MODEL_NAME, mix_english, prepare_background, prepare_dub_bed, recover_dialogue_reference,
 )
 from voice_studio.synthesis.dub_phrase_prosody import AUDIO_ERRORS, apply_phrase_prosody
 from voice_studio.synthesis.dub_pronunciation import expand_technical_initialisms
+from voice_studio.synthesis.dub_tempo_stage import apply_local_tempo
 from voice_studio.synthesis.dub_timing import source_speech_window, speech_edges
 from voice_studio.synthesis.dub_voice_profiles import RATE, reference_report, render_voice_profiles
 from voice_studio.synthesis.engines import ffmpeg, generate
@@ -90,6 +92,10 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
         if not last_end <= start < end <= duration_ms:
             raise ValueError(f"Исправь таймкод или пересечение в реплике №{index}.")
         original, translation = (row.get(key) for key in ("sourceText", text_key))
+        plan = None
+        if require_text and row.get("prosodyBlockPlan") is not None:
+            plan = validate_block_plan(row["prosodyBlockPlan"])
+            translation = " ".join(plan["translatedBlocks"][i] for i in plan["spokenOrder"])
         values = (original, translation) if require_text else (original,)
         if any(not isinstance(value, str) or not 1 <= len(value.strip()) <= 1000 for value in values):
             raise ValueError(f"Проверь исходный текст и текст дубляжа реплики №{index}.")
@@ -101,8 +107,13 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
             cue["dubLanguage"] = dub_language
         if mode != "source":
             cue["pronunciationMode"] = mode
+        if plan is not None:
+            cue["prosodyBlockPlan"] = plan
         if require_text:
             override = row.get("spokenText")
+            if plan is not None and isinstance(override, str) and override.strip():
+                if normalized(" ".join(override.split())) != normalized(" ".join(translation.split())):
+                    raise ValueError(f"Добавь текст произнесения в переведённые блоки реплики №{index}.")
             spoken = cue_spoken_text(override, cue[text_key], dub_language, expand_initialisms, index)
             if override and override.strip():
                 cue["spokenText"] = spoken
@@ -344,7 +355,7 @@ def create_dialogue_track(cues, references, windows, duration_ms, folder, filena
             position = start + len(pcm) // 2
             audit.append({**cue, "rawDurationMs": raw_ms, "tempo": speed, "voiceReferenceFallback": used_fallback,
                           "sourceSpeechStartMs": window[0], "sourceSpeechEndMs": window[1],
-                          "renderedStartMs": rendered_start, "renderedEndMs": rendered_end})
+                          "renderedStartMs": rendered_start, "renderedEndMs": rendered_end, "renderedFrames": len(pcm) // 2})
         write_silence(dialogue, sample_index(duration_ms) - position)
     return audit
 
@@ -396,7 +407,7 @@ def prepare_clean_mix(source, folder, report, dialogue, background, clean_mix):
     return profiles
 
 
-def follow_source_prosody(folder, dialogue, cues):
+def follow_source_prosody(folder, dialogue, cues, *, matrix_languages=None, matrix_automatic=True):
     """Use the same separated audio that supplies the mix bed, with a dry fallback."""
     reference = folder / "reference-dialogue.wav"
     try:
@@ -404,7 +415,14 @@ def follow_source_prosody(folder, dialogue, cues):
     except AUDIO_ERRORS as error:
         logging.getLogger(__name__).warning("Source dialogue reference unavailable: %s", error)
         return {"status": "unavailable"}
-    return apply_phrase_prosody(reference, folder / dialogue, cues)
+    bed = folder / "reference-bed.wav"
+    try:
+        ffmpeg(["-i", str(folder / BACKGROUND_WAV), "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(bed)])
+    except AUDIO_ERRORS as error:
+        logging.getLogger(__name__).warning("Reference bed unavailable for pitch verification: %s", error)
+        bed = None
+    return apply_phrase_prosody(reference, folder / dialogue, cues, background_path=bed,
+                                matrix_languages=matrix_languages, matrix_automatic=matrix_automatic)
 
 
 def finish_video_dub(source, folder, archive, report, video_codec, audio_codec):
@@ -441,6 +459,9 @@ def build_video_dub(source, metadata, folder, archive, *, voice_prompts=None):
     try:
         duration, video_codec, audio_codec = source_streams(source)
         cues, language = clean_cues(metadata, duration)
+        use_matrix = metadata.get("localProsodyMatrix", False)
+        if type(use_matrix) is not bool:
+            raise ValueError("Некорректная настройка локальных акцентов.")
         if voice_prompts and set(voice_prompts) - {cue["speaker"] for cue in cues}:
             raise ValueError("Профиль назначен спикеру, которого нет в дубляже.")
         if not ready("qwen"):
@@ -451,11 +472,18 @@ def build_video_dub(source, metadata, folder, archive, *, voice_prompts=None):
         dub_language = metadata.get("dubLanguage", "en")
         _, dialogue, _, _ = DUB_FILES[dub_language]
         audit = create_dialogue_track(cues, references, windows, duration, folder, dialogue)
+        if dub_language == "ru":
+            apply_local_tempo(folder / dialogue, audit)
+        matrix_languages = (language, dub_language) if use_matrix or any("prosodyBlockPlan" in cue for cue in cues) else None
         report = {"durationMs": duration, "sourceLanguage": language, "dubLanguage": dub_language, "model": "qwen",
                   "pronunciationMode": cues[0].get("pronunciationMode", "source"),
                   "references": reference_report(references),
-                  "phraseProsody": follow_source_prosody(folder, dialogue, audit),
+                  "phraseProsody": follow_source_prosody(folder, dialogue, audit, matrix_languages=matrix_languages,
+                                                         matrix_automatic=use_matrix),
                   "cues": audit}
+        if dub_language == "ru":
+            automatic_cues = [row for cue, row in zip(cues, audit, strict=True) if "tempo" not in cue]
+            apply_local_tempo(folder / dialogue, automatic_cues, mode="phrases")
         return finish_video_dub(source, folder, archive, report, video_codec, audio_codec)
     finally:
         SLOT.release()

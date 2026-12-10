@@ -26,6 +26,15 @@ candidate. It returns added and removed OCR lines and QR payloads with source
 boxes. Aligned images of the same dimensions also return changed pixel regions.
 Pass the same `session_id` and mode to reuse the batch recognition in a comparison.
 
+Video scene analysis also exposes measured graphic UI as `ui_element` nodes
+under a `graphic-ui` screen region. Tile labels, pictograms, avatars and their
+OCR captions have separate source boxes. The `in_ui_component` edge connects
+each label or pictogram to its tile and each caption to its avatar. Use
+`media_graph_search(kind="ui", ...)` for visible labels and
+`media_graph_frame(..., node_id=..., crop=true)` for the measured component
+pixels. Pictogram groups compare visible shape. Avatar captions are OCR
+readings of what is displayed on screen.
+
 `video_sync_estimate` compares the common audio from two local camera
 recordings. Add its `candidateOffsetMs` to a candidate timecode to obtain the
 corresponding reference timecode. A status of `ambiguous`, `no-match` or
@@ -177,6 +186,28 @@ Call `audio_voice_restore` with the same range and any combination of `clarity`,
 The job returns aligned reference and processed WAV paths. An explicit denoise
 request uses a conservative preset when no stable noise was measured.
 
+## Prosody on a scripted dub
+
+Use `audio_prosody_matrix` with the original dialogue and the synthesized
+translation. Both are absolute local paths. For longer files, specify separate
+half-open `source_interval_ms` and `dub_interval_ms` ranges, each up to 24 seconds.
+Poll `audio_job` for the source, before and after WAVs and the matrix JSON.
+
+For a translation you have already prepared, pass `source_blocks` and
+`translated_blocks` in their original pairing order. A dub spoken in the order
+“third block, first block, second block” uses `spoken_order=[2, 0, 1]`. Studio
+finds the blocks on each audio clock and connects confirmed spans by ID. Without
+paired blocks, it looks for shared names, known roots and reciprocal
+translations when installed Apple translation assets are available. Source and
+dub samples keep their own time axes, and the corrected output has the same
+sample count as the baseline.
+
+For Studio's video dub request, use `localProsodyMatrix: true` or provide
+`prosodyBlockPlan: {sourceBlocks, translatedBlocks, spokenOrder}` on individual
+cues. A cue with a plan is synthesized in the stated order and uses the
+resulting text for the dub subtitles. Untimed or ambiguous anchors receive no
+local pitch correction. The dub report records the applied or skipped status.
+
 ## Ordinary MCP measurements
 
 1. `ui_windows()` lists connected native/browser pages.
@@ -234,3 +265,26 @@ Reads use the open analysis report and require a connected Studio window.
 Refresh the MCP connection after updating Studio to load the current names and schemas. Earlier `voice_*` tool calls return an unknown-tool error. Call `media_catalog` to find the current equivalent by purpose and category.
 
 The catalogue includes `sound`, `face`, `picture`, `graph`, `ui`, `models`, `runtime` and `transcript`. Each tool has one ID and may link to multiple categories.
+
+
+## Stabilized local video changes
+
+Enable **Frame change regions → Local changes after stabilization** in Studio,
+then rerun the scene layer. An analyzed Studio video shows **Local changes**
+next to the monitor. Select an event timestamp to seek to its evidence frame.
+
+An agent can read an open report with
+`ui_frame_geometry(window_id=..., revision=..., kind="motion", start_ms=..., end_ms=...)`.
+For a saved report, use
+`media_graph_motion_evidence(snapshot_id=..., start_ms=..., end_ms=..., limit=20, offset=0)`.
+Use `nextOffset` to continue the same interval. Saved-snapshot reads accept
+intervals of up to five minutes. When `end_ms` is omitted, the interval ends at
+the snapshot boundary or five minutes after `start_ms`, whichever is earlier.
+
+The measurements use native video timecodes and short sampled windows. Inspect
+`coverage.windows`, `measuredPairCount`, `skippedPairs` and `omittedEvents`
+before reasoning about gaps. Each event carries one normalized `[x,y,w,h]` box
+at `representativeMs`. A candidate has one witness. A confirmed event has at
+least two consecutive corroborating samples within a shot. Broad changes and
+unreliable registration are excluded. A missing or unavailable layer is
+distinct from an empty result over covered samples.

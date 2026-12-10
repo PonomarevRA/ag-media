@@ -12,6 +12,7 @@ from base64 import b64decode, b64encode
 from copy import deepcopy
 from hashlib import sha256
 import os
+from threading import Lock
 from time import perf_counter
 
 from voice_paths import ensure_temporary_root, workspace_temp
@@ -52,10 +53,11 @@ class IncrementalStages:
         self.revolver = revolver
         self.revision = revision
         self.selection = selection or StageSelection()
+        self.pointer_lock = Lock()
         manifest = revolver.load("layer-pointers", required=("layers",))
         if manifest:
             # Metadata reads are not completed worker/checkpoint reuse.
-            revolver.counts["reused"] -= 1
+            revolver.add_count("reused", -1)
         self.manifest = manifest if manifest and isinstance(manifest.get("layers"), dict) else {"layers": {}}
 
     def run(self, name, settings, upstream, operation, valid, *, publish=None, emit=None, fallback=None,
@@ -107,7 +109,7 @@ class IncrementalStages:
             except (TypeError, ValueError):
                 reused = False
         if saved and not reused:
-            self.revolver.counts["reused"] -= 1
+            self.revolver.add_count("reused", -1)
         if reused:
             result = saved["result"]
         elif not active:
@@ -132,8 +134,9 @@ class IncrementalStages:
         if layer == name:
             self.selection.mark(name, "reused" if reused else ("done" if complete else "failed"))
         if complete:
-            self.manifest["layers"][name] = {"key": key, "inputHash": input_hash, "settings": settings}
-            self.revolver.save("layer-pointers", self.manifest)
+            with self.pointer_lock:
+                self.manifest["layers"][name] = {"key": key, "inputHash": input_hash, "settings": settings}
+                self.revolver.save("layer-pointers", self.manifest)
         elapsed = round((perf_counter() - started) * 1000)
         self.revolver.counts.setdefault("layers", {})[name] = {
             "reused": reused, "elapsedMs": elapsed, "key": key, "resultHash": result_fingerprint(result),

@@ -131,6 +131,7 @@ class MeasurementMcpTests(IsolatedAsyncioTestCase):
             server = build_server(StudioClient(1, root / "out"), studio_root=root / "studio")
             tool = next(row for row in await server.list_tools() if row.name == "ui_frame_geometry")
             self.assertTrue(tool.annotations.readOnlyHint)
+            self.assertIn("motion", tool.inputSchema["properties"]["kind"]["enum"])
             self.assertEqual(PROFILES[tool.name][0], ("picture", "ui"))
             args = {"window_id": "b" * 32, "revision": "a" * 32, "kind": "camera", "start_ms": 1000,
                     "end_ms": 2000, "offset": 2, "limit": 3}
@@ -141,3 +142,6 @@ class MeasurementMcpTests(IsolatedAsyncioTestCase):
                 with self.subTest(delta=delta), self.assertRaises(Exception):
                     await server.call_tool(tool.name, {**args, **delta})
             self.assertEqual(len(sent), 1)
+            motion_args = {**args, "kind": "motion"}
+            self.assertEqual(structured(await server.call_tool(tool.name, motion_args))["status"], "ok")
+            self.assertEqual(sent[1], {**sent[0], "arguments": {**sent[0]["arguments"], "kind": "motion"}})

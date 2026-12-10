@@ -3,6 +3,9 @@
 from array import array
 import sys
 
+DYNAMIC_TEMPO_MIN_MS = 3200
+DYNAMIC_TEMPO_MIN_WORDS = 6
+
 
 def speech_edges(pcm, rate):
     """Return sample offsets around sustained signal, with one window of padding."""

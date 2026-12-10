@@ -27,7 +27,7 @@ FACT_FIELDS = ("score", "confidence", "basis", "source", "box", "horizontal", "v
                "contentDelta", "changedPixels", "notSpeechProbability", "geometryStatus", "panelPresence",
                "cropAvailable", "regionKind", "detailBasis", "lastObservedMs", "previousStateMs")
 REFERENCE_RELATIONS = ("spoken_by", "participant", "raw_participant", "sample_of", "alias_of",
-                       "in_shot", "contained_in", "in_screen", "overlap_of", "matched_voice_profile", "in_panel",
+                       "in_shot", "contained_in", "in_screen", "in_ui_component", "overlap_of", "matched_voice_profile", "in_panel",
                        "screen_evidence", "suggestion_for")
 REVIEW_SCORE = .5
 

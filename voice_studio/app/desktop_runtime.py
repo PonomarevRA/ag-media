@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import hmac
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import signal
 import sys
 import threading
 from uuid import uuid4
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from voice_paths import application_data, ensure_temporary_root, workspace_temp
 from voice_studio.core.workspace_lock import workspace_lock
@@ -31,6 +32,9 @@ def parser():
 def create_server(root, port, demo):
     """Bind an owned loopback socket, falling back only when the preferred port is occupied."""
     from voice_studio.app.server import Handler, StudioServer
+    from voice_studio.speech.live_speakers import LiveSpeakerLabels
+    capture_token = os.environ.pop("VOICE_DESKTOP_CAPTURE_TOKEN", "")
+    speaker_labels = LiveSpeakerLabels()
 
     class DesktopHandler(Handler):
         """Expose native commands within the owned service's same-origin boundary."""
@@ -45,7 +49,13 @@ def create_server(root, port, demo):
             super().do_GET()
 
         def do_POST(self):
-            """Check releases only on an explicit request to the native instance."""
+            """Handle native capture and release commands on the owned instance."""
+            route = urlsplit(self.path)
+            if route.path in ("/api/desktop-capture-audio", "/api/desktop-capture-analyze"):
+                with self.request_scope(write=True) as allowed:
+                    if allowed:
+                        self.capture_request(route)
+                return
             if self.path == "/api/desktop-update":
                 with self.request_scope(write=True) as allowed:
                     if allowed:
@@ -53,6 +63,35 @@ def create_server(root, port, demo):
                         self.reply(200, check_desktop_update())
                 return
             super().do_POST()
+
+        def capture_request(self, route):
+            """Keep recording files and recognition on the authenticated native channel."""
+            from voice_studio.app.screen_capture import MAX_PCM_BYTES, analyze_screen_recording, recognize_screen_audio
+
+            candidate = self.headers.get("X-Voice-Capture-Token", "")
+            if not capture_token or not candidate.isascii() or not hmac.compare_digest(capture_token, candidate):
+                self.reply(403, {"error": "Доступно из окна записи Studio."})
+                return
+            if route.path == "/api/desktop-capture-audio":
+                if self.headers.get_content_type() != "audio/wav":
+                    self.reply(415, {"error": "Ожидался звуковой фрагмент WAV."})
+                    return
+                query = parse_qs(route.query)
+                start = int(query.get("start_ms", [""])[0])
+                language = query.get("lang", ["auto"])[0]
+                diarize = query.get("diarize") == ["1"]
+                self.reply(200, recognize_screen_audio(
+                    self.body(MAX_PCM_BYTES), start, language,
+                    labels=speaker_labels if diarize else None,
+                    session=query.get("session", [None])[0],
+                    source=query.get("source", [None])[0],
+                    speaker_floor=int(query.get("speaker_floor", ["0"])[0]),
+                ))
+                return
+            payload = json.loads(self.body(1024))
+            if not isinstance(payload, dict) or set(payload) != {"session"}:
+                raise ValueError("Выбери запись экрана.")
+            self.reply(200, analyze_screen_recording(self.server.studio.root, payload["session"]))
     from voice_studio.app.studio import Studio
     from voice_studio.app.scroll_previews import ScrollPreviews
     from voice_studio.app.live_capture import LiveCapture

@@ -5,6 +5,7 @@ import {timelineIntervalLookup} from "./timeline-intervals.js";
 import {directionOf, gazeIcon, gazeTargetLabel} from "./speaker-gaze.js";
 import {prepareRgbGrid, paintRgbGrid} from "./video-color-grid.js";
 import {prepareTextureGrid, paintTextureGrid} from "./video-texture-grid.js";
+import {uiComponentLabel} from "./video-ui-components.js";
 
 export const FRAME_COLORS = Object.freeze({
   face: "#f5f1e8", speech: "#ffb34e", body: "#70dddb", object: "#99e198", text: "#c7adfb",
@@ -819,6 +820,40 @@ function drawPanels(ctx, panels, width, height) {
   ctx.restore();
 }
 
+/** Draw native components, keeping the letters and the icons readable below their outlines. */
+function drawGraphicComponents(ctx, panel, width, height) {
+  if (!panel?.elements?.length) return;
+  const colors = {repeated_tile: "#ffc3df", tile_label: "#ffdd89", pictogram: "#81e5c0",
+    avatar: "#8aceff", avatar_caption: "#e0c5ff"};
+  ctx.save();
+  ctx.lineWidth = 1.2;
+  for (const item of panel.elements) {
+    const color = colors[item.role];
+    if (!color || !Array.isArray(item.box)) continue;
+    const [x, y, w, h] = item.box;
+    ctx.strokeStyle = color;
+    ctx.strokeRect(x * width, y * height, w * width, h * height);
+  }
+  ctx.restore();
+}
+
+/** Never preview UI details from an upcoming frame or carry them across a cut. */
+function graphicPanelAt(frames, cuts, stamp, selected) {
+  if (selected && selected.timeMs <= stamp) {
+    const panel = selected.interfaces?.find(row => row.panelType === "graphic-ui");
+    return panel && {...panel, timeMs: selected.timeMs};
+  }
+  const shot = after(cuts, stamp, value => value);
+  const index = after(frames, stamp, frameTime) - 1;
+  for (let i = index; i >= 0; i--) {
+    const frame = frames[i];
+    if (stamp - frame.timeMs > PANEL_RADIUS_MS || shot !== after(cuts, frame.timeMs, value => value)) break;
+    const panel = frame.interfaces?.find(row => row.panelType === "graphic-ui");
+    if (panel) return {...panel, timeMs: frame.timeMs};
+  }
+  return undefined;
+}
+
 /** Draw quiet outlines at measured positions, with speech and faces layered above them. */
 function drawObjects(ctx, objects, width, height) {
   if (!objects?.length) return;
@@ -904,6 +939,7 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   const textFrame = selected ?? sceneFrameAt(textFrames, cuts, timeMs);
   const panelFrame = selected?.panelChecked ? selected : sceneFrameAt(panelFrames, cuts, timeMs, PANEL_RADIUS_MS);
   const panels = panelFrame?.interfaces?.filter(panel => panel?.panelType === "mobile-ui" || panel?.panelType === "ui") ?? [];
+  const graphicPanel = graphicPanelAt(panelFrames, cuts, timeMs, selected);
   const objects = selected
     ? objectMarks.filter(item => !DISPLAY_LABELS.has(item.label) || !coveredByPanel(item.box, panels, .9))
     : prominentMarks(objectMarks, panels, OBJECT_LIMIT);
@@ -918,6 +954,7 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   drawChanges(ctx, frameChanges, width, height, "change");
   drawChanges(ctx, graphics, width, height, "graphic");
   drawPanels(ctx, panels, width, height);
+  drawGraphicComponents(ctx, graphicPanel, width, height);
   const marks = personMarks(evidence?.personLayer, faces, timeMs, cuts);
   for (const hit of faces) {
     const track = hit[0], face = hit[6] ?? track;
@@ -939,7 +976,7 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
     timeMs, faces, marks, speakingFaces, phrase, speechLabel,
     personCount: personSample?.count ?? null, personSample,
     shot: cuts.length ? Math.max(1, after(cuts, timeMs, value => value) + (cuts[0] > 0 ? 1 : 0)) : null,
-    objects, text, panels, changes: frameChanges, graphics,
+    objects, text, panels: graphicPanel ? [...panels, graphicPanel] : panels, changes: frameChanges, graphics,
     panelTimeMs: panelFrame?.timeMs, objectTimeMs: nearbyFrame?.timeMs,
     depthPairs: nearbyFrame?.depthPairs,
   });
@@ -1044,6 +1081,14 @@ export function frameMarkAt(frame, x, y) {
   const layers = {objects: "object", panels: "interface", changes: "change", graphics: "graphic", text: "text"};
   for (const [key, kind] of Object.entries(layers)) {
     for (const row of frame[key] ?? []) {
+      if (row.panelType === "graphic-ui") {
+        for (const element of row.elements ?? []) {
+          const label = uiComponentLabel(element);
+          candidates.push({kind, label, text: element.text, box: element.box, key,
+            row: {...element, label, timeMs: row.timeMs}});
+        }
+        continue;
+      }
       const text = row.text ?? row.recognition?.text?.[0]?.text;
       candidates.push({kind, trackId: row.trackId, label: uiText(row.panelType ?? row.label ?? ""),
         text, box: row.box, key, row});
@@ -1306,7 +1351,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
                           null, textFrames, lookups, undefined, panelFrames, objectTracks, visibleChanges(stamp));
       const rows = sceneFrameAt(interfaceFrames, boundaries, stamp)?.interfaces ??
         sceneFrameAt(panelFrames, boundaries, stamp, PANEL_RADIUS_MS)?.interfaces ?? [];
-      return rows.map(panel => {
+      return rows.filter(panel => panel.panelType !== "graphic-ui").map(panel => {
         if (panel.elements?.length || !Number.isInteger(panel.readingTimeMs)) return panel;
         const index = after(interfaceFrames, panel.readingTimeMs, frame => frame.timeMs) - 1;
         const reading = interfaceFrames[index];
@@ -1346,7 +1391,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
       textFrames = samples.filter(frame => frame.text?.length);
       interfaceFrames = samples.filter(frame => frame.interfaces?.length);
       panelFrames = samples.filter(frame => frame.panelChecked ||
-        frame.interfaces?.some(panel => panel?.panelType === "mobile-ui" || panel?.panelType === "ui"));
+        frame.interfaces?.some(panel => ["mobile-ui", "ui", "graphic-ui"].includes(panel?.panelType)));
       sceneCuts = data?.shotStartsMs ?? null;
       inferredCuts = sceneCuts === null ? samples.filter((frame, index) => index && frame.shot !== samples[index - 1].shot)
                                                 .map(frame => frame.timeMs) : [];

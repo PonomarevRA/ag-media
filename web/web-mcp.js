@@ -137,13 +137,13 @@ export function studioWebTools({ui, request, browserML = new BrowserML()}, lifec
         if (args.start_ms !== undefined && args.end_ms !== undefined && args.end_ms <= args.start_ms) return invalid();
         return expressionPage(ui.transcript(), args);
       }, true, true),
-    make("ui_frame_geometry", "Read a bounded page of measured edges, guide links, surfaces, rhythms, interface blocks, contrast, texture directions, camera roll or cuts from the open report. Texture uses axial image angles in degrees and null for ambiguous or flat cells. Times are source milliseconds in a half-open range.",
+    make("ui_frame_geometry", "Read a bounded page of measured edges, guide links, surfaces, rhythms, interface blocks, contrast, texture directions, camera roll, cuts or stabilized local motion from the open report. Motion includes candidate or confirmed regions and sampling coverage. Texture uses axial image angles in degrees and null for ambiguous or flat cells. Times are source milliseconds in a half-open range.",
       "Прочитать геометрию кадров", {kind: {type: "string", enum: GEOMETRY_KINDS}, limit: bounded(1, GEOMETRY_PAGE_LIMIT),
         offset: natural, start_ms: time, end_ms: time}, [], args => {
         if ((args.end_ms ?? Infinity) <= (args.start_ms ?? 0)) return invalid();
         return frameGeometryPage(ui.transcript(), args);
       }),
-    make("ui_ocr_frame_selection", "Read bounded crop-quality evidence for filmed screens and tracked text in the open report. Reports selected candidates, OCR vote times and confirmed reading times. Scores are crop heuristics. Times are source milliseconds in a half-open range.",
+    make("ui_ocr_frame_selection", "Read crop-quality evidence or, with kind=lifetime, the last supported text position and end evidence. Patch loss can precede the disappearance of clipped characters. Times are source milliseconds in a half-open range.",
       "Прочитать выбор кадров для OCR", {kind: {type: "string", enum: OCR_SELECTION_KINDS},
         limit: bounded(1, OCR_SELECTION_PAGE_LIMIT), offset: natural, start_ms: time, end_ms: time}, [], args => {
         if ((args.end_ms ?? Infinity) <= (args.start_ms ?? 0)) return invalid();

@@ -1,7 +1,7 @@
 /** Publish a bounded page of OCR frame choices without exposing raw recognition jobs. */
 
 export const OCR_SELECTION_PAGE_LIMIT = 10;
-export const OCR_SELECTION_KINDS = ["all", "screen", "track"];
+export const OCR_SELECTION_KINDS = ["all", "screen", "track", "lifetime"];
 const modes = new Set(["legacy", "quality"]);
 const screenLabels = new Set(["laptop", "tv", "cell phone"]);
 
@@ -43,6 +43,7 @@ function trackCandidate(row, selectionMode) {
 /** Collect only valid time-bounded measurements from the requested evidence groups. */
 export function ocrFrameSelectionPage(report, {kind = "all", start_ms = 0, end_ms = Infinity,
   offset = 0, limit = OCR_SELECTION_PAGE_LIMIT} = {}) {
+  if (kind === "lifetime") return textLifetimePage(report, start_ms, end_ms, offset, limit);
   const screen = report?.sceneEvidence?.screenPerspectiveOcr;
   const track = report?.trackRefinement?.ocrFrameSelection;
   const candidates = [];
@@ -71,4 +72,35 @@ export function ocrFrameSelectionPage(report, {kind = "all", start_ms = 0, end_m
     coordinates: "normalized-source-frame", scoreKind: "crop-quality-heuristic",
     ...(report?.analysisComplete === false && {analysisComplete: false}),
     total: candidates.length, items, nextOffset: next < candidates.length ? next : null};
+}
+
+/** Page proven reading times and visual bounds without presenting inferred text as OCR. */
+function textLifetimePage(report, start, end, offset, limit) {
+  const tracking = report?.sceneEvidence?.textTrackContinuation;
+  const groups = Array.isArray(tracking?.windows) ? tracking.windows : tracking ? [tracking] : [];
+  const rows = [];
+  for (const group of groups) {
+    if (!Array.isArray(group?.tracks)) continue;
+    for (const track of group.tracks) {
+      if (!timestamp(track?.readingMs) || track.readingMs < start || track.readingMs >= end ||
+          !timestamp(track.lastVisibleMs) || typeof track.text !== "string") continue;
+      rows.push({
+        kind: "lifetime", text: track.text.slice(0, 160), readingMs: track.readingMs,
+        lastReadingMs: timestamp(track.lastReadingMs) ? track.lastReadingMs : track.readingMs,
+        lastVisibleMs: track.lastVisibleMs,
+        endMs: timestamp(track.endMs) ? track.endMs : null,
+        patchLostByMs: timestamp(track.patchLostByMs) ? track.patchLostByMs : null,
+        endReason: typeof track.endReason === "string" ? track.endReason.slice(0, 50) : null,
+        endEvidence: typeof track.endEvidence === "string" ? track.endEvidence.slice(0, 50) : null,
+      });
+    }
+  }
+  rows.sort((a, b) => a.readingMs - b.readingMs);
+  const items = rows.slice(offset, offset + Math.min(limit, OCR_SELECTION_PAGE_LIMIT));
+  const next = offset + items.length;
+  const qualified = groups.some(group => ["ok", "partial", "no-anchors"].includes(group?.status));
+  return {
+    kind: "lifetime", status: qualified ? "ok" : report ? "not-measured" : "no-report",
+    sourceTime: "milliseconds", total: rows.length, items, nextOffset: next < rows.length ? next : null,
+  };
 }

@@ -3,12 +3,15 @@
 from math import isfinite
 
 from voice_studio.graph.media_graph_objects import overlap
+from voice_studio.vision.screen_mark_profiles import SIGNATURE
 
 INTERFACE_KINDS = ("screen_region", "ui_element", "ui_connection")
 REGION_BASES = {"device-crop", "frame-layout"}
 PANEL_TYPES = ("mobile-ui", "ui")
 MAX_REGIONS = 2
+GRAPHIC_UI = "graphic-ui"
 MAX_ELEMENTS = 48
+MAX_GRAPHIC_ELEMENTS = 80
 MAX_CONNECTIONS = 24
 NATIVE_SMALL_CONTROLS = {
     "native-small-control-outline": "button_candidate",
@@ -134,8 +137,10 @@ def clean_region(row, box_coordinates, *, stamp=None, interval=None):
         return None
 
     verified = basis == "frame-layout" and row.get("panelType") in PANEL_TYPES
+    graphic = basis == "frame-layout" and row.get("panelType") == GRAPHIC_UI
     elements, index_map = [], {}
-    for original, element in enumerate(sequence(row.get("elements"), MAX_ELEMENTS)):
+    element_limit = MAX_GRAPHIC_ELEMENTS if graphic else MAX_ELEMENTS
+    for original, element in enumerate(sequence(row.get("elements"), element_limit)):
         if not isinstance(element, dict):
             continue
         role = text_field(element.get("role"), 48)
@@ -152,6 +157,18 @@ def clean_region(row, box_coordinates, *, stamp=None, interval=None):
                 data["stateEvidence"] = evidence
         if verified:
             data.update(clean_native_control(element, role, element_basis))
+        if graphic:
+            parent = element.get("parentElement")
+            if type(parent) is int and parent < original and parent in index_map:
+                data["parentElement"] = index_map[parent]
+            if role == "pictogram":
+                group, signature = element.get("shapeGroup"), element.get("shapeSignature")
+                if type(group) is int and 1 <= group <= MAX_ELEMENTS:
+                    data["shapeGroup"] = group
+                if isinstance(signature, str) and SIGNATURE.fullmatch(signature):
+                    data["shapeSignature"] = signature
+            if role == "repeated_tile" and element.get("partialOutline") is True:
+                data["partialOutline"] = True
         for field in ("column", "row"):
             if type(element.get(field)) is int and 1 <= element[field] <= 4096:
                 data[field] = element[field]
@@ -190,6 +207,8 @@ def clean_region(row, box_coordinates, *, stamp=None, interval=None):
             region["changeAssisted"] = True
         if type(reading := row.get("readingTimeMs")) is int and reading >= 0:
             region["readingTimeMs"] = reading
+    if graphic:
+        region["panelType"] = GRAPHIC_UI
     if device := text_field(row.get("deviceLabel"), 48):
         region["deviceLabel"] = device
     return region, elements, connections
@@ -214,7 +233,12 @@ def clean_mosaic(value, box_coordinates):
 
 def add_interface_observations(graph, stamp, rows, box_coordinates):
     """Attach visible screen regions, their elements and their connectors to a sampled frame."""
-    candidates = sequence(rows, MAX_REGIONS)
+    candidates = list(sequence(rows, MAX_REGIONS))
+    if not any(isinstance(row, dict) and row.get("panelType") == GRAPHIC_UI for row in candidates):
+        extra = next((row for row in sequence(rows, MAX_REGIONS + 1)[MAX_REGIONS:]
+                      if isinstance(row, dict) and row.get("panelType") == GRAPHIC_UI), None)
+        if extra is not None:
+            candidates.append(extra)
     if not candidates:
         return
     sampled_shot = next(graph.intersecting_shots(stamp, stamp + 1), None)
@@ -260,6 +284,8 @@ def add_interface_observations(graph, stamp, rows, box_coordinates):
             label = element.get("text", role)
             data = {**element, "screenId": region_id, "description": role, "cropAvailable": True}
             add_screen_child(graph, element_id, "ui_element", label, stamp, data, region_id, frame_id)
+            if "parentElement" in element:
+                graph.connect(element_id, "in_ui_component", f"ui_element:{suffix}:{element['parentElement']}")
         for index, connection in enumerate(connections):
             connection_id = f"ui_connection:{suffix}:{index}"
             title = "Diagram connection" if graph.language == "en" else "Соединение схемы"
@@ -290,7 +316,8 @@ def restore_interface_observation(frame, regions, node_id, kind, data):
     elif region := regions.get(data.get("screenId")):
         if kind == "ui_element":
             fields = ("role", "box", "basis", "text", "mosaic", "row", "column",
-                      "pixelBox", "confidence", "stateEvidence")
+                      "pixelBox", "confidence", "stateEvidence", "parentElement", "shapeGroup",
+                      "shapeSignature", "partialOutline")
             region["elements"].append({field: data[field] for field in fields if field in data})
         else:
             region["connections"].append({field: data[field] for field in ("from", "to", "segment")})

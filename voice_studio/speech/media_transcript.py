@@ -13,12 +13,14 @@ from math import isfinite
 import os
 from pathlib import Path
 from struct import unpack
+from threading import Lock
 import subprocess
 import sys
 import wave
 from voice_paths import temporary_directory
 from urllib.parse import urlsplit
 
+from voice_studio.core.analysis_cancel import AnalysisCancelled
 from voice_studio.core.analysis_stages import ignore_progress, serialized_progress, stage
 from voice_studio.speech.asr_context_graph import VERSION, corrections
 from voice_studio.speech.asr_recovery import recover_clip
@@ -93,7 +95,10 @@ def audio_offset(source):
             stderr=subprocess.DEVNULL, timeout=30,
         )
         timings = json.loads(result)
-        stream = timings["streams"][0]
+        streams = timings["streams"]
+        if not streams:
+            return 0
+        stream = streams[0]
         start = stream.get("start_time")
         origin = timings.get("format", {}).get("start_time")
         if not start or not origin:
@@ -339,7 +344,7 @@ def attach_person_evidence(source, work, evidence, *, body, gaze, emit=ignore_pr
         plan = layer_plan(body=body, gaze=gaze)
         try:
             layer = preview_people(source, timeline, work, FORMATS, plan, emit=emit)
-        except (BrokenPipeError, ConnectionResetError):
+        except (AnalysisCancelled, BrokenPipeError, ConnectionResetError):
             raise
         except Exception:
             logging.getLogger(__name__).exception("Optional figure and gaze analysis failed")
@@ -382,17 +387,28 @@ def collect_scene(source, work, evidence, object_sampling, emit, publish_mosaic,
         return result
 
 
+def can_overlap_detail_layers(*, gaze=False):
+    """Keep the legacy override and use a conservative desktop budget for automatic overlap."""
+    setting = os.getenv("VOICE_VIDEO_PARALLEL")
+    if setting not in (None, "1"):
+        return False
+    resources = pilot_resources()
+    threads = resources.threads if resources is not None else host_threads()
+    memory = resources.memory_mib if resources is not None else host_memory_mib()
+    legacy_parallel = setting == "1" or (setting is None and os.getenv("VOICE_SCENE_OCR") == "tesseract")
+    if legacy_parallel:
+        return threads >= 8 and (resources is None or memory >= 8192)
+    return not gaze and threads >= 12 and memory >= 16384 and not is_replacement("vision.scene-batch", "builtin.scene-batch")
+
+
 def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_sampling, emit, publish=None,
                           publish_mosaic=None, cache=None, prepared_scan=ignore_progress):
     """Run figure/gaze and progressive scene analysis from the computed face timeline."""
     people = body or gaze
     evidence = evidence or {}
     has_tracks = bool(((evidence or {}).get("timeline") or {}).get("frames"))
-    parallel = scene and people and has_tracks and (os.cpu_count() or 1) >= 8
-    resources = pilot_resources()
-    if resources is not None:
-        parallel = parallel and resources.threads >= 8 and resources.memory_mib >= 8192
-    default = "1" if os.getenv("VOICE_SCENE_OCR") == "tesseract" else "0"
+    publish_report = publish
+
     def measure_people(notify):
         """Publish new figure and gaze evidence as soon as it is measured."""
         def operation():
@@ -408,18 +424,18 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
             evidence["personLayer"] = cache.run("people", layer_plan(body=body, gaze=gaze), person_layer_input(evidence, gaze),
                                                 operation, lambda report: isinstance(report.get("frames"), list)
                                                 and not report.get("gazeUnavailable"), emit=notify)
-        if publish is not None and evidence.get("personLayer"):
-            publish("visual", {"videoEvidence": evidence})
+        if publish_report is not None and evidence.get("personLayer"):
+            publish_report("visual", {"videoEvidence": evidence})
 
     def measure_scene(view, notify):
         """Cache the raw scene before moodbook/name reconciliation mutates the report."""
         def preview(detail):
             """Send geometry while the scene worker still has recognition ahead."""
-            publish("scene-preview", {"sceneEvidence": detail})
+            publish_report("scene-preview", {"sceneEvidence": detail})
 
         def operation(mosaic):
             options = {}
-            if publish is not None:
+            if publish_report is not None:
                 options["publish_preview"] = preview
             if prepared_scan is not ignore_progress:
                 options["prepared_scan"] = prepared_scan
@@ -429,8 +445,20 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
             return operation(publish_mosaic)
         return cache.scene(view, object_sampling, work, operation, publish_mosaic, notify)
 
-    if parallel and os.getenv("VOICE_VIDEO_PARALLEL", default) == "1":
-        notify = serialized_progress(emit)
+    if scene and people and has_tracks and can_overlap_detail_layers(gaze=gaze):
+        delivery = Lock()
+
+        def notify(event):
+            """Serialize progress and report records on their common upload transport."""
+            with delivery:
+                emit(event)
+
+        if publish is not None:
+            def publish_report(phase, report):
+                """Protect partial output from interleaved writes by sibling stages."""
+                with delivery:
+                    publish(phase, report)
+
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-analysis") as worker:
             pending = submit_with_context(worker, measure_scene, dict(evidence), notify)
             measure_people(notify)

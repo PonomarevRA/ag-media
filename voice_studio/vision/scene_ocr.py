@@ -69,7 +69,7 @@ class OcrSignatureScratch:
         return previous
 
 
-def parse_lines(raw, width, height):
+def parse_lines(raw, width, height, *, min_score=70):
     """Group reliable Tesseract TSV words into independently positioned lines."""
     grouped = {}
     for word in csv.DictReader(StringIO(raw), delimiter="\t", quoting=csv.QUOTE_NONE):
@@ -77,7 +77,7 @@ def parse_lines(raw, width, height):
         if word["level"] != "5" or not any(char.isalnum() for char in text):
             continue
         score = float(word["conf"])
-        if score < 70:
+        if score < min_score:
             continue
         left, top, w, h = (int(word[key]) for key in ("left", "top", "width", "height"))
         key = tuple(word[k] for k in ("block_num", "par_num", "line_num"))
@@ -108,14 +108,15 @@ def project(box, bounds):
     return [round(value, 4) for value in (a + x * p, b + y * q, w * p, h * q)]
 
 
-def read_tesseract(command, path, width, height, timeout, *, page_mode=11):
+def read_tesseract(command, path, width, height, timeout, *, page_mode=11, tess_language="rus+eng",
+                   tess_min_score=70):
     """Recognize a crop with one Tesseract CPU thread."""
     raw = subprocess.check_output(
         [command, str(path), "stdout", "--tessdata-dir", str(TESSDATA),
-         "-l", "rus+eng", "--psm", str(page_mode), "-c", "tessedit_create_tsv=1"],
+         "-l", tess_language, "--psm", str(page_mode), "-c", "tessedit_create_tsv=1"],
         env={**os.environ, "OMP_THREAD_LIMIT": "1"}, stderr=subprocess.DEVNULL, timeout=timeout,
     )
-    return parse_lines(raw.decode("utf-8"), width, height)
+    return parse_lines(raw.decode("utf-8"), width, height, min_score=tess_min_score)
 
 
 def vision_binary(*, compile_missing=True):
@@ -163,7 +164,7 @@ def merge_lines(lines, *, line_limit=24, keep_numbers=False, min_alnum=3):
 
 
 def vision_batches(binary, jobs, workers, *, timeout=40):
-    """Run one native batch, or two independent batches when explicitly enabled."""
+    """Run up to two native batches while preserving crop order and fallback alignment."""
     paths = [str(job[1]) for job in jobs]
     scope = ACTIVE_SCENE_OCR.get()
 
@@ -189,13 +190,13 @@ def vision_batches(binary, jobs, workers, *, timeout=40):
     return first + second
 
 
-def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=False):
+def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=False, tess_language=None,
+                 tess_min_score=None):
     """Read crop-relative geometry with native OCR and bounded Tesseract repair."""
     scope = ACTIVE_SCENE_OCR.get()
     cores = stage_threads(os.cpu_count() or 1)
     setting = os.getenv("VOICE_SCENE_OCR_WORKERS")
     workers = 2 if (setting == "2" and cores >= 4) or (setting is None and cores >= 8) else 1
-    vision_workers = workers if setting is not None else 1
     batches = [None] * len(jobs)
     stages = {}
     command = shutil.which("tesseract")
@@ -204,7 +205,7 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
         binary = None if backend == 'tesseract' else vision_binary(compile_missing=compile_vision or not fallback_ready)
         if binary:
             options = {"timeout": 6} if adaptive_retry else {}
-            batches = vision_batches(binary, jobs, vision_workers, **options)
+            batches = vision_batches(binary, jobs, workers, **options)
             stages["apple-vision"] = "partial" if None in batches else "ok"
     except (OSError, ValueError, subprocess.SubprocessError):
         stages["apple-vision"] = "partial"
@@ -228,7 +229,10 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
         try:
             if scope is not None:
                 scope.engine_started()
-            return read_tesseract(command, path, width, height, min(4, remaining), page_mode=page_mode)
+            options = {"tess_language": tess_language} if tess_language else {}
+            if tess_min_score is not None:
+                options["tess_min_score"] = tess_min_score
+            return read_tesseract(command, path, width, height, min(4, remaining), page_mode=page_mode, **options)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None
 
@@ -257,19 +261,25 @@ def measure_scene_ocr(operation):
 
 @measure_scene_ocr
 @model_provider('vision.ocr', 'builtin.apple-ocr')
-def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_vision=True, backend=None):
+def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_vision=True, backend=None,
+              tess_language=None, tess_min_score=None):
     """Project OCR onto the source, allowing a short label in an isolated-line crop."""
     if not jobs:
         return {}, {}
     scope = ACTIVE_SCENE_OCR.get()
 
+    options = {"tess_language": tess_language} if tess_language else {}
+    if tess_min_score is not None:
+        options["tess_min_score"] = tess_min_score
+
     def native(selected):
         """Use the existing engine settings on either original or corrected inputs."""
-        return read_batches(selected, page_mode=page_mode, compile_vision=compile_vision, backend=backend)
+        return read_batches(selected, page_mode=page_mode, compile_vision=compile_vision, backend=backend, **options)
 
     def corrected(selected):
         """Give the optional pass a shorter engine deadline than the primary read."""
-        return read_batches(selected, page_mode=page_mode, compile_vision=False, backend=backend, adaptive_retry=True)
+        return read_batches(selected, page_mode=page_mode, compile_vision=False, backend=backend, adaptive_retry=True,
+                            **options)
 
     use_adaptive = adaptive_inputs_enabled() and backend is None
 
@@ -288,8 +298,9 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
     if scope is None:
         batches, statuses = read(jobs)
     else:
-        options = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"), use_adaptive)
-        batches, statuses = scope.read_native(jobs, read, options)
+        identity = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"), use_adaptive,
+                    tess_language, tess_min_score)
+        batches, statuses = scope.read_native(jobs, read, identity)
     minimum = 1 if page_mode == ISOLATED_LINE_MODE else 3
     return collect_lines(jobs, batches, line_limit=line_limit, keep_numbers=keep_numbers, min_alnum=minimum), statuses
 

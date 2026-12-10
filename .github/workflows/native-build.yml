@@ -23,11 +23,28 @@ jobs:
       - run: uv venv --python 3.12 .venv
       - run: uv pip install --python .venv/bin/python -r requirements-core.txt
       - run: .venv/bin/python -m unittest tests.test_desktop_runtime tests.test_russian_numbers tests.test_frontend_assets tests.test_chinese_dub tests.test_dub_audio_quality -v
-      - run: .venv/bin/python packaging/build_native.py --python .venv/bin/python --site-packages .venv/lib/python3.12/site-packages --output dist/macos --work /tmp/ag-media-native-build
+      - name: Check out the pinned macOS audio driver dependency
+        uses: actions/checkout@v4
+        with:
+          repository: gavv/libASPL
+          ref: 633e0f70203edd87d320fc5a3cae901e1363aac5
+          path: .build/libaspl
+          persist-credentials: false
+      - name: Build and verify the optional virtual mixer installer
+        run: |
+          .venv/bin/python packaging/build_audio_driver.py --aspl .build/libaspl --work /tmp/ag-media-hal --output /tmp/AGMediaVirtualAudio.pkg
+          clang++ -std=c++17 tests/native/virtual_audio_driver.cpp -framework CoreAudio -framework CoreFoundation -o /tmp/test-hal
+          /tmp/test-hal /tmp/ag-media-hal/AGMediaVirtualAudio
+      - run: .venv/bin/python packaging/build_native.py --audio-driver /tmp/AGMediaVirtualAudio.pkg --python .venv/bin/python --site-packages .venv/lib/python3.12/site-packages --output dist/macos --work /tmp/ag-media-native-build
       - uses: actions/upload-artifact@v4
         with:
           name: macos-native
-          path: dist/macos
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/macos/*.dmg
+            dist/macos/*.dmg.sha256
+            dist/macos/*.json
   linux:
     runs-on: ubuntu-latest
     container: debian:trixie-slim
@@ -38,7 +55,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-native
-          path: dist/linux
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/linux/*.deb
+            dist/linux/*.deb.sha256
+            dist/linux/*.json
   windows:
     runs-on: windows-latest
     steps:
@@ -86,4 +108,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: windows-native
-          path: dist/windows
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            dist/windows/*.zip
+            dist/windows/*.zip.sha256
+            dist/windows/*.json

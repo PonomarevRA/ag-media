@@ -3,6 +3,7 @@ import {mountEditorWindow} from "./editor-object-window.js";
 import {effectiveSpeaker} from "./speaker-label.js";
 import {rhythmLabel, sceneMotionLabel} from "./video-frame-details.js";
 import {paintRhythmDetails} from "./video-overlay.js";
+import {uiComponentLabel} from "./video-ui-components.js";
 
 /** Outline the people that contributed to the count on the measured source frame. */
 function drawCountedPeople(context, width, height, people) {
@@ -183,9 +184,15 @@ function frameChoices(kind, frame, openObject, openProfile) {
     return (frame.objectMotion ?? []).slice(0, 3).map(row => ({text: sceneMotionLabel(row)}));
   }
   if (kind === "object" || kind === "interface") {
-    return ((kind === "object" ? frame.objects : frame.panels) ?? []).map(row => ({
-      text: uiText(row.panelType ?? row.label), action: trigger => openObject(row, kind, frame, trigger),
-    }));
+    return ((kind === "object" ? frame.objects : frame.panels) ?? []).flatMap(row => {
+      if (row.panelType !== "graphic-ui") {
+        return [{text: uiComponentLabel(row), action: trigger => openObject(row, kind, frame, trigger)}];
+      }
+      return (row.elements ?? []).map(item => ({
+        text: uiComponentLabel(item),
+        action: trigger => openObject({...item, timeMs: row.timeMs}, kind, frame, trigger),
+      }));
+    });
   }
   if (kind === "face" || kind === "body" || kind === "body-count") {
     return characterChoices(kind, frame, openProfile);

@@ -52,21 +52,24 @@ def anchor_spans(cues, audio_start_ms):
 
 
 @model_provider('speech.embedding', 'builtin.sherpa-embedding')
-def extract_embeddings(wav, spans):
+def extract_embeddings(wav, spans, *, timeout=None):
     """Compute references with the selected provider and bounded native worker mode."""
     from voice_studio.speech.embedding_protocol import file_signature, validate_spans
     validate_spans(spans)
     mode = os.environ.get('VOICE_SPEAKER_EMBEDDING_MODE', 'resident')
     if mode not in ('oneshot', 'resident'):
         raise ValueError('VOICE_SPEAKER_EMBEDDING_MODE must be oneshot or resident')
+    if timeout is not None and (not isfinite(timeout) or timeout <= 0):
+        raise ValueError('Embedding timeout must be finite and positive')
     if mode == 'resident':
         from voice_studio.speech.embedding_worker import EmbeddingWorkerDisconnected, get_worker
         weights = model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', MODEL_PATH / 'embedding.onnx').resolve()
         identity = {'signature': file_signature(weights), 'threads': 2,
                     'configuration': current_snapshot().fingerprint(['speech.embedding', 'speech.embedding-resource'])}
-        timeout = float(os.environ.get('VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS', '35'))
-        if not isfinite(timeout) or timeout <= 0:
+        configured = float(os.environ.get('VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS', '35'))
+        if not isfinite(configured) or configured <= 0:
             raise ValueError('Embedding timeout must be finite and positive')
+        timeout = configured if timeout is None else min(configured, timeout)
         worker = get_worker()
         deadline = monotonic() + timeout
         try:
@@ -79,7 +82,8 @@ def extract_embeddings(wav, spans):
             return worker.extract(wav, spans, weights, identity, timeout=remaining)
     command = worker_command(sys.executable, "voice_studio.speech.speaker_review", wav)
     proc = subprocess.run(command, input=json.dumps(spans),
-                          env=runtime_environment("sherpa", worker_environment()), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=35, check=True)
+                          env=runtime_environment("sherpa", worker_environment()), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, timeout=35 if timeout is None else timeout, check=True)
     return {int(number): vectors for number, vectors in json.loads(proc.stdout).items()}
 
 

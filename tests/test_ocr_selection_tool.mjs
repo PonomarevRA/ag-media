@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {createUiBridge} from "../web/mcp-bridge.js";
 import {studioWebTools} from "../web/web-mcp.js";
+import {ocrFrameSelectionPage} from "../web/scene-ocr-tool.js";
 
 const quality = {score: .85, sharpness: .9, contrast: .7, strokeSupport: .6, brightFlat: .1, glyphHeightPx: 12};
 const screen = {timeMs: 8050, label: "laptop", shot: 2, selected: true, quality, path: "/private crop",
@@ -38,4 +39,20 @@ test("MCP pages expose OCR quality and candidate timestamps with bounded related
   assert.equal(outcome.status, "ok");
   assert.deepEqual(outcome.result, result);
   assert.doesNotMatch(JSON.stringify(outcome), /unrelated|private crop/);
+});
+
+test("text lifetime pages distinguish a known cut from local patch loss", () => {
+  const report = {sceneEvidence: {textTrackContinuation: {windows: [{status: "ok", tracks: [
+    {text: "Goat Hill", readingMs: 27600, lastReadingMs: 27600, lastVisibleMs: 28133,
+      patchLostByMs: 28200, endMs: null, endReason: "appearance-lost", endEvidence: "two-local-mismatches"},
+    {text: "Display", readingMs: 8200, lastVisibleMs: 8383, endMs: 8425,
+      endReason: "shot-boundary", endEvidence: "shot-clock"},
+  ]}]}}};
+  const first = ocrFrameSelectionPage(report, {kind: "lifetime", limit: 1});
+  assert.equal(first.nextOffset, 1);
+  assert.equal(first.items[0].endMs, 8425);
+  const last = ocrFrameSelectionPage(report, {kind: "lifetime", start_ms: 20000});
+  assert.equal(last.items[0].lastVisibleMs, 28133);
+  assert.equal(last.items[0].patchLostByMs, 28200);
+  assert.equal(last.items[0].endMs, null);
 });

@@ -16,7 +16,7 @@ import {mountMusicSample} from "./music-sample.js";
 import {mountVideoScene} from "./video-scene.js";
 import {mountFrameInspection} from "./video-frame-inspection.js";
 import {mountReferenceComparison} from "./video-reference-comparison.js";
-import {mountFrameDetails} from "./video-frame-details.js";
+import {mountFrameDetails, mountMotionEvidence} from "./video-frame-details.js";
 import {mountVideoOverlay} from "./video-overlay.js";
 import {mountVideoDub} from "./video-dub.js";
 import {mountVideoEvidence} from "./video-evidence.js";
@@ -116,6 +116,9 @@ export function mountMediaTranscript(request, currentLanguage) {
   const cancelFile = find("media-analysis-cancel");
   const status = find("media-status");
   const playback = find("media-preview");
+  const updateMotionEvidence = mountMotionEvidence(find("media-motion-evidence"), stamp => {
+    playback.currentTime = stamp / 1000;
+  });
   const referenceComparison = mountReferenceComparison(find, playback);
   const statistics = mountVideoStatistics(find, playback);
   const clothing = mountClothingExport(find, playback, request);
@@ -399,6 +402,7 @@ export function mountMediaTranscript(request, currentLanguage) {
     overlay.setInspection(null);
     review.reset();
     dialogueAudit.update(null);
+    updateMotionEvidence(null);
     chat.reset();
     statistics.setData(null);
     transcript = null;
@@ -672,6 +676,7 @@ export function mountMediaTranscript(request, currentLanguage) {
     review.update();
     stageSelection.setReport(data);
     dialogueAudit.update(data);
+    updateMotionEvidence(data.sceneEvidence?.motionEvidence);
     displayedEvidence = editorFaceBindings(videoEvidence, data.segments);
     overlay.setData(displayedEvidence, data.segments, data.objectTimeline, data.trackRefinement);
     const duration = Math.max(data.durationMs ?? 0, displayedEvidence?.editorTimeline?.durationMs ?? 0);

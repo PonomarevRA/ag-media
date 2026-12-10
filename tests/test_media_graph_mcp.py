@@ -108,6 +108,41 @@ class MediaGraphMcpTests(IsolatedAsyncioTestCase):
         report.write_text(json.dumps(analysis), encoding="utf-8")
         return source, report
 
+    async def test_read_motion_evidence_after_reopen_and_scene_reuse(self):
+        """Read saved temporal evidence through real MCP and carry it into an exact-source reuse."""
+        with TemporaryDirectory() as folder:
+            work = Path(folder)
+            source, report_path = self.write_fixture(work)
+            report = json.loads(report_path.read_text())
+            report["sceneEvidence"]["motionEvidence"] = {
+                "status": "ok", "basis": "stabilized-local-motion",
+                "coverage": {"sampleCount": 8, "pairCount": 6, "measuredPairCount": 5, "skippedPairs": 1,
+                             "windows": [{"startMs": 30, "endMs": 710}]},
+                "events": [{"startMs": start, "endMs": start + 80, "representativeMs": start + 40,
+                            "sampleCount": 2, "evidence": "confirmed", "box": [.25, .25, .1, .1]}
+                           for start in (80, 360)],
+            }
+            report_path.write_text(json.dumps(report))
+            async with self.connect(work) as session:
+                snapshot = await self.build(session, source, report_path)
+            async with self.connect(work) as session:
+                response = await session.list_tools()
+                tool = next(tool for tool in response.tools if tool.name == "media_graph_motion_evidence")
+                self.assertTrue(tool.annotations.readOnlyHint)
+                page, _ = await self.graph_call(session, "motion_evidence", snapshot_id=snapshot, limit=1)
+                self.assertEqual(page["items"][0]["representativeMs"], 120)
+                self.assertEqual(page["coverage"]["measuredPairCount"], 5)
+                second, _ = await self.graph_call(session, "motion_evidence", snapshot_id=snapshot,
+                                                  offset=page["nextOffset"], limit=1)
+                self.assertEqual(second["items"][0]["representativeMs"], 400)
+                self.assertIsNone(second["nextOffset"])
+                report.pop("sceneEvidence")
+                report_path.write_text(json.dumps(report))
+                merged = await self.build(session, source, report_path, visual=False,
+                                          reuse_scene_snapshot_id=snapshot)
+                reused, _ = await self.graph_call(session, "motion_evidence", snapshot_id=merged)
+                self.assertEqual(reused["total"], 2)
+
     async def test_import_reopen_and_navigate_original_media(self):
         """Verify English search, stable pages, linked speakers, timed PNG and WAV."""
         with TemporaryDirectory() as folder:

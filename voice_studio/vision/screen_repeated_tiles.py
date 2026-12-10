@@ -169,9 +169,9 @@ def detail_tiles(pixels, bounds):
     return entries
 
 
-def read_tile_labels(entries, folder):
+def read_tile_labels(entries, folder, *, retry_short=False):
     """Read one magnified line per tile and keep the OCR result on that tile only."""
-    jobs = []
+    jobs, duplicate_reads, seen = [], {}, {}
     for index, (_, mask) in enumerate(entries):
         if mask is None:
             continue
@@ -180,19 +180,36 @@ def read_tile_labels(entries, folder):
         crop = cv2.resize(cv2.bitwise_not(mask), None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
         # Give a single narrow glyph enough whitespace for line segmentation.
         crop = cv2.copyMakeBorder(crop, 28, 28, 45, 45, cv2.BORDER_CONSTANT, value=255)
+        signature = (crop.shape, crop.tobytes()) if retry_short else None
+        if signature in seen:
+            duplicate_reads[index] = seen[signature]
+            continue
         path = Path(folder) / f"tile-label-{index}.png"
         if cv2.imwrite(str(path), crop):
             jobs.append((index, path, (0, 0, 1, 1), crop.shape[1], crop.shape[0]))
+            if signature is not None:
+                seen[signature] = index
     tess_ready = jobs and which("tesseract") and all(
         (TESSDATA / f"{name}.traineddata").is_file() for name in ("rus", "eng"))
     readings, statuses = recognize(jobs, line_limit=1, keep_numbers=True, page_mode=ISOLATED_LINE_MODE,
                                     compile_vision=False, backend="tesseract" if tess_ready else None)
+    retry = [job for job in jobs if not readings.get(job[0])][:24] if retry_short and tess_ready else []
+    if retry:
+        extra, states = recognize(retry, line_limit=1, keep_numbers=True, page_mode=8,
+                                  compile_vision=False, backend="tesseract", tess_language="eng", tess_min_score=60)
+        for index, lines in extra.items():
+            if lines and lines[0]["text"].isascii() and lines[0]["text"].isdecimal():
+                readings[index] = lines
+        statuses.update({f"short-retry-{key}": value for key, value in states.items()})
+    for index, prior in duplicate_reads.items():
+        if prior in readings:
+            readings[index] = readings[prior]
     for index, lines in readings.items():
         if lines and len(label := lines[0]["text"]) <= 12:
             entry = entries[index][0]
             entry["text"] = label
             entry["marks"][0]["text"] = label
-    return {f"tiles-{key}": value for key, value in statuses.items()}, len(jobs)
+    return {f"tiles-{key}": value for key, value in statuses.items()}, len(jobs) + len(retry)
 
 
 def read_repeated_tiles(image, scope, folder):

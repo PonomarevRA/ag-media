@@ -13,6 +13,7 @@ final class RuntimeProcess {
     private var stopping = false
     var onReady: (([String: Any]) -> Void)?
     var onFailure: ((String) -> Void)?
+    let captureToken = UUID().uuidString + UUID().uuidString
     var serverPID: Int32 { process.processIdentifier }
 
     /// Resolve immutable bundle resources; caller arguments are passed literally to Python.
@@ -32,6 +33,7 @@ final class RuntimeProcess {
         environment["PATH"] = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         environment["OMP_NUM_THREADS"] = environment["OMP_NUM_THREADS"] ?? "4"
         environment["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
+        environment["VOICE_DESKTOP_CAPTURE_TOKEN"] = captureToken
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output

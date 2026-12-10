@@ -68,6 +68,7 @@ class DesktopRuntimeTests(unittest.TestCase):
             occupied.listen()
             environment = dict(os.environ)
             environment["VOICE_RELEASE_REPOSITORY"] = "unconfigured"
+            environment["VOICE_DESKTOP_CAPTURE_TOKEN"] = "native-capture-test-token"
             environment.update({"VOICE_TEMP_DIR": str(root / "temp"), "VOICE_MODELS_DIR": str(root / "models"),
                                 "VOICE_DEPENDENCIES_DIR": str(root / "dependencies"), "PYTHONDONTWRITEBYTECODE": "1"})
             child = subprocess.Popen([sys.executable, "-I", "-B", "-c", BOOTSTRAP, str(ROOT), "--data", str(root / "workspace"),
@@ -93,6 +94,17 @@ class DesktopRuntimeTests(unittest.TestCase):
                     checked = json.load(response)
                 self.assertEqual(checked["status"], "unconfigured")
                 self.assertRegex(checked["installedVersion"], r"^\d+\.\d+\.\d+$")
+                analyze_capture = status["origin"] + "/api/desktop-capture-analyze"
+                headers = {"Origin": status["origin"], "X-Voice-Studio": "1"}
+                request = urllib.request.Request(analyze_capture, data=b"{}", headers=headers)
+                with self.assertRaises(urllib.error.HTTPError) as denied_capture:
+                    opener.open(request, timeout=5)
+                self.assertEqual(denied_capture.exception.code, 403)
+                headers["X-Voice-Capture-Token"] = "native-capture-test-token"
+                request = urllib.request.Request(analyze_capture, data=b"{}", headers=headers)
+                with self.assertRaises(urllib.error.HTTPError) as malformed_capture:
+                    opener.open(request, timeout=5)
+                self.assertEqual(malformed_capture.exception.code, 400)
                 from voice_studio.app.desktop_config import configuration, instance
                 workspace = root / "workspace"
                 live = instance(workspace)

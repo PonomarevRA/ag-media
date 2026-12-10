@@ -1,7 +1,7 @@
 /** Read measured source-frame evidence in bounded pages without opening or changing media. */
 
 export const GEOMETRY_PAGE_LIMIT = 5;
-export const GEOMETRY_KINDS = ["geometry", "rhythm", "interface", "camera", "cuts", "contrast", "texture"];
+export const GEOMETRY_KINDS = ["geometry", "rhythm", "interface", "camera", "cuts", "contrast", "texture", "motion"];
 const MAX_EDGES = 64;
 const MAX_CORNERS = 24;
 const MAX_VANISHING_POINTS = 2;
@@ -17,6 +17,10 @@ const interfaceBases = new Set(["vertical-seam-and-interface-shapes", "wide-neut
   "similar-shapes-in-regular-row", "visible-contour", "visible-shape-on-repeated-grid",
   "low-contrast-outline-in-repeated-row", "outline-and-panel-rhythm", "locally-closed-visible-region"]);
 const measuredStatuses = new Set(["ok", "partial", "unavailable"]);
+const motionStatuses = new Set(["ok", "unavailable", "failed"]);
+const motionCoverageKeys = ["sampleCount", "pairCount", "measuredPairCount", "skippedPairs"];
+const MAX_MOTION_EVENTS = 512;
+const MAX_MOTION_WINDOWS = 128;
 
 /** Keep serialized geometric values short while preserving subpixel precision at typical frame sizes. */
 function compact(value) {
@@ -308,9 +312,67 @@ function selectedRows(layer, kind, start, end) {
   return readGrid ? rows.map(readGrid).filter(Boolean) : rows;
 }
 
+/** Preserve safe source milliseconds and counts without numeric coercion. */
+function nonnegativeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** A motion observation denotes a visible image region on a measured source frame. */
+function motionEvent(row) {
+  const startMs = nonnegativeInteger(row?.startMs);
+  const endMs = nonnegativeInteger(row?.endMs);
+  const representativeMs = nonnegativeInteger(row?.representativeMs);
+  const sampleCount = nonnegativeInteger(row?.sampleCount);
+  const changedPixels = nonnegativeInteger(row?.changedPixels);
+  if (startMs === null || endMs === null || representativeMs === null || endMs <= startMs
+      || representativeMs < startMs || representativeMs >= endMs || !sampleCount || !changedPixels) return null;
+  const evidence = row.evidence;
+  if (evidence !== (sampleCount >= 2 ? "confirmed" : "candidate")
+      || !Array.isArray(row.box) || row.box.length !== 4) return null;
+  const box = row.box;
+  const [x, y, width, height] = box;
+  if (!box.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+      || !width || !height || x + width > 1.000001 || y + height > 1.000001) return null;
+  return {startMs, endMs, representativeMs, sampleCount, evidence, box: box.map(compact), changedPixels};
+}
+
+/** Sanitize a saved or live motion layer for both the monitor and the semantic tool. */
+export function motionEvidenceData(layer) {
+  if (!motionStatuses.has(layer?.status)) return null;
+  const coverage = layer.coverage;
+  const windows = boundedRows(coverage?.windows, MAX_MOTION_WINDOWS, row => ({
+    startMs: nonnegativeInteger(row?.startMs), endMs: nonnegativeInteger(row?.endMs),
+    ...Object.fromEntries(motionCoverageKeys.filter(key => Number.isSafeInteger(row?.[key]))
+      .map(key => [key, nonnegativeInteger(row[key])])),
+  })).filter(row => row.startMs !== null && row.endMs !== null && row.endMs > row.startMs);
+  const events = boundedRows(layer.events, MAX_MOTION_EVENTS, motionEvent).filter(Boolean);
+  return {status: layer.status, basis: layer.basis === "stabilized-local-motion" ? layer.basis : null,
+    coverage: coverage && typeof coverage === "object" ? {
+      ...Object.fromEntries(motionCoverageKeys.map(key => [key, nonnegativeInteger(coverage[key])])),
+      windows,
+    } : null, events, omittedEvents: nonnegativeInteger(layer.omittedEvents)};
+}
+
+/** Paginate overlapping observations while preserving report-wide pair coverage counts. */
+function motionEvidencePage(report, start, end, offset, limit) {
+  const layer = motionEvidenceData(report?.sceneEvidence?.motionEvidence);
+  const overlaps = row => row.endMs > start && row.startMs < end;
+  const rows = layer?.events.filter(overlaps) ?? [];
+  const coverage = layer?.coverage ? {...layer.coverage, windows: layer.coverage.windows.filter(overlaps)} : null;
+  const items = rows.slice(offset, offset + Math.min(GEOMETRY_PAGE_LIMIT, limit));
+  const next = offset + items.length;
+  return {kind: "motion", status: layer?.status ?? (report ? "not-measured" : "no-report"),
+    sourceDurationMs: compact(report?.durationMs), sourceTime: "milliseconds",
+    coordinates: "normalized-source-frame", sampled: true,
+    ...(report?.analysisComplete === false && {analysisComplete: false}),
+    basis: layer?.basis ?? null, coverage, omittedEvents: layer?.omittedEvents ?? null,
+    total: rows.length, items, nextOffset: next < rows.length ? next : null};
+}
+
 /** Expose report-level coverage alongside each sorted, source-time page. */
 export function frameGeometryPage(report, {kind = "geometry", start_ms = 0, end_ms = Infinity,
   offset = 0, limit = GEOMETRY_PAGE_LIMIT} = {}) {
+  if (kind === "motion") return motionEvidencePage(report, start_ms, end_ms, offset, limit);
   const layer = kind === "rhythm" ? report?.visualRhythm
     : kind === "cuts" ? report?.frameGeometry ?? report?.visualRhythm : report?.frameGeometry;
   const hasInterface = kind !== "interface" || layer?.samples?.some(row => Array.isArray(row?.interfaceBlocks));

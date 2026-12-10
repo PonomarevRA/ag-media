@@ -17,6 +17,11 @@ def quiet_spans(path, min_duration_ms=MIN_PAUSE_MS, *, include_edges=False):
         samples = array("h", wav.readframes(wav.getnframes()))
     if sys.byteorder != "little":
         samples.byteswap()
+    return quiet_spans_samples(samples, rate, min_duration_ms, include_edges=include_edges)
+
+
+def quiet_spans_samples(samples, rate, min_duration_ms=MIN_PAUSE_MS, *, include_edges=False):
+    """Detect quiet intervals from mono signed PCM16 values already in memory."""
     width = max(1, round(rate * WINDOW))
     levels = []
     for start in range(0, len(samples), width):

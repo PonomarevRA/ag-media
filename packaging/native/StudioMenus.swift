@@ -28,6 +28,17 @@ func installStudioMenus(_ window: StudioWindow) {
     sidebar.keyEquivalentModifierMask = [.command, .shift]
     sidebar.target = window
     view.submenu?.addItem(sidebar)
+    let mixer = NSMenuItem(title: "Виртуальный микшер…", action: #selector(StudioWindow.openVirtualMixer), keyEquivalent: "")
+    mixer.target = window
+    view.submenu?.addItem(mixer)
+    if #available(macOS 15, *) {
+        let capture = NSMenuItem(title: "Запись экрана…", action: #selector(StudioWindow.openScreenCapture), keyEquivalent: "")
+        capture.target = window
+        view.submenu?.addItem(capture)
+        let sound = NSMenuItem(title: "Запись звука…", action: #selector(StudioWindow.openAudioCapture), keyEquivalent: "")
+        sound.target = window
+        view.submenu?.addItem(sound)
+    }
     for (title, action, key) in [("Reload", #selector(StudioWindow.reload), "r"), ("Open in Browser", #selector(StudioWindow.openBrowser), ""), ("Open Data Folder", #selector(StudioWindow.openData), ""), ("Open Models Folder", #selector(StudioWindow.openModels), "")] {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = window

@@ -1034,9 +1034,13 @@ def build_graph(report, *, kind, duration_ms, object_reconciliation=False):
     activity = (report.get("sceneEvidence") or {}).get("uiActivity")
     if not isinstance(activity, dict):
         activity = {}
+    from voice_studio.vision.motion_evidence import clean_motion_report
+
+    motion = clean_motion_report((report.get("sceneEvidence") or {}).get("motionEvidence"), duration_ms) if video_track else None
     return {"nodes": list(graph.nodes.values()), "edges": sorted(graph.edges), "faceFrames": faces,
             "faceSampleMs": step, "coverage": coverage, "modExtensions": extensions,
             "speakerScope": report.get("speakerScope") or "source",
+            **({"motionEvidence": motion} if motion is not None else {}),
             "uiActivity": {"version": activity.get('version', 1),
                            "geometryDiscoveryIntervalMs": activity.get('geometryDiscoveryIntervalMs'),
                            "meaning": activity.get('meaning', 'visual-activity-candidate'),

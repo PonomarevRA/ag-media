@@ -6,8 +6,10 @@ from math import log10, sqrt
 from statistics import median
 from sys import byteorder
 
+from voice_studio.synthesis.dub_register import measured_register, register_commands, register_error
 from voice_studio.synthesis.prosody_alignment import (
-    RATE, contour_error, measured_contour, read_pcm, reference_rhythm, transfer_intonation, write_pcm,
+    RATE, contour_error, measured_contour, preserve_rhythm_gaps, read_pcm, reference_rhythm,
+    render_pitch_commands, transfer_intonation, write_pcm,
 )
 
 
@@ -76,14 +78,46 @@ def mix_correction(dry, pitched, gains):
     return modified.tobytes()
 
 
-def pitch_candidate(reference, dry, folder):
-    """Keep formant-preserving pitch changes when measured shape improves after edge fades."""
+def _register_candidate(reference, dry, candidate, rhythm, background):
+    """Require a measurable shift towards the source after the edge fades."""
+    target, baseline = measured_register(reference, background), measured_register(dry)
+    if target is None or baseline is None:
+        return dry, {"status": "skipped", "reason": "insufficient reliable F0 evidence"}
+    commands, maximum = register_commands(target, baseline, len(dry) / (RATE * 2))
+    evidence = {"basis": "voiced-register-and-span", "sourceRegister": target.evidence(),
+                "beforeRegister": baseline.evidence()}
+    if not commands:
+        return dry, {"status": "skipped", "reason": "register and span already close", **evidence}
+    adjusted = render_pitch_commands(candidate, commands)
+    if len(adjusted) != len(dry):
+        return dry, {"status": "skipped", "reason": "pitch processor changed the sample clock", **evidence}
+    adjusted = preserve_rhythm_gaps(adjusted, rhythm["phrases"])
+    actual = measured_register(mix_correction(dry, adjusted, (0., 0., 0.)))
+    if actual is None:
+        return dry, {"status": "skipped", "reason": "could not verify corrected register", **evidence}
+    before = register_error(target, baseline)
+    after = register_error(target, actual)
+    evidence["afterRegister"] = actual.evidence()
+    compare_span = target.span_reliable and baseline.span_reliable and actual.span_reliable
+    evidence["rangeCompared"] = compare_span
+    pair = (before[0], after[0])
+    if compare_span:
+        pair = (before[0] + .5 * before[1], after[0] + .5 * after[1])
+    if pair[0] - pair[1] < .20 or after[0] - before[0] > .40 or (compare_span and after[1] - before[1] > .40):
+        return dry, {"status": "skipped", "reason": "no measured register or span improvement", **evidence}
+    return adjusted, {"status": "applied", "maxShiftSt": round(maximum, 2), **evidence}
+
+
+def pitch_candidate(reference, dry, folder, *, background=None):
+    """Match measured pitch shape, or use reliable voiced frames when the shape is incomplete."""
     source, candidate, result = (folder / name for name in ("source.wav", "dry.wav", "pitch.wav"))
     write_pcm(source, reference)
     write_pcm(candidate, dry)
-    evidence = transfer_intonation(source, candidate, result, maximum_semitones=2,
-                                   rhythm=reference_rhythm(candidate))
+    rhythm = reference_rhythm(candidate)
+    evidence = transfer_intonation(source, candidate, result, maximum_semitones=2, rhythm=rhythm)
     if evidence["status"] != "applied":
+        if evidence["reason"] == "insufficient reliable F0 evidence" and background is not None:
+            return _register_candidate(reference, dry, candidate, rhythm, background)
         return dry, evidence
     adjusted = read_pcm(result)
     write_pcm(result, mix_correction(dry, adjusted, (0., 0., 0.)))

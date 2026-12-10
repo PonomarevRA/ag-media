@@ -8,7 +8,7 @@ from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
-from voice_studio.speech.media_transcript import analyze_detail_layers, recognize_and_diarize
+from voice_studio.speech.media_transcript import analyze_detail_layers, can_overlap_detail_layers, recognize_and_diarize
 from voice_studio.speech.recognition import translate_clips
 
 
@@ -27,13 +27,32 @@ class RecognitionPerformanceTests(TestCase):
             self.assertTrue(started.wait(timeout=3))
             target["personLayer"] = {"frames": [1]}
 
-        with (patch.dict(os.environ, {"VOICE_VIDEO_PARALLEL": "1"}), patch('voice_studio.speech.media_transcript.os.cpu_count', return_value=8),
+        with (patch.dict(os.environ, {"VOICE_VIDEO_PARALLEL": "1"}), patch('voice_studio.speech.media_transcript.host_threads', return_value=8),
               patch('voice_studio.speech.media_transcript.collect_scene', side_effect=scene),
               patch('voice_studio.speech.media_transcript.attach_person_evidence', side_effect=people)):
             result = analyze_detail_layers(Path("source"), Path("work"), evidence, body=True, gaze=True,
                                            scene=True, object_sampling="basic", emit=lambda event: None)
         self.assertEqual(result, {"status": "ok"})
         self.assertEqual(evidence["personLayer"], {"frames": [1]})
+
+    def test_automatic_details_respects_host_budget_and_preserves_explicit_override(self):
+        with (patch.dict(os.environ, {}, clear=True),
+              patch('voice_studio.speech.media_transcript.pilot_resources', return_value=None),
+              patch('voice_studio.speech.media_transcript.host_threads', return_value=14),
+              patch('voice_studio.speech.media_transcript.host_memory_mib', return_value=49152),
+              patch('voice_studio.speech.media_transcript.is_replacement', return_value=False) as replacement):
+            self.assertTrue(can_overlap_detail_layers())
+            self.assertFalse(can_overlap_detail_layers(gaze=True))
+            with patch('voice_studio.speech.media_transcript.host_threads', return_value=8):
+                self.assertFalse(can_overlap_detail_layers())
+            with patch('voice_studio.speech.media_transcript.host_memory_mib', return_value=12288):
+                self.assertFalse(can_overlap_detail_layers())
+            replacement.return_value = True
+            self.assertFalse(can_overlap_detail_layers())
+            with patch.dict(os.environ, {"VOICE_VIDEO_PARALLEL": "1"}):
+                self.assertTrue(can_overlap_detail_layers(gaze=True))
+            with patch.dict(os.environ, {"VOICE_VIDEO_PARALLEL": "0"}):
+                self.assertFalse(can_overlap_detail_layers())
 
     def test_small_and_sherpa_overlap_without_changing_either_input(self):
         ready = Event()

@@ -39,6 +39,7 @@ PROFILES = {
     "audio_denoise": (("sound",), "cleanup noise rnnoise шумодав шумоподавление чистка"),
     "audio_voice_quality": (("sound",), "voice audio quality speech level noise floor bandwidth оценка голоса уровень речи шум частоты"),
     "audio_voice_restore": (("sound",), "restore clean dialogue equalizer voice boost speech denoise очистка речи усиление тихих фраз"),
+    "audio_prosody_matrix": (("sound",), "dub translation prosody pitch loudness spoken blocks озвучка перевод интонация морфемы высота матрица"),
     "audio_job": (("sound",), "status stems denoise очередь дорожки шумоподавление"),
     "media_transcribe": (("sound", "face", "picture"),
                          "speech speakers gaze objects ocr транскрипция спикеры лица предметы подсчёт людей"),
@@ -46,6 +47,7 @@ PROFILES = {
     "video_clothing_masks": (("face", "picture"), "segment garment тело лицо одежда маска"),
     "media_graph_build": (("graph", "sound", "face", "picture", "ui"), "analyze scene layers объект лицо звук граф подсчёт людей"),
     "media_graph_frame": (("graph", "face", "picture", "ui"), "frame screenshot overlay кадр скриншот рамка взгляд"),
+    "media_graph_motion_evidence": (("graph", "picture", "ui"), "stable local change camera motion lighting motion regions движение камера освещение изменения"),
     "media_graph_interval": (("graph", "sound", "face", "picture", "ui"),
                              "interval lossless compact expanded tables facts doubts grid разобрать интервал сводка сомнения сетка кадры"),
     "media_graph_audio": (("graph", "sound"), "clip audio speech вырезать звук реплика"),
@@ -60,7 +62,7 @@ PROFILES = {
 
 PROFILES.update({
     "media_catalog": (("runtime",), "catalogue categories tools graph discover каталог категории инструменты"),
-    "ui_frame_geometry": (("picture", "ui"), "sampled frame geometry edges perspective rhythm camera roll cuts contrast texture direction геометрия кадра контраст направление текстур"),
+    "ui_frame_geometry": (("picture", "ui"), "sampled frame geometry edges perspective rhythm camera roll cuts contrast texture direction motion геометрия кадра контраст направление текстур"),
     "ui_ocr_frame_selection": (("picture", "ui"), "OCR crop quality track selected frame reading time экран резкость выбор кадра OCR мелкий текст"),
     "ui_measure": (("ui",), "live measure geometry padding gap alignment text inset batch измерение отступы текст кнопка массив"),
     "speech_sources": (("sound",), "speech synthesis engines reference recordings voice profile catalog dubbing голос синтез источники каталог дубляж"),

@@ -123,16 +123,18 @@ def manifests():
             item['defaultEnabled'] = False
             item['description'] = 'Local pixel changes. Assist mode adds split-screen OCR and targeted object checks.'
             item['settings'] = {'mode': 'measure', 'pixelThreshold': 24,
-                                'adaptiveThreshold': False, 'compensateCamera': False,
+                                'adaptiveThreshold': False, 'compensateCamera': False, 'motionEvidence': False,
                                 'sampling': 'baseline', 'ocrBudget': 0, 'interfaceStateOcr': False,
                                 'smallUiControls': False, 'objectTrackContinuation': False, 'parallelPrimaryOcr': True,
-                                'trafficSignalRecovery': False}
+                                'trafficSignalRecovery': False, 'textTrackContinuation': False}
             item['settingsSchema']['properties'].update({
                 'mode': {'type': 'string', 'enum': ['measure', 'objects', 'assist'], 'title': 'Mode'},
                 'pixelThreshold': {'type': 'integer', 'minimum': 8, 'maximum': 96,
                                    'title': 'Pixel threshold (8-bit channel)'},
                 'adaptiveThreshold': {'type': 'boolean', 'title': 'Адаптивный порог изменений'},
                 'compensateCamera': {'type': 'boolean', 'title': 'Компенсация движения камеры'},
+                'motionEvidence': {'type': 'boolean', 'title': 'Локальные изменения после стабилизации',
+                                   'description': 'Измеряет изменения в выборке кадров с учётом движения камеры и освещения.'},
                 'sampling': {'type': 'string', 'enum': ['baseline', 'event', 'event-ocr-reuse', 'stable-events'],
                              'title': 'Отбор кадров и OCR',
                              'enumLabels': ['Базовый', 'Появление и пик', 'Появление, пик и повторное использование OCR',
@@ -140,6 +142,8 @@ def manifests():
                 'interfaceStateOcr': {'type': 'boolean', 'title': 'OCR по состояниям интерфейса'},
                 'smallUiControls': {'type': 'boolean', 'title': 'Мелкие элементы интерфейса'},
                 'objectTrackContinuation': {'type': 'boolean', 'title': 'Продолжение трека по слабой детекции'},
+                'textTrackContinuation': {'type': 'boolean', 'title': 'Продолжение треков надписей',
+                                          'description': 'Ведёт рамки после OCR и перечитывает их при потере опоры.'},
                 'trafficSignalRecovery': {'type': 'boolean', 'title': 'Мелкие светофоры',
                                           'description': 'Дополнительная проверка цветных областей. Действует и без поиска зон изменений.'},
                 'parallelPrimaryOcr': {'type': 'boolean', 'title': 'Параллельный OCR и поиск предметов',

@@ -31,6 +31,86 @@ Runtime readiness and the packaged `desktop-product.json` record this boundary.
 An available file or command does not establish model quality or successful inference.
 The browser control remains available for browser capabilities absent in a native web view.
 
+## Screen recording on macOS
+
+On macOS 15 or later, choose **View → Запись экрана…** or the record icon
+in the native toolbar. Select system audio, microphone and recognition language
+in the floating panel, then click **Записать**. Grant screen and system audio
+permission when macOS prompts, and grant microphone access if selected. The
+panel previews the display it was on when recording started and stays out of
+that display's capture. Select **Остановить** to finish.
+
+Each session keeps `screen.mov` and `transcript.json` in the Studio workspace
+under `screen-recordings/<session>`. The movie has one video track and an
+independent audio track for each selected source. The transcript uses the
+movie's clock and labels system and microphone speech separately. Its
+`sources` list matches the order of the movie's audio tracks. Recognition
+uses the local Whisper runtime. Speech appears in short windows as they finish.
+If some windows fail, their local WAVs can be retried with **Дочитать звук**.
+
+With **OCR экрана** enabled, Apple Vision reads the first frame and searches
+for text in changed screen regions while recording. Unchanged regions keep
+their previous readings. The panel lists new and changed text as **Экран**,
+and saves these cues in the transcript on the same clock as the audio. Vision
+loads in the background when you open the panel. Its first load can delay live
+text even when video recording has already started. Very brief changes can
+also be skipped if display updates arrive faster than OCR can handle them.
+
+Choose **Анализировать вместе** to run Studio's visual scan on the movie and
+merge its timed OCR and object readings with the saved transcript. Click a row
+to seek the recording. **Открыть…** reopens a saved session and **Показать
+файлы** reveals the two files. The panel stops each recording after two hours.
+
+## Live audio transcription on macOS
+
+Open **View → Запись звука…** or select **Только звук** in the capture panel.
+Choose system audio, microphone or both, then click **Записать**. Microphone-only
+recording uses the macOS microphone permission. System audio uses the macOS
+Screen & System Audio Recording permission. Audio-only sessions save an
+`audio.mov` with the selected AAC tracks and a timed `transcript.json`.
+
+Whisper transcribes short chunks as they arrive. Install **Разделение говорящих** in the
+Studio models screen to label recurring voices on each source. The panel
+shows anonymous numbers such as **Голос 1** and **Голос 2**. Short or uncertain
+turns can remain unlabeled. Detected overlapping voices receive a separate
+marker. The current service keeps voice references in memory, so retries after
+a service restart can introduce fresh numbers. Existing saved labels stay on
+their original cues.
+
+## Виртуальный микшер на macOS
+
+Откройте **View → Виртуальный микшер…** или **Микшер…** в окне записи.
+При первом запуске установите `AGMediaVirtualAudio.pkg` с правами администратора
+и перезагрузите Mac. В сборке с вложенным пакетом его открывает кнопка
+**Установить драйвер…**. Локальный установщик не подписан Developer ID.
+
+Выберите физический микрофон и физические наушники или динамики. Нажмите
+**Запустить** и разрешите доступ к микрофону. Studio переключит системные
+устройства на **AG Media — Наушники** и **AG Media — Микрофон**. Если приложение
+использует собственные настройки звука, выберите эти устройства и в нём.
+
+- Входящий звук проходит от приложений через микшер в выбранные наушники.
+- Исходящий звук проходит с выбранного микрофона через микшер в приложения.
+
+На каждом маршруте свой переключатель шумоподавления. Он приглушает тихий
+устойчивый фон и по умолчанию выключен. Микшер работает при закрытом окне
+панели. **Остановить** или штатный выход из Studio возвращает прежние системные
+устройства. Если Studio завершилась аварийно, откройте панель снова или
+выберите физические устройства в настройках звука macOS.
+
+Для сборки драйвера нужны Xcode, CMake и закреплённая версия
+[libASPL](https://github.com/gavv/libASPL). Команды выполняются из корня проекта.
+
+```sh
+git clone https://github.com/gavv/libASPL.git /tmp/ag-media-libaspl
+git -C /tmp/ag-media-libaspl checkout 633e0f70203edd87d320fc5a3cae901e1363aac5
+python3 packaging/build_audio_driver.py --aspl /tmp/ag-media-libaspl \
+  --work /tmp/ag-media-hal-build --output /tmp/AGMediaVirtualAudio.pkg
+```
+
+Для размещения пакета в приложении передайте его сборщику macOS
+`build_native.py --audio-driver /tmp/AGMediaVirtualAudio.pkg`.
+
 ## Install from a package
 
 - **macOS.** Download the DMG for your processor and its adjacent `.sha256` file.

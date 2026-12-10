@@ -220,7 +220,7 @@ class LiveCapture:
         return frames, warnings, round((perf_counter() - started) * 1000)
 
 
-def transcribe_chunk(wav, start_ms, language, deadline):
+def transcribe_chunk(wav, start_ms, language, deadline, *, words=False):
     """Return capture-clock speech, audio duration, warnings and elapsed milliseconds."""
     started = perf_counter()
     duration = 0
@@ -229,7 +229,7 @@ def transcribe_chunk(wav, start_ms, language, deadline):
         duration, audible = audio_info(wav)
         if audible:
             model = LIVE_MODEL if LIVE_MODEL.is_file() else MODEL
-            raw = recognize_file(wav, wav.parent / "speech", language, model=model,
+            raw = recognize_file(wav, wav.parent / "speech", language, model=model, words=words,
                                  threads=2, timeout=bounded_timeout(deadline, 10), wait=0)
             segments = segments_from_whisper(raw, start_ms + duration, audio_start_ms=start_ms)
     except (OSError, ValueError, wave.Error):

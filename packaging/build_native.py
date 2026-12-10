@@ -145,6 +145,21 @@ def build_apple_translation(source, resources, work):
 
 
 
+def build_desktop_binary(source, work, executable):
+    """Link the native window with its allocation-free Core Audio callbacks."""
+    native = source / "packaging/native"
+    target = platform.machine() + "-apple-macosx13.0"
+    objects = []
+    for name in ("MixerBridge", "MixerDSP"):
+        obj = work / (name + ".o")
+        run(["xcrun", "--sdk", "macosx", "clang", "-target", target, "-std=c11", "-O2",
+             "-c", native / (name + ".c"), "-o", obj])
+        objects.append(obj)
+    run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", target,
+         "-module-cache-path", work / "swift-cache", "-import-objc-header", native / "MixerBridge.h",
+         *sorted(native.glob("*.swift")), *objects, "-framework", "AudioUnit", "-o", executable])
+
+
 def build(options):
     """Create a tested native app plus DMG and checksum metadata without installing it."""
     if sys.platform != "darwin":
@@ -167,13 +182,15 @@ def build(options):
     info = {"CFBundleExecutable": "AgMediaStudio", "CFBundleIdentifier": manifest["bundleId"], "CFBundleName": manifest["name"],
             "CFBundleDisplayName": manifest["name"], "CFBundlePackageType": "APPL", "CFBundleShortVersionString": manifest["version"],
             "CFBundleVersion": manifest["version"], "CFBundleIconFile": "AgMediaStudio.icns", "LSMinimumSystemVersion": "13.0", "NSHighResolutionCapable": True,
-            "NSMicrophoneUsageDescription": "Record audio only when you choose the Studio recording action.",
+            "NSMicrophoneUsageDescription": "Use the microphone when you start a recording or the virtual audio mixer.",
+            "NSAudioCaptureUsageDescription": "Capture system audio only during an explicitly started screen recording.",
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}}
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     (resources / "desktop-product.json").write_text(json.dumps({**manifest, "runtime": runtime, "modelsBundled": False,
         "externalEngines": ["ffmpeg", "ffprobe", "Whisper CLI and weights", "MLX/TTS runtimes"], "automaticDownloads": False}, indent=2) + "\n")
-    swift = sorted((source / "packaging/native").glob("*.swift"))
-    run(["xcrun", "swiftc", "-O", "-parse-as-library", "-target", platform.machine() + "-apple-macosx13.0", "-module-cache-path", options.work / "swift-cache", *swift, "-o", executable])
+    build_desktop_binary(source, options.work, executable)
+    if options.audio_driver:
+        shutil.copy2(options.audio_driver.resolve(strict=True), resources / "AGMediaVirtualAudio.pkg")
     build_apple_translation(source, resources, options.work)
     minimum_audit = audit_macos_minimum(bundle)
     (output / "macos-minimum-os-audit.json").write_text(json.dumps(minimum_audit, indent=2) + "\n")
@@ -208,6 +225,7 @@ def main():
     parser.add_argument("--site-packages", type=Path, default=Path(sysconfig.get_paths()["purelib"]))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--audio-driver", type=Path, help="Optional AGMediaVirtualAudio.pkg built by build_audio_driver.py")
     options = parser.parse_args()
     options.work.mkdir(parents=True, exist_ok=True)
     build(options)

@@ -1,9 +1,12 @@
 """Regression checks for native geometry clocks and optional upload layers."""
 
+from importlib.util import find_spec
+from io import BytesIO
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import patch
 
@@ -23,6 +26,81 @@ assert perspective_mode() in {"legacy", "projective", "tracked"}
 """
         subprocess.run([sys.executable, "-B", "-c", script],
                        cwd=Path(__file__).resolve().parents[1], check=True, timeout=20)
+
+    @unittest.skipUnless(find_spec("cv2"), "OpenCV vision runtime is optional")
+    def test_geometry_stream_preserves_previous_bgr_and_reuses_older_slot(self):
+        from voice_studio.vision.geometry_frame_pipe import GeometryFrameReader
+
+        header = b"P6\n3 1\n255\n"
+        stream = BytesIO(b"".join(header + bytes(values) * 3
+                                  for values in ((10, 20, 30), (40, 50, 60), (70, 80, 90))))
+        reader = GeometryFrameReader(stream, 3)
+        first = reader.read(0)
+        second = reader.read(1)
+        self.assertEqual(first[0, 0].tolist(), [30, 20, 10])
+        self.assertEqual(second[0, 0].tolist(), [60, 50, 40])
+        self.assertIs(reader.read(2), first)
+        self.assertEqual(first[0, 0].tolist(), [90, 80, 70])
+        self.assertEqual(second[0, 0].tolist(), [60, 50, 40])
+        with self.assertRaises(ValueError):
+            reader.read(3)
+
+    def test_frame_workers_finish_out_of_order_without_overwriting_preceding_raster(self):
+        from voice_studio.vision.geometry_track import ordered_frames
+
+        slots = [[None], [None], [None]]
+        second_ready = Event()
+
+        def read(index):
+            slot = slots[index % len(slots)]
+            slot[0] = index
+            return slot
+
+        def analyze(index, raster):
+            if index == 0:
+                self.assertTrue(second_ready.wait(timeout=5))
+            elif index == 1:
+                second_ready.set()
+            self.assertEqual(raster[0], index)
+            return index
+
+        previous = None
+        values = []
+        for index, raster, result in ordered_frames(range(8), read, analyze, 2):
+            if previous is not None:
+                self.assertEqual(previous[0], index - 1)
+            self.assertEqual(result, raster[0])
+            values.append(index)
+            previous = raster
+        self.assertEqual(values, list(range(8)))
+
+    def test_geometry_worker_override_respects_the_configured_resource_cap(self):
+        from voice_studio.core.media_resources import MediaResources
+        from voice_studio.vision.geometry_track import geometry_workers
+
+        with patch("voice_studio.core.media_resources.pilot_resources", return_value=MediaResources(4, 8192)):
+            with patch.dict("os.environ", {"VOICE_GEOMETRY_WORKERS": "3"}):
+                self.assertEqual(geometry_workers(), 1)
+        with patch("voice_studio.core.media_resources.pilot_resources", return_value=MediaResources(8, 8192)):
+            with patch.dict("os.environ", {"VOICE_GEOMETRY_WORKERS": "2"}):
+                self.assertEqual(geometry_workers(), 2)
+
+    def test_pipe_error_retries_the_same_plan_with_lossless_files(self):
+        from voice_studio.vision.geometry_track import measure_window_frames
+
+        request = {"geometry": True, "rhythm": True, "lossless": True}
+        plan = [{"sourceFrame": 0}, {"sourceFrame": 8}]
+        with TemporaryDirectory() as work:
+            folder = Path(work)
+            with (patch("voice_studio.vision.geometry_track.run_worker",
+                        side_effect=[ValueError("short stream"), [{"timeMs": 0}]]),
+                  patch("voice_studio.vision.geometry_track.decode_samples") as decode,
+                  self.assertLogs("voice_studio.vision.geometry_track", level="WARNING")):
+                rows = measure_window_frames([], folder, plan, request)
+            self.assertEqual(rows, [{"timeMs": 0}])
+            self.assertEqual(decode.call_args.args[2], plan)
+            self.assertTrue(decode.call_args.kwargs["lossless"])
+            self.assertNotIn("frameCommand", (folder / "geometry.json").read_text())
 
     def test_sampling_stays_within_each_shot_with_uneven_native_timestamps(self):
         frames = [(0, 0), (1, 141), (2, 383), (3, 510), (4, 750), (5, 920), (6, 1200)]

@@ -162,6 +162,30 @@ def contour_error(source, candidate):
     return (sum((a-b)**2 for a,b in zip(*centred))/3)**.5
 
 
+def render_pitch_commands(candidate, commands):
+    """Run the shared formant-preserving pitch filter and return its mono PCM."""
+    with temporary_directory(prefix="prosody-pitch-") as temp:
+        folder = Path(temp)
+        (folder / "pitch.commands").write_text("\n".join(commands))
+        rendered = folder / "pitch.wav"
+        ffmpeg(["-i", str(Path(candidate).resolve()), "-af",
+                "asendcmd=f=pitch.commands,rubberband@prosody=formant=preserved",
+                "-c:a", "pcm_s16le", str(rendered)], cwd=folder)
+        return read_pcm(rendered)
+
+
+def preserve_rhythm_gaps(pcm, slots):
+    """Clear processing tails in declared quiet regions without touching the speech clock."""
+    output = bytearray(pcm)
+    position = 0
+    for slot in slots:
+        start = slot["startSample"]
+        output[position * 2:start * 2] = bytes((start - position) * 2)
+        position = slot["endSample"]
+    output[position * 2:] = bytes(len(output) - position * 2)
+    return output
+
+
 def transfer_intonation(source, candidate, output, *, maximum_semitones=2, rhythm=None):
     """Transfer measured relative F0; preserve explicit rhythm gaps and abstain on filter clock drift."""
     if not isfinite(maximum_semitones) or not 0 < maximum_semitones <= 3:
@@ -188,25 +212,11 @@ def transfer_intonation(source, candidate, output, *, maximum_semitones=2, rhyth
         left = min(1, int(coordinate))
         delta = limited[left] + (limited[left + 1] - limited[left]) * (coordinate - left)
         commands.append(f"{index * .05:.3f} rubberband@prosody pitch {2 ** (delta / 12):.8f};")
-    with temporary_directory(prefix="prosody-pitch-") as temp:
-        folder = Path(temp)
-        (folder / "pitch.commands").write_text("\n".join(commands))
-        rendered = folder / "pitch.wav"
-        ffmpeg(["-i", str(Path(candidate).resolve()), "-af",
-                "asendcmd=f=pitch.commands,rubberband@prosody=formant=preserved",
-                "-c:a", "pcm_s16le", str(rendered)], cwd=folder)
-        result = read_pcm(rendered)
+    result = render_pitch_commands(candidate, commands)
     if len(result) != len(pcm):
         return {"status": "skipped", "reason": "pitch processor changed the sample clock"}
     if slots is not None:
-        # A time-frequency filter spreads signal into gaps. Restore only declared source gaps.
-        result = bytearray(result)
-        position = 0
-        for slot in slots:
-            start = slot['startSample']
-            result[position * 2:start * 2] = bytes((start - position) * 2)
-            position = slot['endSample']
-        result[position * 2:] = bytes(len(result) - position * 2)
+        result = preserve_rhythm_gaps(result, slots)
     write_pcm(output, result)
     return {"status": "applied", "source": rows[0], "before": rows[1], "semitoneCorrections": limited,
             "after": measured_contour(output), "clamped": any(abs(a-b) > 1e-6 for a,b in zip(limited,shifts)),

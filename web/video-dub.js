@@ -18,6 +18,7 @@ export function mountVideoDub(find, request) {
   const whisperOption = method.querySelector('[value="whisper"]');
   const reduceAccent = find("media-dub-pronunciation");
   const expandInitialisms = find("media-dub-expand-initialisms");
+  const localProsody = find("media-dub-local-prosody");
   const profilePanel = find("media-dub-profiles");
   let source;
   let language;
@@ -51,6 +52,7 @@ export function mountVideoDub(find, request) {
     translationStatus.textContent = message ? apiText(message) : "";
     translationStatus.hidden = !message;
     dubLanguage.disabled = reduceAccent.disabled = expandInitialisms.disabled = method.disabled = working;
+    localProsody.disabled = working;
     for (const select of profileSelects.values()) select.disabled = active === source;
   }
 
@@ -284,6 +286,7 @@ export function mountVideoDub(find, request) {
         sourceLanguage: language, dubLanguage: outputLanguage, cues,
         pronunciationMode,
         expandInitialisms: expandInitialisms.checked,
+        localProsodyMatrix: localProsody.checked,
         speakerProfiles,
       }));
       if (source !== file) return;

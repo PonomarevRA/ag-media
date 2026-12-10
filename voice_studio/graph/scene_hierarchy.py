@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from voice_studio.graph.media_graph_interfaces import GRAPHIC_UI
 from voice_studio.graph.media_graph_objects import DISPLAY_LABELS, box_coverage
 
 LAYOUT_KINDS = frozenset({"object_observation", "object_alias", "screen_region", "ui_element", "ui_connection"})
@@ -32,6 +33,8 @@ def choose_owner(child, candidates):
 def display_host(region, objects):
     """Associate a verified layout with its matching display observation, even for equal boxes."""
     data = region["data"]
+    if data.get("panelType") == GRAPHIC_UI:
+        return None
     if data.get("panelType") in ("mobile-ui", "ui"):
         peers = [item for item in objects if item["label"] == data["panelType"]
                  and item["data"].get("source") == "interface-layout"
@@ -49,6 +52,7 @@ def add_scene_hierarchy(graph):
             frames[node["startMs"]].append(node)
     aliases = {source: target for source, relation, target in graph.edges
                if relation in {"alias_of", "part_of_observation"}}
+    explicit_ui = {source: target for source, relation, target in graph.edges if relation == "in_ui_component"}
     for items in frames.values():
         objects = [node for node in items if node["kind"] == "object_observation" and node["id"] not in aliases]
         regions = [node for node in items if node["kind"] == "screen_region"]
@@ -56,14 +60,17 @@ def add_scene_hierarchy(graph):
         region_hosts = {region["id"]: display_host(region, objects) for region in regions}
         equivalent = {host for region, host in region_hosts.items() if host
                       and graph.nodes[region]["data"]["box"] == graph.nodes[host]["data"]["box"]}
-        object_hosts = [node for node in objects if node["id"] not in equivalent] + regions
+        object_hosts = [node for node in objects if node["id"] not in equivalent]
+        object_hosts.extend(region for region in regions if region["data"].get("panelType") != GRAPHIC_UI)
         for child in items:
             key, kind, data = child["id"], child["kind"], child["data"]
             parent = aliases.get(key)
             if parent is None and kind == "screen_region":
                 parent = region_hosts[key]
             elif parent is None and kind == "ui_element":
-                parent = choose_owner(child, (item for item in ui if item["data"]["screenId"] == data["screenId"]))
+                parent = explicit_ui.get(key)
+                if parent is None:
+                    parent = choose_owner(child, (item for item in ui if item["data"]["screenId"] == data["screenId"]))
                 parent = parent or data["screenId"]
             elif parent is None and kind == "ui_connection":
                 parent = data["screenId"]

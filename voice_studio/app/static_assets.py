@@ -67,6 +67,7 @@ STATIC = {
     "/timeline-waveform.js": ("timeline-waveform.js", "text/javascript; charset=utf-8"),
     "/timeline-spectrogram.js": ("timeline-spectrogram.js", "text/javascript; charset=utf-8"),
     "/video-frame-details.js": ("video-frame-details.js", "text/javascript; charset=utf-8"),
+    "/video-ui-components.js": ("video-ui-components.js", "text/javascript; charset=utf-8"),
     "/video-overlay.js": ("video-overlay.js", "text/javascript; charset=utf-8"),
     "/video-dub.js": ("video-dub.js", "text/javascript; charset=utf-8"),
     "/person-layer.js": ("person-layer.js", "text/javascript; charset=utf-8"),

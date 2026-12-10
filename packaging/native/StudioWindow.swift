@@ -26,14 +26,19 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
     let help: StudioHelp
     private let origin: URL
     private let data: URL
+    private let captureToken: String
+    private var capturePanel: NSWindowController?
+    private var mixerPanel: VirtualMixerPanel?
     private var preferences: WindowPreferences
     private var backgroundActivity: NSObjectProtocol?
     private let sidebarID = NSToolbarItem.Identifier("ag-media.sidebar")
     private let browserID = NSToolbarItem.Identifier("ag-media.browser")
+    private let captureID = NSToolbarItem.Identifier("ag-media.screen-capture")
 
-    init(origin: URL, data: URL) {
+    init(origin: URL, data: URL, captureToken: String) {
         self.origin = origin
         self.data = data
+        self.captureToken = captureToken
         preferences = WindowPreferences.read(data)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -86,6 +91,45 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
     @objc func reload() { webview.reload() }
     @objc func openData() { NSWorkspace.shared.open(data) }
 
+    /// Open the optional native recorder. Capture starts only from the panel's Record button.
+    @MainActor @objc func openScreenCapture() {
+        guard #available(macOS 15, *) else { return }
+        presentCapture(onlyAudio: false)
+    }
+
+    @MainActor @objc func openAudioCapture() {
+        guard #available(macOS 15, *) else { return }
+        presentCapture(onlyAudio: true)
+    }
+
+    /// Show mixer controls from the native audio menu or recording panel.
+    @MainActor @objc func openVirtualMixer() {
+        if mixerPanel == nil { mixerPanel = VirtualMixerPanel() }
+        mixerPanel?.present()
+    }
+
+    @MainActor func stopVirtualMixer() {
+        mixerPanel?.shutdown()
+    }
+
+    /// The audio menu opens the same recorder without initiating screen OCR.
+    @available(macOS 15, *)
+    @MainActor private func presentCapture(onlyAudio: Bool) {
+        if capturePanel == nil { capturePanel = ScreenCapturePanel(origin: origin, data: data, token: captureToken) }
+        guard let panel = capturePanel as? ScreenCapturePanel else { return }
+        panel.openMixer = { [weak self] in self?.openVirtualMixer() }
+        if onlyAudio { panel.selectAudioOnly() }
+        panel.showWindow(nil)
+        panel.window?.makeKeyAndOrderFront(nil)
+        if !onlyAudio { panel.prepareOCR() }
+    }
+
+    @MainActor func finishScreenCapture() async {
+        if #available(macOS 15, *), let panel = capturePanel as? ScreenCapturePanel {
+            await panel.shutdown()
+        }
+    }
+
     /// Open only the operator-configured model directory, outside the application bundle.
     @objc func openModels() {
         let fallback = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Voice Studio/Models")
@@ -133,8 +177,13 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
         return false
     }
 
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [sidebarID, .flexibleSpace, browserID] }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [sidebarID, .flexibleSpace, browserID] }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        if #available(macOS 15, *) { return [sidebarID, .flexibleSpace, captureID, browserID] }
+        return [sidebarID, .flexibleSpace, browserID]
+    }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarAllowedItemIdentifiers(toolbar)
+    }
 
     /// Native toolbar items retain platform focus, tooltips and accessible labels.
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -145,6 +194,12 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
             item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle Sidebar")
             item.target = self
             item.action = #selector(toggleSidebar)
+        } else if identifier == captureID {
+            item.label = "Запись экрана"
+            item.toolTip = "Открыть окно записи экрана"
+            item.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: item.label)
+            item.target = self
+            item.action = #selector(openScreenCapture)
         } else if identifier == browserID {
             item.label = "Open in Browser"
             item.toolTip = "Open this Studio in your browser"

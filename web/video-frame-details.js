@@ -1,6 +1,9 @@
 import {uiText} from "./i18n.js";
 import {attachStudioIcon} from "./studio-icons.js";
 import {FRAME_COLORS, SURFACE_LABELS} from "./video-overlay.js";
+import {uiComponentLabel} from "./video-ui-components.js";
+import {reviewTimecode} from "./analysis-review-model.js";
+import {motionEvidenceData} from "./scene-geometry-tool.js";
 
 /** Describe the front/behind estimates for a sample in the monitor or timeline inspector. */
 export function depthPairLabels(pairs, includeValues = false) {
@@ -97,7 +100,8 @@ export function frameDetailValues(frame) {
     face: frame.faces.length || "",
     body: bodies || "",
     "body-count": frame.personCount ?? "",
-    interface: frame.panels?.map(panel => uiText(panel.panelType)).join(" · ") ?? "",
+    interface: frame.panels?.map(panel => panel.panelType === "graphic-ui"
+      ? uiText`Компоненты интерфейса: ${panel.elements.length}` : uiComponentLabel(panel)).join(" · ") ?? "",
     change: frame.changes?.length || "",
     graphic: frame.graphics?.length || "",
     object: frame.objects?.map(item => uiText(item.label ?? "")).filter(Boolean).join(" · ") ?? "",
@@ -210,5 +214,76 @@ export function mountFrameDetails(panel, inspect) {
     }
     hasDetails ||= Boolean((depth && !depth.hidden) || (camera && !camera.hidden));
     if (empty.hidden !== hasDetails) empty.hidden = hasDetails;
+  };
+}
+
+/** Present a bounded page of the optional stabilized layer without changing overlay controls. */
+export function mountMotionEvidence(owner, seek) {
+  if (!owner) return () => {};
+  const pageSize = 12;
+  const summary = document.createElement("summary");
+  summary.textContent = uiText("Локальные изменения");
+  const status = document.createElement("p");
+  status.className = "muted";
+  const coverage = document.createElement("p");
+  coverage.className = "muted";
+  const list = document.createElement("ol");
+  list.className = "motion-evidence-list";
+  const more = document.createElement("button");
+  more.type = "button";
+  more.textContent = uiText("Показать ещё");
+  for (const column of [summary, status, coverage, list]) {
+    column.dataset.agWidth = "content";
+    column.dataset.agWidthMinEm = "6";
+  }
+  owner.append(summary, status, coverage, list, more);
+
+  let currentLayer;
+  let events = [];
+  let lastRendered = 0;
+  function appendPage() {
+    const page = events.slice(lastRendered, lastRendered + pageSize);
+    let firstButton;
+    for (const event of page) {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = reviewTimecode(event.representativeMs);
+      button.onclick = () => seek(event.representativeMs);
+      firstButton ??= button;
+      const description = document.createElement("span");
+      description.textContent = event.evidence === "confirmed"
+        ? uiText`Подтверждено · кадров: ${event.sampleCount}` : uiText("Кандидат · один кадр");
+      row.append(button, description);
+      list.append(row);
+    }
+    lastRendered += page.length;
+    if (lastRendered >= events.length && document.activeElement === more) firstButton?.focus();
+    more.hidden = lastRendered >= events.length;
+  }
+  more.onclick = appendPage;
+
+  return function updateMotionEvidence(layer) {
+    if (currentLayer === layer) return;
+    currentLayer = layer;
+    const data = motionEvidenceData(layer);
+    owner.hidden = data === null;
+    if (!data) owner.open = false;
+    events = data?.events ?? [];
+    list.replaceChildren();
+    list.hidden = !events.length;
+    lastRendered = 0;
+    appendPage();
+    const measured = data?.coverage?.measuredPairCount;
+    const total = data?.coverage?.pairCount;
+    coverage.hidden = measured == null || total == null;
+    coverage.textContent = coverage.hidden ? "" : uiText`Измерено пар кадров: ${measured} из ${total}`;
+    const notes = [];
+    if (data?.status === "unavailable") notes.push(uiText("Для локальных изменений нет пригодных измерений"));
+    else if (data?.status === "failed") notes.push(uiText("Анализ локальных изменений завершился с ошибкой"));
+    else if (data?.status === "ok" && !events.length) notes.push(uiText("В измеренных кадрах локальные изменения не найдены"));
+    if (data?.omittedEvents) notes.push(uiText`Скрыто из-за лимита: ${data.omittedEvents}`);
+    status.textContent = notes.join(" · ");
+    status.hidden = !notes.length;
   };
 }
