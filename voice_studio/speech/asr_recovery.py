@@ -178,7 +178,7 @@ def accepted_cues(report, start, end, native, stronger):
 
 
 def decode_windows(jobs, language, model, timeout, on_window):
-    """Start one local process for the prepared windows, with independent text context."""
+    """Decode the prepared windows without sharing text context between excerpts."""
     if not jobs:
         return []
     try:

@@ -398,7 +398,13 @@ def can_overlap_detail_layers(*, gaze=False):
     legacy_parallel = setting == "1" or (setting is None and os.getenv("VOICE_SCENE_OCR") == "tesseract")
     if legacy_parallel:
         return threads >= 8 and (resources is None or memory >= 8192)
-    return not gaze and threads >= 12 and memory >= 16384 and not is_replacement("vision.scene-batch", "builtin.scene-batch")
+    # Gaze and scene consume the same immutable face timeline. Allow extra
+    # memory for the pose interpreter and leave external providers sequential.
+    if threads < 12 or memory < (24576 if gaze else 16384):
+        return False
+    if gaze and is_replacement("vision.person-batch", "builtin.person-batch"):
+        return False
+    return not is_replacement("vision.scene-batch", "builtin.scene-batch")
 
 
 def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_sampling, emit, publish=None,
@@ -571,6 +577,12 @@ def decode_speech(wav, output, language, small, words, emit, threads=None, *, ro
                 logging.getLogger(__name__).warning("Russian ASR provider %s failed; using Whisper.", provider)
                 routing["recognitionFallback"] = {"from": provider, "to": "whisper", "reason": "recognition-failed"}
         progress["detail"] = "Whisper Small" if small else "Whisper Base"
+        # The offline Small pass leaves four cores for diarization and other
+        # work. Preserve explicit thread budgets and other providers' defaults.
+        if (small and routing is not None and threads is None and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
+                and host_threads() >= 12 and host_memory_mib() >= 16384
+                and not is_replacement("speech.asr", "builtin.whisper-small")):
+            model_options["threads"] = 8
         if detected == "auto":
             response = recognize_result(wav, output, detected, words=words, timeout=600, **model_options)
             return response["transcription"], (response.get("result") or {}).get("language")

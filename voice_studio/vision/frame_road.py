@@ -64,6 +64,22 @@ def road_span(left, right, width, height):
     return np.array([[top_left, top], [top_right, top], [bottom_right, bottom], [bottom_left, bottom]])
 
 
+def consistent_road_material(lab, polygon):
+    """Require lateral material continuity across most of nine candidate road sections."""
+    # Sample inside both edges, away from grass. Allow shadows and bright
+    # markings when the two sides still have a common chromaticity.
+    left = np.linspace(polygon[0], polygon[3], 11)[1:-1]
+    right = np.linspace(polygon[1], polygon[2], 11)[1:-1]
+    fractions = np.linspace(.12, .88, 5)
+    points = left[:, None, :] + (right - left)[:, None, :] * fractions[None, :, None]
+    strips = sample_pixels(lab, points.reshape(-1, 2)).reshape(len(left), len(fractions), 3)
+    spread = np.median(np.ptp(strips[:, :, 0], axis=1))
+    chroma_gap = np.linalg.norm(strips[:, 0, 1:] - strips[:, -1, 1:], axis=1)
+    if np.count_nonzero(chroma_gap > 20) > len(strips) // 3:
+        return False
+    return spread < 65 or (spread < 170 and np.median(chroma_gap) <= 12)
+
+
 def shoulder_contrast(lab, polygon):
     """Compare both inward boundary strips with their immediate outward neighbors."""
     left = np.linspace(polygon[0], polygon[3], 11)[1:-1]
@@ -157,4 +173,7 @@ def find_road(raster, gray, diagonal):
         # Prefer longer observations when parallel wheel ruts create several similar pairs.
         if best is None or score > best[2]:
             best = ("road", polygon, score, [], "widening-shoulders-and-material")
+    # A rejected corridor must not promote a weaker pair on the same foreground.
+    if best is not None and not consistent_road_material(lab, best[1]):
+        return None
     return best

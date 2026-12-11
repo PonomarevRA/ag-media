@@ -413,6 +413,48 @@ class FrameGeometryTests(TestCase):
         carry_road_boundary(current, next_frame, motion, 700, 720 / 400)
         self.assertEqual(next_frame["roadBoundaries"], boundaries)
 
+    def test_text_on_either_side_panel_is_not_a_window(self):
+        """Keep frame edges while removing the pane hypothesis on a text-heavy UI."""
+        frame = self.np.full((360, 640, 3), 40, self.np.uint8)
+        frame[:, 420:605] = 245
+        self.cv2.line(frame, (420, 120), (605, 120), (40, 40, 40), 4)
+        for mirrored in (False, True):
+            panel = frame.copy()
+            if mirrored:
+                panel = self.cv2.flip(panel, 1)
+            self.assertIn("window", [item["kind"] for item in self.analyze(panel).get("surfaces", [])])
+            for y in range(90, 320, 35):
+                self.cv2.putText(panel, "HELLO 123", (44 if mirrored else 429, y),
+                                 self.cv2.FONT_HERSHEY_SIMPLEX, .8, (10, 10, 10), 2)
+            facts = self.analyze(panel)
+            self.assertTrue(facts["edges"])
+            self.assertNotIn("window", [item["kind"] for item in facts.get("surfaces", [])])
+
+    def test_face_occupancy_is_local_to_the_pane_in_letterboxed_video(self):
+        """A face elsewhere must not cancel a real window on the other side."""
+        frame = self.np.zeros((480, 640, 3), self.np.uint8)
+        frame[90:390] = 45
+        frame[115:240, 420:605] = 195
+        self.cv2.line(frame, (420, 162), (605, 162), (40, 40, 40), 4)
+        for left, expected in ((.1, True), (.65, False), (.71, True)):
+            facts = self.analyze(frame, faces=[[left, .22, .29, .24]])
+            self.assertEqual(any(item["kind"] == "window" for item in facts.get("surfaces", [])), expected)
+
+    def test_road_allows_shadows_but_rejects_two_different_materials(self):
+        """Two plausible shoulders can frame unrelated parts of the foreground."""
+        from voice_studio.vision.frame_road import consistent_road_material, shoulder_contrast
+
+        lab = self.np.full((160, 260, 3), (100, 100, 140), self.np.uint8)
+        polygon = self.np.array([[90, 70], [160, 70], [210, 155], [40, 155]])
+        self.cv2.fillConvexPoly(lab, polygon, (130, 128, 128))
+        right = lab[:, 125:]
+        inside = right[:, :, 0] == 130
+        right[inside] = (215, 128, 128)
+        self.assertTrue(consistent_road_material(lab, polygon))
+        right[inside] = (215, 150, 128)
+        self.assertGreater(shoulder_contrast(lab, polygon), 0)
+        self.assertFalse(consistent_road_material(lab, polygon))
+
     def test_room_recognizes_window_wall_and_one_closed_tabletop(self):
         """Require several kinds of corroboration on independent indoor structures."""
         frame = self.np.full((360, 640, 3), (63, 92, 134), self.np.uint8)

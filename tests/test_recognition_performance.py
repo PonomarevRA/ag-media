@@ -42,17 +42,46 @@ class RecognitionPerformanceTests(TestCase):
               patch('voice_studio.speech.media_transcript.host_memory_mib', return_value=49152),
               patch('voice_studio.speech.media_transcript.is_replacement', return_value=False) as replacement):
             self.assertTrue(can_overlap_detail_layers())
-            self.assertFalse(can_overlap_detail_layers(gaze=True))
+            self.assertTrue(can_overlap_detail_layers(gaze=True))
+            with patch('voice_studio.speech.media_transcript.host_memory_mib', return_value=16384):
+                self.assertTrue(can_overlap_detail_layers())
+                self.assertFalse(can_overlap_detail_layers(gaze=True))
             with patch('voice_studio.speech.media_transcript.host_threads', return_value=8):
                 self.assertFalse(can_overlap_detail_layers())
             with patch('voice_studio.speech.media_transcript.host_memory_mib', return_value=12288):
                 self.assertFalse(can_overlap_detail_layers())
             replacement.return_value = True
             self.assertFalse(can_overlap_detail_layers())
+            self.assertFalse(can_overlap_detail_layers(gaze=True))
             with patch.dict(os.environ, {"VOICE_VIDEO_PARALLEL": "1"}):
                 self.assertTrue(can_overlap_detail_layers(gaze=True))
             with patch.dict(os.environ, {"VOICE_VIDEO_PARALLEL": "0"}):
                 self.assertFalse(can_overlap_detail_layers())
+
+    def test_offline_small_thread_budget_leaves_live_and_explicit_requests_alone(self):
+        """Use spare cores only for the built-in offline Small pass on large hosts."""
+        from voice_studio.speech import media_transcript as media
+
+        with (patch.dict(os.environ, {}, clear=True),
+              patch.object(media, "host_threads", return_value=14) as cores,
+              patch.object(media, "host_memory_mib", return_value=49152),
+              patch.object(media, "is_replacement", return_value=False) as replacement,
+              patch.object(media, "recognize_file", return_value=[]) as decode):
+            def threads(routing, budget=None):
+                """Read the actual options passed to the decoder."""
+                media.decode_speech("in", "out", "en", True, False, lambda event: None, budget, routing=routing)
+                return decode.call_args.kwargs.get("threads")
+
+            self.assertEqual(threads({}), 8)
+            self.assertEqual(threads({}, 3), 3)
+            self.assertIsNone(threads(None))
+            with patch.dict(os.environ, {"VOICE_ASR_PARALLEL": "0"}):
+                self.assertIsNone(threads({}))
+            replacement.return_value = True
+            self.assertIsNone(threads({}))
+            replacement.return_value = False
+            cores.return_value = 8
+            self.assertIsNone(threads({}))
 
     def test_small_and_sherpa_overlap_without_changing_either_input(self):
         ready = Event()

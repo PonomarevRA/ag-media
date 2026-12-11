@@ -3,7 +3,8 @@
 from voice_studio.core.optional_runtime import runtime_environment
 from voice_studio.mod_runtime import worker_environment
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from voice_studio.core.analysis_cancel import CANCELLATION, POLL_SECONDS, check_cancelled
 import json
 import math
 import os
@@ -86,7 +87,16 @@ class ActivityWorkerSession:
             # Both directions run off the deadline-owning caller. Killing only
             # our child releases its pipes, so timeout cleanup can join this IO.
             exchange = self.reader.submit(self._exchange, self.process, request)
-            return exchange.result(timeout=max(0, timeout - (monotonic() - started)))
+            deadline = started + timeout
+            if CANCELLATION.get() is not None:
+                while not exchange.done():
+                    check_cancelled()
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("Light-ASD worker request timed out")
+                    wait((exchange,), timeout=min(remaining, POLL_SECONDS))
+                check_cancelled()
+            return exchange.result(timeout=max(0, deadline - monotonic()))
         except BaseException:
             self.close_child()
             raise

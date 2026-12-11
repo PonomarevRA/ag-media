@@ -5,6 +5,7 @@ from voice_studio.mod_runtime import model_provider, is_replacement, current_sna
 
 from voice_studio.mod_runtime import worker_environment
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ from threading import BoundedSemaphore
 
 from voice_studio.core.worker_process import worker_command
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready
-from voice_studio.vision.activity_worker_session import ActivityWorkerSession
+from voice_studio.vision.activity_window_pool import ordered_windows
 from voice_studio.vision.facial_expressions import finalize_expressions
 from voice_studio.vision.local_visible_speech import local_visible_speech
 from voice_studio.vision.video_activity_chunks import STEP, ActivityTimeline, activity_windows
@@ -316,13 +317,24 @@ def score_visible_faces(source, wav, audio_start_ms, phrases, formats, *, photo_
     published = False
     imports = [VISION]
     command = worker_command(PYTHON, "voice_studio.workers.light_asd_worker")
-    with ActivityWorkerSession(command, imports) as worker:
-        for index, (start, end, scan_start, scan_end) in enumerate(plan, 1):
-            spans, cue_starts = window_cues(phrases, start, end, scan_start)
+
+    def measure(window, worker):
+        """Keep recoverable decode errors local to their window, including in parallel."""
+        start, end, scan_start, scan_end = window
+        spans, cue_starts = window_cues(phrases, start, end, scan_start)
+        try:
+            report = raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_end,
+                                         spans, photo_phrases if len(plan) == 1 else None, worker,
+                                         people_count=people_count, people_origin=people_origin)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            report = None
+        return start, end, scan_start, cue_starts, report
+
+    with closing(ordered_windows(plan, command, imports, measure)) as results:
+        for index, (start, end, scan_start, cue_starts, report) in enumerate(results, 1):
             try:
-                report = raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_end,
-                                             spans, photo_phrases if len(plan) == 1 else None, worker,
-                                             people_count=people_count, people_origin=people_origin)
+                if report is None:
+                    raise ValueError("Activity window failed")
                 photos = report.get("phrasePhotos", photos)
                 measured = accumulated.add(report, start, end, scan_start, cue_starts)
                 scanned = sampled_window_end(start, end, measured, final=index == len(plan))

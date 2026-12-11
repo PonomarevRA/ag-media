@@ -23,6 +23,73 @@ def report(text, start=0, end=10_000, language="bn"):
 
 
 class ASRRecoveryTests(TestCase):
+    def test_recovery_uses_two_lanes_only_for_independent_windows_with_capacity(self):
+        """Keep one decoder for small batches, low budgets, or shared text context."""
+        from voice_studio.core.media_resources import MediaResources
+        from voice_studio.speech import recognition
+
+        jobs = [(Path(f"{i}.wav"), Path(str(i))) for i in range(5)]
+        with (patch.dict("os.environ", {}, clear=True),
+              patch.object(recognition, "pilot_resources", return_value=MediaResources(14, 49152)) as budget,
+              patch.object(recognition, "ready", return_value=True),
+              patch.object(recognition, "watch_whisper_windows") as watch):
+            for options, count, cores, memory, parallel in (
+                    (["-mc", "0"], 5, 14, 49152, True), (["-mc", "0"], 2, 14, 49152, False),
+                    (["-mc", "0"], 5, 8, 49152, False), (["-mc", "0"], 5, 14, 8192, False),
+                    (["-mc", "1"], 5, 14, 49152, False)):
+                budget.return_value = MediaResources(cores, memory)
+                recognition.run_whisper.__wrapped__(jobs[:count], "bn", options, None, 4, 125, 1, on_window=list)
+                self.assertEqual(watch.call_args.args[1], jobs[:count])
+                self.assertEqual("second" in watch.call_args.kwargs, parallel)
+                if parallel:
+                    for lane, cmd in enumerate((watch.call_args.args[0], watch.call_args.kwargs["second"])):
+                        paths = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-f"]
+                        self.assertEqual(paths, [str(wav) for wav, _ in jobs[lane::2]])
+            budget.return_value = MediaResources(14, 49152)
+            with patch.dict("os.environ", {"VOICE_ASR_PARALLEL": "0"}):
+                self.assertEqual(recognition.recovery_workers(jobs, 4), 1)
+
+    def test_parallel_retries_keep_the_source_order_and_count_each_result_once(self):
+        """The faster lane can finish before the first excerpt is ready."""
+        with TemporaryDirectory() as folder:
+            jobs = [(Path(folder) / f"{i}.wav", Path(folder) / str(i)) for i in range(4)]
+            script = (
+                "import json,sys; from pathlib import Path; "
+                "[Path(p).with_suffix('.json').write_text(json.dumps({'transcription':[int(Path(p).name)]})) "
+                "for p in sys.argv[1:]]"
+            )
+            commands = [[sys.executable, "-c", script, *[str(p) for _, p in jobs[i::2]]] for i in range(2)]
+            progress = []
+            rows = watch_whisper_windows(commands[0], jobs, 5, progress.append, second=commands[1])
+            self.assertEqual([r["transcription"] for r in rows], [[0], [1], [2], [3]])
+            self.assertEqual(progress[-1], 4)
+            self.assertEqual(progress, sorted(set(progress)))
+
+    def test_common_deadline_keeps_a_completed_second_lane(self):
+        """A stalled first decoder cannot erase the other lane's completed window."""
+        with TemporaryDirectory() as folder:
+            jobs = [(Path(folder) / f"{i}.wav", Path(folder) / str(i)) for i in range(2)]
+            stalled = [sys.executable, "-c", "import time; time.sleep(60)"]
+            completed = [sys.executable, "-c",
+                         "import json, sys; from pathlib import Path; "
+                         "Path(sys.argv[1]).write_text(json.dumps({'transcription':[1]}))",
+                         str(jobs[1][1].with_suffix(".json"))]
+            progress = []
+            rows = watch_whisper_windows(stalled, jobs, 1.5, progress.append, second=completed)
+            self.assertEqual(rows, [None, {"transcription": [1]}])
+            self.assertEqual(progress, [1])
+
+    def test_failed_second_process_reaps_the_other_decoder(self):
+        """An unavailable second worker cannot leave an orphan holding the recording."""
+        from unittest.mock import Mock
+        first = Mock()
+        first.poll.return_value = None
+        with patch("voice_studio.speech.recognition.subprocess.Popen", side_effect=[first, OSError("fork")]):
+            with self.assertRaises(OSError):
+                watch_whisper_windows(["one"], [], 5, list, second=["two"])
+        first.kill.assert_called_once()
+        first.wait.assert_called_once()
+
     def test_retries_decoder_loops_without_removing_isolated_english_or_native_text(self):
         rows = [cue(0, 1000, "গুগল Chrome খুলুন"), cue(1000, 2000, "Check Google Chrome."),
                 cue(2000, 4000, "మారిని మారిని మారిని మారిని మారిని మారిని")]

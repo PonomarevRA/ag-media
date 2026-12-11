@@ -43,7 +43,55 @@ def window_crosspiece(lines, indices, x1, x2, top, bottom, height, *, boundary=F
     return []
 
 
-def window_candidates(raster, gray, lines, *, structural):
+def screen_like_pane(gray, left, right, top, bottom):
+    """Check for rows of sharp glyphs on a flat page or beside a full-height split."""
+    height, width = gray.shape
+    x1, x2 = round(left), round(right)
+    y1, y2 = round(top), round(bottom)
+    # A toolbar or a scroll break can split the same screen into shorter panes.
+    # Extend the text check only along a measured, high-contrast vertical seam.
+    seam = False
+    for edge in (x1, x2):
+        if 3 <= edge < width - 3:
+            strip = gray[::3, edge - 3:edge + 4]
+            contrast = np.ptp(strip, axis=1)
+            if np.count_nonzero(contrast >= 36) >= .65 * len(strip):
+                seam = True
+                y1, y2 = 0, height
+                # A tile can share the inner edge of a side panel. Include the
+                # rest of that panel, never the opposite half of the frame.
+                if edge == x1 and x1 > width / 2:
+                    x2 = width
+                elif edge == x2 and x2 < width / 2:
+                    x1 = 0
+                break
+    # A toolbar can supply a convincing crosspiece. Sample inside the frame,
+    # ignoring the two borders and keeping the scan independent of OCR.
+    step = max(1, (y2 - y1) // 96)
+    patch = gray[y1 + 2:y2 - 2:step, x1 + 3:x2 - 3]
+    if min(patch.shape) < 8:
+        return False
+    jumps = cv2.absdiff(patch[:, 1:], patch[:, :-1])
+    # Smaller panels can fit fewer characters. Count both sides of a stroke.
+    min_jumps = max(5, min(10, patch.shape[1] // 18))
+    dense = np.count_nonzero(jumps >= 35, axis=1) >= min_jumps
+    if np.count_nonzero(dense) < max(3, .08 * len(patch)):
+        return False
+    # Thin horizontal lines and mullions alone do not establish a screen.
+    return seam or np.count_nonzero(patch >= 225) >= .42 * patch.size
+
+
+def pane_on_face(left, right, top, bottom, face_bounds):
+    """Reject a pane largely contained in a tracked face, allowing partial occlusion."""
+    for x1, y1, x2, y2 in face_bounds:
+        overlap_x = max(0., min(right, x2) - max(left, x1))
+        overlap_y = max(0., min(bottom, y2) - max(top, y1))
+        if overlap_x * overlap_y >= .65 * (right - left) * (bottom - top):
+            return True
+    return False
+
+
+def window_candidates(raster, gray, lines, *, structural, face_bounds=()):
     """Look for bright enclosed panes with two uprights and a measured crosspiece."""
     height, width = gray.shape
     delta = np.abs(lines[:, 1] - lines[:, 0])
@@ -58,6 +106,8 @@ def window_candidates(raster, gray, lines, *, structural):
         bottom = min(lines[left, :, 1].max(), lines[right, :, 1].max())
         if not .095 * width <= span <= .48 * width or bottom - top < .17 * height:
             continue
+        if pane_on_face(x1, x2, top, bottom, face_bounds):
+            continue
         sample_y = np.linspace(top, bottom, 11)[1:-1]
         center = np.column_stack((np.full(len(sample_y), (x1 + x2) / 2), sample_y))
         interior_points = np.concatenate([center + [offset * span, 0]
@@ -71,6 +121,8 @@ def window_candidates(raster, gray, lines, *, structural):
         if brightness < 118 or contrast < 19 or color_span > 92:
             continue
         if cross := window_crosspiece(lines, crosspieces, x1, x2, top, bottom, height):
+            if screen_like_pane(gray, x1, x2, top, bottom):
+                continue
             score = .53 + min(.15, contrast / 240) + min(.15, (brightness - 118) / 270)
             score += .19 * (bottom - top) / height + .08 * span / width
             indices = [int(left), int(right), *cross]
@@ -171,10 +223,10 @@ def wall_candidate(raster, gray, lines, has_window, corners):
     return None
 
 
-def detect_surfaces(raster, gray, lines, corners, *, structural):
+def detect_surfaces(raster, gray, lines, corners, *, structural, face_bounds=()):
     """Return a few scored candidates, each describing only the visible patch."""
     diagonal = float(np.hypot(*gray.shape))
-    windows = window_candidates(raster, gray, lines, structural=structural)
+    windows = window_candidates(raster, gray, lines, structural=structural, face_bounds=face_bounds)
     candidates = windows + tabletop_candidates(gray, lines, corners)
     if wall := wall_candidate(raster, gray, lines, bool(windows), corners if structural else ()):
         candidates.append(wall)

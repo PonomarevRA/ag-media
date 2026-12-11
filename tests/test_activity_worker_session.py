@@ -203,3 +203,13 @@ class ActivityWorkerSessionTests(TestCase):
             self.assertEqual(self.run_request(child), {'frames': []})
         self.assertTrue(child.stdout.closed)
         self.assertFalse(any(item.name.startswith('light-asd-window') for item in threads()))
+
+    def test_cancel_stops_a_blocked_reply_before_request_timeout(self):
+        """A cancelled analysis must release both the worker and its pipe reader."""
+        from voice_studio.core.analysis_cancel import AnalysisCancelled, analysis_cancellation
+
+        child = FakeChild(blocked='read')
+        with analysis_cancellation(child.entered), self.assertRaises(AnalysisCancelled):
+            self.run_request(child, timeout=5)
+        self.assertTrue(child.killed)
+        self.assertFalse(any(item.name.startswith('light-asd-window') for item in threads()))

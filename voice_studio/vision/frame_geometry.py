@@ -310,7 +310,7 @@ def frame_perspective(lines, lengths, raster, origin, scale, size, mode):
 
 def analyze_frame_geometry(frame, *, geometry=True, rhythm=False, perspective="tracked",
                            texture_scratch=None, contrast_scratch=None, texture_grid=True,
-                           texture_grid_scratch=None, decoded_pixel_scale=(1., 1.)):
+                           texture_grid_scratch=None, decoded_pixel_scale=(1., 1.), faces=()):
     """Analyze a BGR uint8 raster, returning compact source-relative geometry when enabled."""
     result = {"edges": [], "corners": [], "vanishingPoints": [], "rhythms": []}
     if not (geometry or rhythm) or frame.ndim != 3 or frame.shape[2] != 3 or frame.dtype != np.uint8:
@@ -353,7 +353,14 @@ def analyze_frame_geometry(frame, *, geometry=True, rhythm=False, perspective="t
                 "angleDeg": round((source_angle(b - a, pixel_scale) + 90) % 180 - 90, 1),
             } for a, b, indices, reason, support in links]
         structural = perspective != "legacy"
-        surfaces = detect_surfaces(raster, gray, lines, corners, structural=structural)
+        # Face observations are relative to the full frame, including letterboxing.
+        face_bounds = []
+        if faces:
+            sx, sy = frame_size / pixel_scale
+            ox, oy = origin
+            for x, y, w, h in faces:
+                face_bounds.append((x * sx - ox, y * sy - oy, (x + w) * sx - ox, (y + h) * sy - oy))
+        surfaces = detect_surfaces(raster, gray, lines, corners, structural=structural, face_bounds=face_bounds)
         if structural and color_grid_enabled():
             surfaces, skyline, boundaries = enrich_outdoor_surfaces(raster, surfaces)
             if boundaries:

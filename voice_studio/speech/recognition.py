@@ -1,6 +1,7 @@
 """Transcribe a local recording with multilingual Whisper."""
 
-from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled, run_analysis_process
+from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled, kill_worker, run_analysis_process
+from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
 from voice_studio.mod_runtime import current_snapshot, model_provider
 
 import json
@@ -94,8 +95,26 @@ def read_whisper_output(output):
     return result
 
 
-def watch_whisper_windows(command, jobs, timeout, on_window):
-    """Observe completed JSONs in one CLI run and keep them if the remaining work times out."""
+def recovery_workers(jobs, threads):
+    """Keep both independent decoders within the local offline CPU and memory budget."""
+    if len(jobs) < 4 or os.getenv("VOICE_ASR_PARALLEL", "1") == "0":
+        return 1
+    budget = pilot_resources()
+    cores = budget.threads if budget else host_threads()
+    memory = budget.memory_mib if budget else host_memory_mib()
+    return 2 if cores >= 2 * threads + 4 and memory >= 16384 else 1
+
+
+def whisper_command(base, jobs):
+    """Pair each excerpt with its own output prefix in CLI order."""
+    command = list(base)
+    for wav, output in jobs:
+        command.extend(["-f", str(wav), "-of", str(output)])
+    return command
+
+
+def watch_whisper_windows(command, jobs, timeout, on_window, *, second=None):
+    """Collect independent CLI results in input order under a single deadline and lock."""
     results = [None] * len(jobs)
     completed = 0
     deadline = monotonic() + timeout
@@ -115,23 +134,27 @@ def watch_whisper_windows(command, jobs, timeout, on_window):
         if completed != before:
             on_window(completed)
 
-    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
-        try:
-            while process.poll() is None:
+    children = []
+    try:
+        for batch in (command, second):
+            if batch is not None:
                 check_cancelled()
-                remaining = deadline - monotonic()
-                if remaining <= 0:
-                    break
-                try:
-                    process.wait(timeout=min(.5, remaining))
-                except subprocess.TimeoutExpired:
-                    pass
-                collect()
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-        collect()
+                children.append(subprocess.Popen(batch, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        while True:
+            check_cancelled()
+            active = next((child for child in children if child.poll() is None), None)
+            remaining = deadline - monotonic()
+            if active is None or remaining <= 0:
+                break
+            try:
+                active.wait(timeout=min(.5, remaining))
+            except subprocess.TimeoutExpired:
+                pass
+            collect()
+    finally:
+        for child in children:
+            kill_worker(child, isolated=False)
+    collect()
     return results
 
 
@@ -164,7 +187,7 @@ def resolve_whisper_language(requested, model, *, clip_languages=False):
 
 @model_provider('speech.asr', whisper_mod)
 def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_window=None):
-    """Run one local process and require one valid result for each supplied output path."""
+    """Own the ASR slot for the entire batch, including any independent retry windows."""
     model = MODEL if model is None else model
     if not ready(model):
         raise ValueError("Локальная модель Whisper недоступна.")
@@ -172,8 +195,12 @@ def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_wi
         raise ValueError("Whisper уже обрабатывает запись. Попробуй ещё раз.")
     try:
         command = [str(current_cli()), "-m", str(model), "-l", language, "-oj", *options, "-ng", "-t", str(threads)]
-        for wav, output in jobs:
-            command.extend(["-f", str(wav), "-of", str(output)])
+        # Only context-free recovery windows may be split. Regular clips share
+        # decoder history, so they must remain in the original process.
+        if on_window is not None and options[:2] == ["-mc", "0"] and recovery_workers(jobs, threads) == 2:
+            return watch_whisper_windows(whisper_command(command, jobs[::2]), jobs, timeout, on_window,
+                                         second=whisper_command(command, jobs[1::2]))
+        command = whisper_command(command, jobs)
         if on_window is not None:
             return watch_whisper_windows(command, jobs, timeout, on_window)
         run_analysis_process(command, check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

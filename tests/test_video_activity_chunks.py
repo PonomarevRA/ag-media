@@ -103,3 +103,80 @@ class ActivityChunkTests(TestCase):
         self.assertEqual(sampled_window_end(25_000, 28_137, 28_080, final=True), 28_080)
         self.assertEqual(sampled_window_end(25_000, 28_137, 28_120, final=False), 28_120)
         self.assertEqual(sampled_window_end(25_000, 25_030, 25_000, final=True), 25_000)
+
+
+class ActivitySchedulingTests(TestCase):
+    def test_budget_and_override(self):
+        """Two private processes require both CPU and memory even with explicit opt-in."""
+        from voice_studio.vision import activity_window_pool as pool
+
+        with (patch.dict("os.environ", {"VOICE_RESOURCE_PROFILE": "throughput"}, clear=True),
+              patch("voice_studio.core.media_resources.host_threads", return_value=14),
+              patch("voice_studio.core.media_resources.host_memory_mib", return_value=49152)):
+            self.assertFalse(pool.parallel_activity_windows(3))
+            self.assertTrue(pool.parallel_activity_windows(4))
+            for key, value in (("VOICE_VIDEO_PARALLEL", "0"), ("VOICE_CPU_BUDGET", "11"),
+                               ("VOICE_MEMORY_MIB", "24575")):
+                with self.subTest(key=key), patch.dict("os.environ", {key: value}):
+                    self.assertFalse(pool.parallel_activity_windows(9))
+
+    def test_ordered_merge_uses_two_sessions_and_matches_serial_partial_results(self):
+        """An out-of-order completion must preserve coverage, identity and publication order."""
+        from threading import Event, get_ident
+        from voice_studio.vision import activity_window_pool as pool
+
+        def run(parallel):
+            """Force the second window to fail before the first completes."""
+            second = Event()
+            owners, events, views = {}, [], []
+
+            def raw(source, wav, offset, formats, start, end, spans, photos, worker, **options):
+                """Record affinity and return exactly the available source frames."""
+                self.assertIsNone(photos)
+                owners[start] = (worker, get_ident())
+                if start == 4200:
+                    second.set()
+                    raise ValueError("decode")
+                if start == 0 and parallel:
+                    self.assertTrue(second.wait(2))
+                    self.assertEqual(set(owners), {0, 4200})
+                return fixture((end - start) // 40, start + 1)
+
+            with (patch.object(pool, "parallel_activity_windows", return_value=parallel),
+                  patch("voice_studio.vision.video_revolver.raw_activity_window", side_effect=raw)):
+                result = score_visible_faces("video", "wav", 0, [(0, 20000)], "mov", photo_phrases=[1],
+                                             duration_ms=20000, emit=events.append, publish=views.append)
+            self.assertEqual(owners[0], owners[9200])
+            self.assertEqual(owners[4200], owners[14200])
+            self.assertEqual(len(set(owners.values())), 2 if parallel else 1)
+            self.assertEqual([row["chunk"] for row in events], [1, 2, 3, 4])
+            self.assertEqual([len(v["activityCoverage"]["windows"]) for v in views], [1, 3])
+            return result, events, views
+
+        self.assertEqual(run(False), run(True))
+
+    def test_fatal_error_cancels_blocked_sibling_and_preserves_exception(self):
+        """A fatal second-window failure must stop its slow sibling before teardown."""
+        from threading import Event
+        from voice_studio.core.analysis_cancel import AnalysisCancelled, CANCELLATION, check_cancelled
+        from voice_studio.vision import activity_window_pool as pool
+
+        ready, cancelled = Event(), Event()
+
+        def measure(index, worker):
+            """Wait on the local job event instead of blocking a native model."""
+            if index == 0:
+                ready.set()
+                self.assertTrue(CANCELLATION.get()[0].wait(2))
+                try:
+                    check_cancelled()
+                except AnalysisCancelled:
+                    cancelled.set()
+                    raise
+            self.assertTrue(ready.wait(2))
+            raise RuntimeError("native failure")
+
+        with patch.object(pool, "parallel_activity_windows", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "native failure"):
+                list(pool.ordered_windows(range(4), ["fake"], [], measure))
+        self.assertTrue(cancelled.is_set())

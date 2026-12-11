@@ -294,7 +294,7 @@ def frame_analyzer(request):
             image, geometry=geometry, rhythm=rhythm, perspective=mode,
             texture_scratch=scratch.texture, contrast_scratch=scratch.contrast,
             texture_grid=texture_grid, texture_grid_scratch=scratch.texture_grid,
-            decoded_pixel_scale=pixel_scale,
+            decoded_pixel_scale=pixel_scale, faces=sample.get("faces"),
         )
         source_rhythm_steps(facts["rhythms"], image.shape, source_size)
         mask = None
