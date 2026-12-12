@@ -12,4 +12,10 @@ For repeat requests, use `agent-memory` and check the project’s local `.ag-med
 3. Read coverage, omitted counts, and uncertainties before drawing conclusions. Quote ASR/OCR as observations. Check the actual frame time and regard draft speaker and object labels as hypotheses. Missing layers in an intermediate snapshot may be published later.
 4. Retrieve the exact node or next timeline page for a consequential detail. Return concise findings with source timecodes, the snapshot ID and any unresolved or unobserved interval.
 
+For brief or ambiguous events, discover the [adaptive review tools](../../docs/MCP-TOOLS.md#adaptive-local-video-review).
+Use `media_attention_map` for candidates, then `media_evidence_bundle` with a small frame budget.
+Check actual timestamps against the event and inspect gaps with `media_video_read` at fixed FPS.
+Use `media_region_recheck` only for relevant areas; report conflicting labels separately.
+If these tools are missing from the connected server, retain the interval workflow above.
+
 See `MEDIA-GRAPH.md` in the repository for interval wire format, coverage and frame timing.

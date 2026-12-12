@@ -8,7 +8,7 @@ enum CaptureFailure: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .display: return "Не удалось открыть текущий дисплей."
-        case .privacy: return "Разреши Studio запись экрана и системного звука в настройках macOS."
+        case .privacy: return "Нет доступа к экрану. Используй «Выбор macOS» или заново добавь текущую Studio в настройки записи экрана."
         case .microphone: return "Разреши доступ к микрофону в настройках macOS или выключи его для этой записи."
         case .audioFormat: return "Не удалось обработать формат звуковой дорожки."
         case .videoFormat: return "Не удалось записать видеодорожку."
@@ -33,10 +33,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
     private let queue = DispatchQueue(label: "ag-media-studio.screen-samples", qos: .userInitiated)
     private let destination: URL
     private let withScreen: Bool
-    private let onPreview: (CGImage, Int) -> Void
+    private let onPreview: ((CGImage, Int) -> Void)?
     private let onMeter: (CaptureMeter) -> Void
     private let onFailure: (Error) -> Void
     private let screenOCR: ScreenOCRStream?
+    private let panelMask: CapturePanelMask?
     private let previewContext = CIContext(options: [.cacheIntermediates: false])
     private let previewSlot = DispatchSemaphore(value: 1)
     private var stream: SCStream?
@@ -58,8 +59,8 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
 
     init(destination: URL, system: Bool, microphone: Bool, chunkFolder: URL,
          withScreen: Bool = true,
-         screenOCR: ScreenOCRStream? = nil,
-         preview: @escaping (CGImage, Int) -> Void, meter: @escaping (CaptureMeter) -> Void,
+         screenOCR: ScreenOCRStream? = nil, panelMask: CapturePanelMask? = nil,
+         preview: ((CGImage, Int) -> Void)?, meter: @escaping (CaptureMeter) -> Void,
          chunk: @escaping (CaptureChunk) -> Void, failure: @escaping (Error) -> Void) {
         self.destination = destination
         self.withScreen = withScreen
@@ -67,34 +68,68 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
         onMeter = meter
         onFailure = failure
         self.screenOCR = withScreen ? screenOCR : nil
+        self.panelMask = withScreen ? panelMask : nil
         super.init()
         for (source, enabled) in [(CaptureSource.system, system), (.microphone, microphone)] where enabled {
             audioWindows[source] = CaptureAudioWindows(source: source, folder: chunkFolder, deliver: chunk)
         }
     }
 
-    /// Request platform consent from the user action and exclude the preview window itself.
+    /// Picker consent must stay attached to the original filter. Never broaden it to a display.
+    enum Target {
+        case microphone
+        case currentDisplay(CGDirectDisplayID, panelID: Int?)
+        case shared(SCContentFilter)
+    }
+
+    /// Request persistent display access only for the explicit current-display shortcut.
     @MainActor
-    func start(displayID: CGDirectDisplayID, panelID: Int) async throws {
+    private func currentDisplay(_ id: CGDirectDisplayID, excluding panelID: Int?) async throws -> SCContentFilter {
+        let content: SCShareableContent
+        do {
+            content = try await DirectDisplayAccess.sources()
+        } catch where DirectDisplayAccess.denied(error) {
+            throw CaptureFailure.privacy
+        }
+        guard let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureFailure.display }
+        guard let panelID else { return SCContentFilter(display: display, excludingWindows: []) }
+        guard let filtered = CapturePanelPolicy.excludingPanel(panelID, on: display, windows: content.windows) else {
+            // An empty exclusion list would silently expose the panel to both the movie and OCR.
+            throw CaptureRequestError(message: "Не удалось исключить панель. Открой её снова и повтори запись.")
+        }
+        return filtered
+    }
+
+    /// Start only the chosen inputs. Both capture modes use the same writer and sample clock.
+    @MainActor
+    func start(target: Target) async throws {
+        try Task.checkCancellation()
         if audioWindows[.microphone] != nil {
             guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CaptureFailure.microphone }
         }
         try Task.checkCancellation()
-        if !withScreen && audioWindows[.system] == nil {
+        let filter: SCContentFilter
+        switch target {
+        case .microphone:
+            guard !withScreen, audioWindows[.system] == nil else { throw CaptureFailure.audioFormat }
             try await startMicrophoneOnly()
             return
+        case .shared(let selection):
+            filter = selection
+        case .currentDisplay(let id, let panelID):
+            filter = try await currentDisplay(id, excluding: panelID)
         }
-        guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { throw CaptureFailure.privacy }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         try Task.checkCancellation()
-        guard let display = content.displays.first(where: { $0.displayID == displayID })
-                ?? content.displays.first else { throw CaptureFailure.display }
-        let excluded = content.windows.filter { $0.windowID == CGWindowID(panelID) }
         let configuration = SCStreamConfiguration()
         if withScreen {
-            let scale = min(1.0, 1920.0 / Double(max(display.width, display.height)))
-            configuration.width = max(2, Int(Double(display.width) * scale) / 2 * 2)
-            configuration.height = max(2, Int(Double(display.height) * scale) / 2 * 2)
+            guard let size = CaptureRoute.dimensions(points: filter.contentRect.size,
+                                                     scale: CGFloat(filter.pointPixelScale)) else {
+                throw CaptureFailure.videoFormat
+            }
+            configuration.width = size.width
+            configuration.height = size.height
+            configuration.preservesAspectRatio = true
+            configuration.scalesToFit = true
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: 15)
             configuration.queueDepth = screenOCR == nil ? 4 : 6
             configuration.pixelFormat = kCVPixelFormatType_32BGRA
@@ -105,7 +140,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
         configuration.sampleRate = 48_000
         configuration.channelCount = 1
         try prepareWriter(width: configuration.width, height: configuration.height)
-        let filter = SCContentFilter(display: display, excludingWindows: excluded)
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         self.stream = stream
         if withScreen { try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) }
@@ -196,10 +230,22 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
         if type == .microphone { receiveAudio(sample, source: .microphone) }
     }
 
-    private func receiveVideo(_ sample: CMSampleBuffer, writer: AVAssetWriter) {
-        guard let videoInput, let buffer = sample.imageBuffer else { return }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+    /// Only complete, protected samples may reach the writer, held frame, preview and OCR.
+    private func receiveVideo(_ original: CMSampleBuffer, writer: AVAssetWriter) {
+        guard let videoInput, original.imageBuffer != nil else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(original, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let status = attachments.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
+        let sample: CMSampleBuffer
+        if let panelMask {
+            guard let protected = panelMask.redact(original) else {
+                fail(CaptureRequestError(message: "Не удалось исключить панель из видео. Запись остановлена."))
+                return
+            }
+            sample = protected
+        } else {
+            sample = original
+        }
+        guard let buffer = sample.imageBuffer else { return }
         if epoch == nil {
             startClock(at: sample.presentationTimeStamp, writer: writer)
         }
@@ -210,7 +256,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
             lastFrame = sample
             screenOCR?.offer(buffer, at: stamp)
         }
-        if stamp - lastPreviewMs >= 250 && previewSlot.wait(timeout: .now()) == .success {
+        if let onPreview, stamp - lastPreviewMs >= 250 && previewSlot.wait(timeout: .now()) == .success {
             lastPreviewMs = stamp
             let image = CIImage(cvPixelBuffer: buffer)
             let scale = min(1.0, 720 / image.extent.width)

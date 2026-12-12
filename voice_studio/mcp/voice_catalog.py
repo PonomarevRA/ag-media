@@ -60,6 +60,19 @@ PROFILES = {
 }
 
 
+VIDEO_REVIEW = {
+    "media_video_read": (("graph", "picture", "sound"), "video frames audio fps crop фрагмент кадры звук"),
+    "media_attention_map": (("graph", "picture", "ui"), "adaptive spatial tiles карта внимания"),
+    "media_event_search": (("graph", "picture", "sound", "ui"), "events near before color motion поиск событий"),
+    "media_scene_relations": (("graph", "picture"), "proximity temporal relations связи сцены"),
+    "media_track_compare": (("graph", "picture"), "compare object tracks views сравнить предметы"),
+    "media_change_timeline": (("graph", "picture", "sound"), "changes timeline изменения"),
+    "media_evidence_bundle": (("graph", "picture", "sound", "ui"), "event doubts interval кадры факты"),
+    "media_region_recheck": (("graph", "picture", "ui"), "OCR objects retry region перепроверка области"),
+    "media_audio_compare": (("graph", "sound"), "compare tracks rms сравнить дорожки"),
+    "media_analysis_budget": (("graph", "runtime"), "estimate frames audio limits бюджет анализа"),
+}
+PROFILES.update(VIDEO_REVIEW)
 PROFILES.update({
     "media_catalog": (("runtime",), "catalogue categories tools graph discover каталог категории инструменты"),
     "ui_frame_geometry": (("picture", "ui"), "sampled frame geometry edges perspective rhythm camera roll cuts contrast texture direction motion геометрия кадра контраст направление текстур"),
@@ -85,6 +98,8 @@ PROFILES["browser_ml_capabilities"] = (("runtime",), "browser WebNN execution pr
 
 def tool_scope(name):
     """Separate live UI, recorded media and model-management operations even when categories overlap."""
+    if name in VIDEO_REVIEW:
+        return "timed-media-graph"
     if name == "media_pipeline_status":
         return "studio-pipeline"
     scopes = {"ui_": "live-window", "screen_": "local-screenshot", "media_graph_": "timed-media-graph",

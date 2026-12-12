@@ -8,7 +8,7 @@ from time import monotonic
 import wave
 
 from voice_paths import temporary_directory
-from voice_studio.app.live_capture import audio_info, transcribe_chunk
+from voice_studio.app.live_capture import CAPTURE_MODELS, audio_info, transcribe_chunk
 from voice_studio.app.media_pipeline import transcribe_uploaded_media
 from voice_studio.mod_runtime import mod_scope, submit_with_context
 
@@ -17,14 +17,71 @@ MAX_RECORDING_MS = 2 * 60 * 60 * 1000
 MAX_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 MAX_PCM_BYTES = 16_000 * 2 * 6 + 44
 SOURCES = ("system", "microphone")
+# Raise quiet speech after cleaning, compress stronger phrases and leave room for AAC peaks.
+VOICE_LEVEL = "acompressor=threshold=0.1:ratio=2:attack=8:release=160:makeup=3,alimiter=limit=0.84:level=false:latency=true"
+# Recorded microphones can be tens of dB below full scale. Gate residual noise
+# first, then raise and compress speech before the AAC encode.
+MIC_LEVEL = (
+    "agate=threshold=0.0009:range=0.025:ratio=2.8:attack=1:release=110:knee=2,"
+    "acompressor=threshold=0.008:ratio=3.3:attack=8:release=120:makeup=20,"
+    "alimiter=limit=0.78:level=false:latency=true"
+)
+
+
+def noise_filter(directory, level):
+    """Use one noise reduction profile for the saved track and short recognition copies."""
+    from voice_studio.audio.audio_processing import DENOISE_MODEL
+
+    neural = DENOISE_MODEL.is_file()
+    if neural:
+        (directory / "denoise.rnnn").symlink_to(DENOISE_MODEL)
+    if level < 3:
+        if neural:
+            mix = (0, 0.3, 0.6)[level]
+            return f"arnndn=m=denoise.rnnn:mix={mix}"
+        return f"afftdn=nr={level * 4}:nf=-36"
+
+    # At 48 kHz RNNoise buffers 10 ms and afftdn buffers 25 ms. Flush their tails
+    # before trimming the delay so a chunk boundary cannot swallow a final consonant.
+    delay = 1200 + (480 if neural else 0)
+    filters = [f"apad=pad_len={delay}", "highpass=f=80:p=1"]
+    if neural:
+        # RNNoise classifies quiet speech more reliably at a typical input level.
+        # Keep some of the speech it misses and restore the gain before the gate.
+        filters.extend(["volume=4", "arnndn=m=denoise.rnnn:mix=0.72", "volume=0.25",
+                        "afftdn=nr=4:nf=-56:gs=5"])
+    else:
+        filters.append("afftdn=nr=16:nf=-36:gs=5")
+    # Gentle expansion between words, with a low threshold for consonants.
+    filters.extend([
+        "agate=threshold=0.0015:range=0.5:ratio=1.6:attack=1:release=190:knee=4",
+        f"atrim=start_sample={delay}", "asetpts=PTS-STARTPTS",
+    ])
+    return ",".join(filters)
+
+
+def clean_recognition_copy(path, frames, level):
+    """Filter only a temporary ASR copy and preserve the original 16 kHz sample count."""
+    from voice_studio.synthesis.engines import ffmpeg
+
+    output = path.with_name("clean.wav")
+    effect = f"aresample=48000,{noise_filter(path.parent, level)},{VOICE_LEVEL},aresample=16000"
+    ffmpeg(["-i", str(path), "-af", f"{effect},apad,atrim=end_sample={frames}",
+            "-c:a", "pcm_s16le", "-ar", "16000", str(output)], cwd=path.parent, timeout=5)
+    return output
 
 
 @mod_scope
-def recognize_screen_audio(pcm, start_ms, language, *, labels=None, session=None, source=None, speaker_floor=0):
+def recognize_screen_audio(pcm, start_ms, language, *, labels=None, session=None, source=None, speaker_floor=0,
+                           model="auto", cleanup=0, references=None):
     """Use the existing local live recognizer on an independent mono PCM window."""
+    if model not in CAPTURE_MODELS or type(cleanup) is not int or not 0 <= cleanup <= 4:
+        raise ValueError("Неизвестная модель или уровень очистки речи.")
+    if model == "gigaam-v4":
+        language = "ru"
     if language not in ("auto", "ru", "en") or not 0 <= start_ms <= MAX_RECORDING_MS:
         raise ValueError("Некорректный язык или таймкод записи.")
-    if labels is not None and (
+    if (labels is not None or (cleanup == 4 and references is not None)) and (
         not isinstance(session, str) or not SESSION.fullmatch(session) or source not in SOURCES
         or type(speaker_floor) is not int or not 0 <= speaker_floor <= 100_000
     ):
@@ -37,20 +94,39 @@ def recognize_screen_audio(pcm, start_ms, language, *, labels=None, session=None
                 if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (1, 2, 16000):
                     raise ValueError("Ожидался WAV PCM, моно, 16 кГц.")
                 frames = audio.getnframes()
-                if not 0 < frames <= 16_000 * 6 or len(audio.readframes(frames)) != frames * 2:
+                if not 0 < frames <= 16_000 * 6:
+                    raise ValueError("Некорректная длительность WAV.")
+                raw = audio.readframes(frames)
+                if len(raw) != frames * 2:
                     raise ValueError("Некорректная длительность WAV.")
         except (EOFError, wave.Error) as exc:
             raise ValueError("Не удалось открыть звуковой фрагмент.") from exc
+        if cleanup == 4:
+            from voice_studio.app.capture_isolation import isolate_block
+            reference = references.align(session, source, start_ms, raw) if references is not None else None
+            cleaned, mode = isolate_block(raw, reference)
+            speech = path.with_name("clean.wav")
+            with wave.open(str(speech), "wb") as target:
+                target.setparams((1, 2, 16000, frames, "NONE", "not compressed"))
+                target.writeframes(cleaned)
+        else:
+            speech = clean_recognition_copy(path, frames, cleanup) if cleanup else path
         if labels is not None:
-            return recognize_labeled_audio(path, start_ms, language, labels, session, source, speaker_floor)
-        segments, _, warnings, _ = transcribe_chunk(path, start_ms, language, monotonic() + 30)
-        if warnings:
-            raise ValueError(warnings[0])
-        return {"segments": [{key: row[key] for key in ("startMs", "endMs", "text")} for row in segments]}
+            result = recognize_labeled_audio(speech, start_ms, language, labels, session, source, speaker_floor,
+                                             model=model)
+        else:
+            segments, _, warnings, _ = transcribe_chunk(speech, start_ms, language, monotonic() + 30, model_id=model)
+            if warnings:
+                raise ValueError(warnings[0])
+            result = {"segments": [{key: row[key] for key in ("startMs", "endMs", "text")} for row in segments]}
+        if cleanup == 4:
+            result["isolation"] = mode
+        return result
 
 
-def recognize_labeled_audio(path, start_ms, language, labels, session, source, speaker_floor):
-    """Decode timed words alongside diarization on one short PCM window."""
+def recognize_labeled_audio(path, start_ms, language, labels, session, source, speaker_floor, *,
+                            model="auto"):
+    """Use one sample-aligned copy for silence checks, ASR, turns and speaker profiles."""
     from voice_studio.speech.live_speakers import segment_live_speakers
 
     duration, audible = audio_info(path)
@@ -58,7 +134,7 @@ def recognize_labeled_audio(path, start_ms, language, labels, session, source, s
         return {"segments": []}
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="capture-diarization") as worker:
         predicted = submit_with_context(worker, segment_live_speakers, path)
-        words, _, warnings, _ = transcribe_chunk(path, 0, language, monotonic() + 30, words=True)
+        words, _, warnings, _ = transcribe_chunk(path, 0, language, monotonic() + 30, words=True, model_id=model)
         turns, speaker_warning = predicted.result()
     if warnings:
         raise ValueError(warnings[0])
@@ -68,18 +144,66 @@ def recognize_labeled_audio(path, start_ms, language, labels, session, source, s
     return {"segments": cues, "speakerWarning": speaker_warning or matching_warning}
 
 
-def recording_paths(root, identity):
+def recording_paths(root, identity, *, allow_audio=False):
     """Accept only a saved native session and its two regular, local files."""
     if not isinstance(identity, str) or not SESSION.fullmatch(identity):
         raise ValueError("Неизвестная сессия записи.")
     recordings = root / "screen-recordings"
     folder = recordings / identity
+    if recordings.is_symlink() or not recordings.is_dir():
+        raise ValueError("Ожидалась локальная запись Studio.")
+    if not folder.exists() and not folder.is_symlink():
+        # Resolve only the full opaque ID, never a path supplied by the caller.
+        matches = [item for item in recordings.iterdir() if item.name.endswith(f" [{identity}]")]
+        if len(matches) != 1:
+            raise ValueError("Не удалось однозначно определить папку записи.")
+        folder = matches[0]
     video, transcript = folder / "screen.mov", folder / "transcript.json"
+    if allow_audio and not video.exists() and not video.is_symlink():
+        video = folder / "audio.mov"
     if any(path.is_symlink() for path in (recordings, folder, video, transcript)):
         raise ValueError("Ожидалась локальная запись Studio.")
     if not video.is_file() or not transcript.is_file():
         raise ValueError("Сначала сохрани оба файла записи.")
+    if folder.name != identity:
+        read_transcript(transcript, identity)
     return video, transcript
+
+
+def save_clean_audio(root, identity):
+    """Publish a separate AAC file atomically, retaining one synchronized track per recorded input."""
+    from tempfile import TemporaryDirectory
+    from voice_studio.synthesis.engines import ffmpeg
+
+    media, transcript = recording_paths(root, identity, allow_audio=True)
+    info = read_transcript(transcript, identity)
+    level = info.get("cleanup", 0)
+    if type(level) is not int or not 0 <= level <= 4:
+        raise ValueError("Некорректная настройка очистки.")
+    output = media.with_name("clean.m4a")
+    if output.is_symlink():
+        raise ValueError("Ожидался файл в папке записи.")
+    fallback = False
+    if not output.exists():
+        with TemporaryDirectory(prefix=".clean-", dir=media.parent) as scratch:
+            folder = Path(scratch)
+            if level == 4:
+                from voice_studio.app.capture_archive import write_isolated_audio
+                fallback = write_isolated_audio(media, info.get("sources"), folder)
+            else:
+                # Even with ASR preprocessing disabled, keep a mild listening copy.
+                effect = f"aresample=48000:async=1:first_pts=0,{noise_filter(folder, level or 1)}"
+                sources = info.get("sources")
+                filters = ["-af", f"{effect},{VOICE_LEVEL}"]
+                if isinstance(sources, list) and sources in (["microphone"], ["system", "microphone"]):
+                    filters = []
+                    for index, name in enumerate(sources):
+                        level_filter = MIC_LEVEL if name == "microphone" else VOICE_LEVEL
+                        filters.extend([f"-filter:a:{index}", f"{effect},{level_filter}"])
+                ffmpeg(["-protocol_whitelist", "file", "-f", "mov", "-i", str(media), "-map", "0:a",
+                        *filters, "-c:a", "aac", "-b:a", "96k", "clean.m4a"], cwd=folder, timeout=1800)
+            (folder / "clean.m4a").replace(output)
+    return {"saved": output.is_file(), **({"fallback": True} if fallback else {})}
 
 
 def read_transcript(path, identity):

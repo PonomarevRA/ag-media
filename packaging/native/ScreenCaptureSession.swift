@@ -12,6 +12,7 @@ struct CaptureCue: Codable {
 struct CaptureSpeechWindow: Decodable {
     let segments: [CaptureCue]
     let speakerWarning: String?
+    var isolation: String?
 }
 
 struct CaptureTranscript: Codable {
@@ -20,6 +21,9 @@ struct CaptureTranscript: Codable {
     let language: String
     let sources: [CaptureSource]
     var audioOnly: Bool?
+    var model: String?
+    var cleanup: Int?
+    var folderPrefix: String?
     var segments: [CaptureCue] = []
     var screenUpdates: [CaptureCue]?
     var processed: Set<String> = []
@@ -41,9 +45,10 @@ struct CaptureSession {
     static let maximumSeconds = 2 * 60 * 60
     static let maximumMs = maximumSeconds * 1000
 
-    let folder: URL
+    private(set) var folder: URL
     var transcript: CaptureTranscript
 
+    var cleanAudio: URL { folder.appendingPathComponent("clean.m4a") }
     var video: URL { folder.appendingPathComponent("screen.mov") }
     var isAudioOnly: Bool { transcript.audioOnly == true }
     var media: URL { isAudioOnly ? folder.appendingPathComponent("audio.mov") : video }
@@ -51,14 +56,19 @@ struct CaptureSession {
     var chunkFolder: URL { folder.appendingPathComponent(".audio-pending", isDirectory: true) }
 
     /// Start in a private, unique directory within the active Studio workspace.
-    init(root: URL, language: String, sources: [CaptureSource], audioOnly: Bool = false) throws {
+    init(root: URL, language: String, sources: [CaptureSource], audioOnly: Bool = false,
+         target: String = "Экран", model: String = "auto", cleanup: Int = 0) throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         guard try Self.localDirectory(root) else { throw CaptureFailure.storage }
         let identity = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        folder = root.appendingPathComponent(identity, isDirectory: true)
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let prefix = date.string(from: Date()) + " — " + CaptureSpeech.snippet(target)
+        folder = root.appendingPathComponent(prefix + " [" + identity + "]", isDirectory: true)
         transcript = CaptureTranscript(session: identity, language: language, sources: sources,
-                                       audioOnly: audioOnly ? true : nil)
+                                       audioOnly: audioOnly ? true : nil, model: model, cleanup: cleanup, folderPrefix: prefix)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(at: chunkFolder, withIntermediateDirectories: false,
@@ -70,18 +80,32 @@ struct CaptureSession {
     init(root: URL, selected: URL) throws {
         let directory = selected.standardizedFileURL
         guard directory.deletingLastPathComponent().path == root.standardizedFileURL.path,
-              directory.lastPathComponent.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
               try Self.localDirectory(root), try Self.localDirectory(directory) else { throw CaptureFailure.storage }
         let text = directory.appendingPathComponent("transcript.json")
         let fileInfo = try text.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard fileInfo.isRegularFile == true, fileInfo.isSymbolicLink != true,
               (fileInfo.fileSize ?? Int.max) <= 32 * 1024 * 1024 else { throw CaptureFailure.storage }
         let transcript = try JSONDecoder().decode(CaptureTranscript.self, from: Data(contentsOf: text))
-        guard transcript.version == 1, transcript.session == directory.lastPathComponent else { throw CaptureFailure.storage }
+        let name = directory.lastPathComponent
+        guard transcript.version == 1, transcript.session.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil,
+              name == transcript.session || name.hasSuffix(" [" + transcript.session + "]") else { throw CaptureFailure.storage }
         folder = directory
         self.transcript = transcript
         let mediaInfo = try media.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard mediaInfo.isRegularFile == true, mediaInfo.isSymbolicLink != true else { throw CaptureFailure.storage }
+    }
+
+    /// Move only after the writer and all pending recognition tasks have released their URLs.
+    mutating func finishName() throws {
+        guard let prefix = transcript.folderPrefix,
+              folder.lastPathComponent == prefix + " [" + transcript.session + "]",
+              let first = transcript.segments.first(where: CaptureSpeech.isSpeech) else { return }
+        let words = CaptureSpeech.snippet(first.text)
+        guard !words.isEmpty else { return }
+        let name = prefix + " — " + words + " [" + transcript.session + "]"
+        let destination = folder.deletingLastPathComponent().appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.moveItem(at: folder, to: destination)
+        folder = destination
     }
 
     /// Write the manifest atomically before reclaiming any successfully recognized WAVs.
@@ -124,14 +148,15 @@ final class ScreenCaptureClient {
         self.origin = origin
         self.token = token
         let settings = URLSessionConfiguration.ephemeral
-        settings.timeoutIntervalForResource = 1800
+        settings.timeoutIntervalForResource = 7200
         transport = URLSession(configuration: settings)
     }
 
     /// Convert local ASR segments into tagged playback cues on the capture clock.
     func recognize(_ chunk: CaptureChunk, language: String, diarizeSession: String?,
-                   speakerFloor: Int = 0) async throws -> CaptureSpeechWindow {
+                   speakerFloor: Int = 0, model: String = "auto", cleanup: Int = 0) async throws -> CaptureSpeechWindow {
         var query = [
+            URLQueryItem(name: "model", value: model), URLQueryItem(name: "cleanup", value: String(cleanup)),
             URLQueryItem(name: "lang", value: language), URLQueryItem(name: "start_ms", value: String(chunk.startMs))
         ]
         if let diarizeSession {
@@ -141,13 +166,24 @@ final class ScreenCaptureClient {
                 URLQueryItem(name: "speaker_floor", value: String(speakerFloor))
             ])
         }
-        var request = request("desktop-capture-audio", timeout: 40, query: query)
+        var request = request("desktop-capture-audio", timeout: cleanup == 4 ? 60 : 40, query: query)
         request.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await transport.upload(for: request, fromFile: chunk.url)
         let reply: CaptureSpeechWindow = try decode(data, response: response)
         let cues = reply.segments.map { CaptureCue(startMs: $0.startMs, endMs: $0.endMs, text: $0.text,
                                                     source: chunk.source.rawValue, speaker: $0.speaker, overlap: $0.overlap) }
-        return CaptureSpeechWindow(segments: cues, speakerWarning: reply.speakerWarning)
+        return CaptureSpeechWindow(segments: cues, speakerWarning: reply.speakerWarning, isolation: reply.isolation)
+    }
+
+    /// Only an opaque ID crosses the authenticated local channel.
+    func cleanAudio(_ identity: String) async throws -> Bool {
+        var request = request("desktop-capture-clean", timeout: 7200)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["session": identity])
+        let (data, response) = try await transport.data(for: request)
+        let result: [String: Bool] = try decode(data, response: response)
+        guard result["saved"] == true else { throw CaptureFailure.response }
+        return result["fallback"] == true
     }
 
     func analyze(_ identity: String) async throws -> CaptureReview {

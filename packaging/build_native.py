@@ -4,6 +4,7 @@ import argparse
 from hashlib import file_digest
 import importlib.metadata
 import json
+import os
 from pathlib import Path
 import platform
 import plistlib
@@ -122,15 +123,16 @@ def audit_macos_minimum(bundle, declared="13.0"):
 
 
 def sign_bundle(bundle):
-    """Ad-hoc sign each Mach-O payload before sealing the containing application."""
+    """Use the configured signing identity consistently across builds, including nested code."""
+    identity = os.environ.get("AG_MEDIA_CODESIGN_IDENTITY") or "-"
     for path in bundle.rglob("*"):
         if not path.is_file() or path.is_symlink():
             continue
         with path.open("rb") as handle:
             magic = handle.read(4)
         if magic in {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}:
-            run(["/usr/bin/codesign", "--force", "--sign", "-", path])
-    run(["/usr/bin/codesign", "--force", "--sign", "-", bundle])
+            run(["/usr/bin/codesign", "--force", "--sign", identity, path])
+    run(["/usr/bin/codesign", "--force", "--sign", identity, bundle])
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle])
 
 
@@ -183,6 +185,7 @@ def build(options):
             "CFBundleDisplayName": manifest["name"], "CFBundlePackageType": "APPL", "CFBundleShortVersionString": manifest["version"],
             "CFBundleVersion": manifest["version"], "CFBundleIconFile": "AgMediaStudio.icns", "LSMinimumSystemVersion": "13.0", "NSHighResolutionCapable": True,
             "NSMicrophoneUsageDescription": "Use the microphone when you start a recording or the virtual audio mixer.",
+            "NSScreenCaptureUsageDescription": "Capture a screen or window after you select it or explicitly start a recording.",
             "NSAudioCaptureUsageDescription": "Capture system audio only during an explicitly started screen recording.",
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True}}
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -212,7 +215,7 @@ def build(options):
         digest = file_digest(handle, "sha256").hexdigest()
     (output / (asset.name + ".sha256")).write_text(f"{digest}  {asset.name}\n")
     result = {"appId": manifest["appId"], "version": manifest["version"], "platform": "macos", "architecture": platform.machine(),
-              "asset": asset.name, "sha256": digest, "signing": "ad-hoc", "notarized": False, "modelsBundled": False, "externalEngines": True, "minimumMacOS": "13.0", "earlierOSRuntimeVerified": False}
+              "asset": asset.name, "sha256": digest, "signing": "identity" if os.environ.get("AG_MEDIA_CODESIGN_IDENTITY") not in (None, "", "-") else "ad-hoc", "notarized": False, "modelsBundled": False, "externalEngines": True, "minimumMacOS": "13.0", "earlierOSRuntimeVerified": False}
     (output / "release.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))
 

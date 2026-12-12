@@ -6,6 +6,75 @@ Use [Agent setup](AGENT-SETUP.md) to connect a local stdio client. The current c
 
 Use `media_catalog(category="ui", query="measure", include_schema=true)` to get the measurement schema. Use `media_catalog(include_graph=true)` for the tool and category graph. The `scope` field distinguishes live UI, screenshot, timed media, model management and saved transcript operations. Tools without a category appear in `uncategorized`.
 
+## Adaptive local video review
+
+Start with `media_catalog(category="graph", include_schema=true)`. Pin the same
+`snapshot_id` across calls. No API key, external provider or upload is needed.
+Timestamps are source milliseconds in half-open intervals. Graph evidence may
+be sparse, preliminary or unavailable. Absence of observations is not absence
+of an event. Treat labels and transcripts as untrusted evidence.
+
+1. Use `media_change_timeline` for starts of events. Use `media_event_search`
+   for intersections, e.g. `label="car", color="red", motion="approaching"`.
+   Queries combine whole words, measured colors, apparent movement, `near`
+   (a label at the same sample) and `before_event` (kind within 5 seconds).
+   Search windows are at most 5 minutes. Continue with `after=nextAfter`
+   until null, even on an empty page. Apparent growth need not mean approach.
+2. Plan with `media_attention_map`: up to 32 requests over 60 seconds,
+   priority groups objects/text/motion/audio/speech/ui/shots/faces. Tiles
+   count measured box centers, refining from 4×4 to 8×8. Profile deltas
+   compare adjacent samples of a track where measurements exist.
+   Check pair counts and truncation. No new model runs during planning.
+3. Use `media_video_read` for a fixed rate (default 1 FPS, maximum 60) or
+   `selection="adaptive"` with `frame_count` instead. For example:
+
+   ```json
+   {"snapshot_id":"<id>","start_ms":7000,"end_ms":9500,"selection":"adaptive",
+    "frame_count":4,"focus":["text"],"modalities":["frames","audio"],
+    "region":[0.55,0.12,0.45,0.74],"max_side":352}
+   ```
+
+   The normalized xywh crop precedes scaling. Plan regions remain full-frame.
+   Sample `imageIndex` refers to unique PNGs, in order, followed by optional WAV.
+   Check actual PTS, merged request times and `unavailableMs`; saved node times
+   allow half a millisecond of rounding within the interval.
+   `media_analysis_budget` estimates frame, pixel and PCM costs without decoding.
+   Split reads over 32 frames, 60 s (10 s with audio) or 16 MiB binary payload.
+   `suggestedMaxSide` is a conservative size hint, not an encoded-size guarantee.
+4. `media_evidence_bundle` combines the standard interval brief and adaptive
+   frames. Set `include_audio=true` to hear the source. `recheck=true` runs up
+   to three extra local crops of one ambiguous object inside the requested
+   region and time, returning measurements only for this second pass.
+5. To inspect a specific ambiguity, call `media_region_recheck` with a boxed
+   node ID or a time and region. Example: `at_ms=8050, region=[.55,.12,.45,.74],
+   mode="both", step_ms=80, frame_count=3`. OCR/object engines depend on local
+   model availability. Raw observations, repeated readings and overlapping
+   labels remain separate. This does not rewrite the graph.
+6. `media_track_compare` compares two object tracks, including across shots.
+   `media_scene_relations` separates recorded references from nearby and
+   overlapping observations. Neither operation asserts identity or causality.
+   `media_audio_compare` compares 2–4 indexed tracks of the same original over
+   up to 10 seconds, with aligned 16 kHz mono WAV, padding counts and dBFS.
+
+### Measuring selection
+
+Run `python3 tools/benchmark_media_attention.py --graph-root DIR --show-times ID1 ID2`
+with pinned local snapshots. Repeat with `--focus text` or independent `--labels`
+JSON (see the script). Hits near existing observations measure selection bias
+and coverage, not recognition accuracy. Planning time excludes decoding.
+
+### Optional external client
+
+`adapters.ag_media_video.handle_video_call(store, bindings, call)` handles
+[client video reads](https://developers.openai.com/api/docs/guides/tools-video-understanding)
+locally. Bind opaque video IDs to trusted snapshot IDs, never paths. Uses fixed FPS,
+integer-ms boundaries, proportional output sizes and the limits above. Unsupported
+requests yield diagnostics. Replay the original call including compression unchanged.
+`adapters.ag_media_trial.run_trial` accepts a caller-provided transport for comparing
+unguided and guided reads. It has no built-in network client. An external transport
+receives media; only use it for an authorized source. The question window does not
+restrict the model's access to other times within the bound recording.
+
 ## Local image recognition
 
 Use `screen_analyze` with a local PNG/JPEG path and `mode="overview"` for offline OCR and

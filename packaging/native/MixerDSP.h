@@ -9,9 +9,18 @@ typedef struct {
     float gainAttack, gainRelease, mix, mixStep;
 } AGMixerNoise;
 
+typedef struct {
+    float envelope, attack, release;
+} AGMixerVoiceLevel;
+
+/// Initialize a zero-delay level controller for the virtual microphone.
+void AGMixerVoiceLevelInit(AGMixerVoiceLevel *state, double sampleRate);
+/// Raise quiet speech and apply the same peak cap to both channels.
+void AGMixerVoiceLevelFrame(AGMixerVoiceLevel *state, float sample[2]);
+
 /// Initialize one independent linked-stereo multiband downward expander.
 void AGMixerNoiseInit(AGMixerNoise *state, double sampleRate);
 /// Return dry audio when disabled and crossfade changes to avoid audible clicks.
-void AGMixerNoiseFrame(AGMixerNoise *state, bool enabled, float sample[2]);
+void AGMixerNoiseFrame(AGMixerNoise *state, float strength, float sample[2]);
 
 #endif

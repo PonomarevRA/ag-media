@@ -426,6 +426,13 @@ def register_media_graph_tools(mcp, root, studio_root):
     queue = GraphBuildQueue(track_stages=True)
     read_lane = AsyncWorkLane('graph-read', workers=2, capacity=4)
     render_lane = AsyncWorkLane('graph-render', capacity=2)
+    from voice_studio.mcp.event_tools import register_event_tools
+    from voice_studio.mcp.recheck_tools import register_recheck_tools
+    from voice_studio.mcp.video_tools import register_video_tools
+
+    register_event_tools(mcp, store, read_lane)
+    register_recheck_tools(mcp, store, render_lane)
+    register_video_tools(mcp, store, read_lane, render_lane)
 
     @mcp.tool()
     def media_graph_build(file_path: str, language: ClipLanguage = "ru",

@@ -25,7 +25,7 @@ class DesktopRuntimeTests(unittest.TestCase):
     def test_lock_rejects_another_process_and_releases(self):
         """A second interpreter cannot own a live workspace, but succeeds after the owner exits."""
         with tempfile.TemporaryDirectory(prefix="native-lock-") as folder:
-            command = [sys.executable, "-c", "from voice_studio.core.workspace_lock import workspace_lock;from pathlib import Path;import sys;\nwith workspace_lock(Path(sys.argv[1])): print('locked')", folder]
+            command = [sys.executable, "-B", "-c", "from voice_studio.core.workspace_lock import workspace_lock;from pathlib import Path;import sys;\nwith workspace_lock(Path(sys.argv[1])): print('locked')", folder]
             with workspace_lock(folder):
                 denied = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
                 self.assertNotEqual(denied.returncode, 0)
@@ -100,7 +100,22 @@ class DesktopRuntimeTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as denied_capture:
                     opener.open(request, timeout=5)
                 self.assertEqual(denied_capture.exception.code, 403)
+                mixer = status["origin"] + "/api/desktop-mixer-isolate?source=microphone&reference=1"
+                pcm = bytes(32000)
+                binary = dict(headers, **{"Content-Type": "application/octet-stream"})
+                with self.assertRaises(urllib.error.HTTPError) as forbidden:
+                    opener.open(urllib.request.Request(mixer, data=pcm, headers=binary), timeout=5)
+                self.assertEqual(forbidden.exception.code, 403)
                 headers["X-Voice-Capture-Token"] = "native-capture-test-token"
+                binary.update(headers)
+                with opener.open(urllib.request.Request(mixer, data=pcm + pcm, headers=binary), timeout=5) as audio:
+                    self.assertEqual(audio.read(), pcm)
+                    self.assertEqual(audio.headers["X-Voice-Isolation"], "strong")
+                    self.assertEqual(audio.headers["Cache-Control"], "no-store")
+                for url, data in [(mixer, b"aa"), (mixer, bytes(64004)), (mixer.replace("microphone", "system"), pcm)]:
+                    with self.assertRaises(urllib.error.HTTPError) as invalid:
+                        opener.open(urllib.request.Request(url, data=data, headers=binary), timeout=5)
+                    self.assertEqual(invalid.exception.code, 400)
                 request = urllib.request.Request(analyze_capture, data=b"{}", headers=headers)
                 with self.assertRaises(urllib.error.HTTPError) as malformed_capture:
                     opener.open(request, timeout=5)

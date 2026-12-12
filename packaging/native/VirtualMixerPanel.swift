@@ -4,11 +4,14 @@ import CoreAudio
 /// Compact control surface for the live routes; closing the panel keeps the mixer active.
 @MainActor
 final class VirtualMixerPanel: NSWindowController {
-    private let mixer = VirtualAudioMixer()
+    private let mixer: VirtualAudioMixer
+    private let incomingStatus = NSTextField(labelWithString: "")
+    private let outgoingStatus = NSTextField(labelWithString: "")
+    private let latency = NSTextField(labelWithString: "Изоляция голоса добавляет от 1 с задержки на каждый поток.")
     private let input = NSPopUpButton()
     private let output = NSPopUpButton()
-    private let incoming = NSButton(checkboxWithTitle: "Шумоподавление", target: nil, action: nil)
-    private let outgoing = NSButton(checkboxWithTitle: "Шумоподавление", target: nil, action: nil)
+    private let incoming = NSPopUpButton()
+    private let outgoing = NSPopUpButton()
     private let systemLevel = VirtualMixerPanel.meter("Уровень входящего звука")
     private let micLevel = VirtualMixerPanel.meter("Уровень исходящего звука")
     private let status = NSTextField(wrappingLabelWithString: "")
@@ -22,8 +25,9 @@ final class VirtualMixerPanel: NSWindowController {
     private var nextDeviceCheck: TimeInterval = 0
     private let preferences = UserDefaults.standard
 
-    init() {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 546, height: 290),
+    init(origin: URL, token: String) {
+        mixer = VirtualAudioMixer(origin: origin, token: token)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 600, height: 316),
                             styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
         super.init(window: panel)
         panel.title = "Виртуальный микшер"
@@ -57,12 +61,13 @@ final class VirtualMixerPanel: NSWindowController {
         mixer.stop()
     }
 
+    /// Restore the two independent cleanup menus and show the delay before starting a route.
     private func assemble(_ panel: NSPanel) {
         let content = NSView()
         panel.contentView = content
         let fromApps = NSTextField(labelWithString: "Приложения → AG Media — Наушники → вывод")
         let toApps = NSTextField(labelWithString: "Микрофон → AG Media — Микрофон → приложения")
-        for text in [fromApps, toApps] {
+        for text in [fromApps, toApps, incomingStatus, outgoingStatus, latency] {
             text.font = .systemFont(ofSize: 12, weight: .medium)
             text.textColor = .secondaryLabelColor
         }
@@ -72,9 +77,13 @@ final class VirtualMixerPanel: NSWindowController {
         micLevel.widthAnchor.constraint(equalToConstant: 42).isActive = true
         incoming.setAccessibilityLabel("Шумоподавление входящего потока")
         outgoing.setAccessibilityLabel("Шумоподавление исходящего потока")
-        incoming.state = preferences.bool(forKey: "mixerSuppressIncoming") ? .on : .off
-        outgoing.state = preferences.bool(forKey: "mixerSuppressOutgoing") ? .on : .off
-        for button in [incoming, outgoing] {
+        for (button, channel) in [(incoming, "Incoming"), (outgoing, "Outgoing")] {
+            button.addItems(withTitles: MixerCleanup.allCases.map(\.title))
+            let old = preferences.bool(forKey: "mixerSuppress" + channel)
+            let level = preferences.object(forKey: "mixerLevel" + channel) as? Int ?? (old ? 1 : 0)
+            button.selectItem(at: MixerCleanup(rawValue: level)?.rawValue ?? 0)
+            button.toolTip = "Изоляция голоса обрабатывает звук локально блоками по 1 с. При сбое связи поток замолкает."
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
             button.target = self
             button.action = #selector(changeSuppression)
         }
@@ -89,8 +98,12 @@ final class VirtualMixerPanel: NSWindowController {
         }
         toggle.keyEquivalent = "\r"
         let buttons = row([install, refresh, NSView(), toggle])
-        let layout = NSStackView(views: [fromApps, row([output, systemLevel, incoming]), divider(),
-                                         toApps, row([input, micLevel, outgoing]), divider(), status, buttons])
+        updateIsolationStatus()
+        let layout = NSStackView(views: [
+            row([fromApps, incomingStatus]), row([output, systemLevel, incoming]), divider(),
+            row([toApps, outgoingStatus]), row([input, micLevel, outgoing]), divider(),
+            latency, status, buttons
+        ])
         layout.orientation = .vertical
         layout.alignment = .leading
         layout.spacing = 10
@@ -165,8 +178,11 @@ final class VirtualMixerPanel: NSWindowController {
         }
     }
 
+    /// Keep the requested modes fixed during device startup, then allow live changes.
     private func updateControls() {
         let idle = !mixer.running && startup == nil
+        incoming.isEnabled = startup == nil
+        outgoing.isEnabled = startup == nil
         refresh.isEnabled = idle
         input.isEnabled = idle && !inputs.isEmpty
         output.isEnabled = idle && !outputs.isEmpty
@@ -184,12 +200,24 @@ final class VirtualMixerPanel: NSWindowController {
         if let driverPackage { NSWorkspace.shared.open(driverPackage) }
     }
 
+    /// Map saved indices from earlier releases to the same realtime filter settings.
+    private func cleanup(_ control: NSPopUpButton) -> MixerCleanup {
+        MixerCleanup(rawValue: control.indexOfSelectedItem) ?? .off
+    }
+
+    /// Show which path is audible, including per-route failures and model fallback.
+    private func updateIsolationStatus() {
+        latency.isHidden = cleanup(incoming) != .isolation && cleanup(outgoing) != .isolation
+        if incomingStatus.stringValue != mixer.incomingStatus { incomingStatus.stringValue = mixer.incomingStatus }
+        if outgoingStatus.stringValue != mixer.outgoingStatus { outgoingStatus.stringValue = mixer.outgoingStatus }
+    }
+
+    /// Keep each device's setting across route changes and restarts.
     @objc private func changeSuppression() {
-        let playback = incoming.state == .on
-        let microphone = outgoing.state == .on
-        preferences.set(playback, forKey: "mixerSuppressIncoming")
-        preferences.set(microphone, forKey: "mixerSuppressOutgoing")
-        mixer.setSuppression(incoming: playback, outgoing: microphone)
+        preferences.set(incoming.indexOfSelectedItem, forKey: "mixerLevelIncoming")
+        preferences.set(outgoing.indexOfSelectedItem, forKey: "mixerLevelOutgoing")
+        mixer.setSuppression(incoming: cleanup(incoming), outgoing: cleanup(outgoing))
+        updateIsolationStatus()
     }
 
     @objc private func toggleRouting() {
@@ -210,8 +238,8 @@ final class VirtualMixerPanel: NSWindowController {
             }
             do {
                 try await self.mixer.start(mic: mic, headphones: headphones,
-                                           suppressIncoming: self.incoming.state == .on,
-                                           suppressOutgoing: self.outgoing.state == .on)
+                                           suppressIncoming: self.cleanup(self.incoming),
+                                           suppressOutgoing: self.cleanup(self.outgoing))
                 self.preferences.set(mic.uid, forKey: "mixerDevice.input")
                 self.preferences.set(headphones.uid, forKey: "mixerDevice.output")
                 self.changeSuppression()
@@ -231,6 +259,7 @@ final class VirtualMixerPanel: NSWindowController {
     /// Poll the actual audio meters and recover when a selected endpoint is detached.
     private func updateMeters() {
         guard mixer.running else { return }
+        updateIsolationStatus()
         systemLevel.floatValue = mixer.incomingLevel
         micLevel.floatValue = mixer.outgoingLevel
         let now = ProcessInfo.processInfo.systemUptime
@@ -244,6 +273,7 @@ final class VirtualMixerPanel: NSWindowController {
         timer?.invalidate()
         timer = nil
         let restored = mixer.stop()
+        updateIsolationStatus()
         systemLevel.floatValue = 0
         micLevel.floatValue = 0
         reloadDevices()

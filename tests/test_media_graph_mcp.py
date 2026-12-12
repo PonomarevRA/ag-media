@@ -143,6 +143,37 @@ class MediaGraphMcpTests(IsolatedAsyncioTestCase):
                 reused, _ = await self.graph_call(session, "motion_evidence", snapshot_id=merged)
                 self.assertEqual(reused["total"], 2)
 
+    async def test_adaptive_evidence_and_read_budget(self):
+        """Check registered tools, source frame sizes, actual PTS and aligned audio over stdio."""
+        with TemporaryDirectory() as folder:
+            work = Path(folder)
+            source, report = self.write_fixture(work)
+            async with self.connect(work) as session:
+                snapshot = await self.build(session, source, report)
+                arguments = {"snapshot_id": snapshot, "start_ms": 100, "end_ms": 600}
+                bundle = await session.call_tool("media_evidence_bundle",
+                    {**arguments, "include_audio": True, "focus": ["text"], "frame_count": 1})
+                self.assertFalse(bundle.isError, bundle.content[0])
+                self.assertEqual([item.type for item in bundle.content], ["text", "image", "audio"])
+                details = json.loads(bundle.content[0].text)
+                self.assertEqual(details["evidence"]["snapshotId"], snapshot)
+                self.assertEqual(details["samples"][0]["actualMs"], 240)
+                with wave.open(BytesIO(b64decode(bundle.content[2].data))) as audio:
+                    self.assertEqual(audio.getnframes(), 8000)
+                read = await session.call_tool("media_video_read",
+                    {**arguments, "fps": 4, "region": [0, 0, .5, .5]})
+                self.assertFalse(read.isError, read.content[0])
+                samples = json.loads(read.content[0].text)["samples"]
+                self.assertEqual([(frame["actualMs"], frame["width"], frame["height"]) for frame in samples],
+                                 [(120, 80, 60), (360, 80, 60)])
+                over = await session.call_tool("media_video_read", {**arguments, "end_ms": 1000, "fps": 60})
+                self.assertTrue(over.isError)
+                source.write_bytes(b"replaced")
+                stale = await session.call_tool("media_video_read", arguments)
+                self.assertTrue(stale.isError)
+                plan = await session.call_tool("media_attention_map", arguments)
+                self.assertFalse(plan.isError)
+
     async def test_import_reopen_and_navigate_original_media(self):
         """Verify English search, stable pages, linked speakers, timed PNG and WAV."""
         with TemporaryDirectory() as folder:

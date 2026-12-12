@@ -220,7 +220,43 @@ class LiveCapture:
         return frames, warnings, round((perf_counter() - started) * 1000)
 
 
-def transcribe_chunk(wav, start_ms, language, deadline, *, words=False):
+CAPTURE_MODELS = ("auto", "whisper-live", "whisper-base", "whisper-small", "whisper-recovery", "gigaam-v4")
+
+
+def capture_decode(wav, language, deadline, words, model_id):
+    """Pin explicit capture choices to enabled local mods without changing Studio's global selection."""
+    from voice_studio.mods import ModError
+    from voice_studio.speech.recognition import run_whisper
+
+    output = wav.parent / "speech"
+    if model_id == "auto":
+        model = LIVE_MODEL if LIVE_MODEL.is_file() else MODEL
+        return recognize_file(wav, output, language, model=model, words=words,
+                              threads=2, timeout=bounded_timeout(deadline, 10), wait=0)
+    if model_id not in CAPTURE_MODELS:
+        raise ValueError("Неизвестная модель распознавания.")
+    options = ["-sow", "-ml", "1"] if words else []
+    snapshot = current_snapshot()
+    try:
+        if model_id == "gigaam-v4":
+            from voice_studio.speech.gigaam import GIGAAM_ID, GIGAAM_CAPABILITY, gigaam_ready
+            if not gigaam_ready():
+                raise ValueError("Установи GigaAM v4 или выбери Whisper.")
+            result, = snapshot.invoke_mod(GIGAAM_ID, GIGAAM_CAPABILITY, {
+                "jobs": [[str(wav), str(output)]], "language": "ru", "options": options, "threads": 2,
+            })
+        else:
+            result, = snapshot.invoke_mod("builtin." + model_id, "speech.asr", {
+                "_operation": run_whisper.__module__ + ":" + run_whisper.__qualname__,
+                "_args": ([(wav, output)], language, options, None, 2, bounded_timeout(deadline, 24), 0),
+                "_kwargs": {}, "_explicit": True,
+            })
+        return result["transcription"]
+    except ModError as error:
+        raise ValueError("Включи выбранную модель в модах или смени её.") from error
+
+
+def transcribe_chunk(wav, start_ms, language, deadline, *, words=False, model_id="auto"):
     """Return capture-clock speech, audio duration, warnings and elapsed milliseconds."""
     started = perf_counter()
     duration = 0
@@ -228,11 +264,11 @@ def transcribe_chunk(wav, start_ms, language, deadline, *, words=False):
     try:
         duration, audible = audio_info(wav)
         if audible:
-            model = LIVE_MODEL if LIVE_MODEL.is_file() else MODEL
-            raw = recognize_file(wav, wav.parent / "speech", language, model=model, words=words,
-                                 threads=2, timeout=bounded_timeout(deadline, 10), wait=0)
+            raw = capture_decode(wav, language, deadline, words, model_id)
             segments = segments_from_whisper(raw, start_ms + duration, audio_start_ms=start_ms)
-    except (OSError, ValueError, wave.Error):
+    except (OSError, ValueError, wave.Error) as error:
+        if model_id != "auto" and isinstance(error, ValueError):
+            raise
         warnings.append("Речь в этом фрагменте не распознана.")
     return segments, duration, warnings, round((perf_counter() - started) * 1000)
 

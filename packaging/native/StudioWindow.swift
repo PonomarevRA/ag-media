@@ -104,7 +104,7 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
 
     /// Show mixer controls from the native audio menu or recording panel.
     @MainActor @objc func openVirtualMixer() {
-        if mixerPanel == nil { mixerPanel = VirtualMixerPanel() }
+        if mixerPanel == nil { mixerPanel = VirtualMixerPanel(origin: origin, token: captureToken) }
         mixerPanel?.present()
     }
 
@@ -118,10 +118,9 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
         if capturePanel == nil { capturePanel = ScreenCapturePanel(origin: origin, data: data, token: captureToken) }
         guard let panel = capturePanel as? ScreenCapturePanel else { return }
         panel.openMixer = { [weak self] in self?.openVirtualMixer() }
-        if onlyAudio { panel.selectAudioOnly() }
+        panel.selectAudioOnly(onlyAudio)
         panel.showWindow(nil)
         panel.window?.makeKeyAndOrderFront(nil)
-        if !onlyAudio { panel.prepareOCR() }
     }
 
     @MainActor func finishScreenCapture() async {

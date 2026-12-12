@@ -34,18 +34,53 @@ The browser control remains available for browser capabilities absent in a nativ
 ## Screen recording on macOS
 
 On macOS 15 or later, choose **View → Запись экрана…** or the record icon
-in the native toolbar. Select system audio, microphone and recognition language
-in the floating panel, then click **Записать**. Grant screen and system audio
-permission when macOS prompts, and grant microphone access if selected. The
-panel previews the display it was on when recording started and stays out of
-that display's capture. Select **Остановить** to finish.
+in the native toolbar. In either this panel or **View → Запись звука…**, click
+**Проверить разрешения** to inspect all three inputs without starting a recording.
+The indicators show persistent permissions or **При выборе** for one-time access. **Выбор macOS** can use a selection
+for one recording without requesting unrestricted display access.
+Microphone-only capture needs just microphone access.
+For **Текущий экран**, **Запросить** asks ScreenCaptureKit for available displays
+without capturing frames or audio. A refusal, no displays and other errors have
+distinct messages. If macOS declines without a new prompt, **Показать Studio в Finder**
+selects the running copy for re-adding via **Настройки…**. Click **Обновить**
+after returning to check the persistent grant.
+Restart Studio if prompted by macOS. The recorder runs in the Studio process.
+Ad-hoc signatures can invalidate persistent grants on rebuild. For repeatable
+signing, set `AG_MEDIA_CODESIGN_IDENTITY` to the same installed signing identity
+on each build. This does not grant recording permission. If the toggle is stale,
+re-add the current application in System Settings or use the system picker.
+
+Choose system audio, microphone and recognition language in the floating panel.
+Neither capture mode requires the virtual mixer or a change to the Mac's audio devices.
+
+- **Выбор macOS** (default) → **Выбрать и записать…** opens the macOS picker.
+  Choose one window, application or display. Cancelling leaves the previous session intact.
+  Window audio can include other windows of the same app.
+- **Текущий экран** → **Записать** captures the display containing the recording
+  panel. This shortcut uses screen recording permission.
+
+**Без панели** defaults on and is saved between sessions. For whole-display
+video it keeps the floating recorder and its captions out of both the movie
+and live OCR. Other Studio windows stay in the picture. With direct display
+access, ScreenCaptureKit excludes the recorder while it stays visible locally.
+With picker-only access, Studio keeps the selected stream, locks the visible
+panel in place and blacks out its rectangle before writing frames or running OCR.
+If Studio cannot locate the selected display it stops before recording.
+Turn the checkbox off before recording to include the recorder.
+Single-window, application and audio-only captures retain their original scope.
+
+Compact mode hides the title and transport during recording. The last three
+utterances show speaker labels when available. The transparency slider and
+red stop icon stay at the bottom. Select **Остановить** or the icon to finish.
 
 Each session keeps `screen.mov` and `transcript.json` in the Studio workspace
-under `screen-recordings/<session>`. The movie has one video track and an
+under `screen-recordings/`. New folder names include local start time, the source,
+and the full session ID. After recognition finishes, the first spoken phrase
+is included in the name and may be visible in Finder. Older ID-only folders still open. The movie has one video track and an
 independent audio track for each selected source. The transcript uses the
 movie's clock and labels system and microphone speech separately. Its
 `sources` list matches the order of the movie's audio tracks. Recognition
-uses the local Whisper runtime. Speech appears in short windows as they finish.
+uses the selected local speech model. Speech appears in short windows as they finish.
 If some windows fail, their local WAVs can be retried with **Дочитать звук**.
 
 With **OCR экрана** enabled, Apple Vision reads the first frame and searches
@@ -64,12 +99,35 @@ to seek the recording. **Открыть…** reopens a saved session and **По�
 ## Live audio transcription on macOS
 
 Open **View → Запись звука…** or select **Только звук** in the capture panel.
-Choose system audio, microphone or both, then click **Записать**. Microphone-only
-recording uses the macOS microphone permission. System audio uses the macOS
-Screen & System Audio Recording permission. Audio-only sessions save an
+Choose system audio, microphone or both. With system audio enabled, the same source
+selector determines which audio to capture. With only the microphone enabled,
+**Записать** skips the picker entirely. Audio-only sessions save an
 `audio.mov` with the selected AAC tracks and a timed `transcript.json`.
 
-Whisper transcribes short chunks as they arrive. Install **Разделение говорящих** in the
+The model menu selects the Studio default, Whisper Live Q5, Base, Small, Turbo or
+GigaAM v4 (Russian only). Install and enable the desired model first. Larger
+models may lag behind live audio. **Очистка** processes a temporary copy for
+speech recognition and speaker labels in both screen and audio-only sessions.
+**Сильно** reduces low rumble and residual steady noise, with gentle attenuation
+between words. It does not change the Mac's live audio output or the original recording.
+**Изоляция голоса** uses aligned system audio to suppress speaker leakage from the
+microphone. Zipformer checks for music before invoking the MRX dialogue decoder.
+Install the local Zipformer audio tagger and MRX separation model first. MRX uses
+Metal when supported and retries on CPU if the GPU fails. Blocks without music
+receive strong filtering. Missing models also trigger strong filtering and a warning.
+Studio saves `clean.m4a` with one track per source. With **Выкл.**, recognition
+and playback use the original while the separate copy gets mild noise reduction.
+Otherwise Studio plays the cleaned tracks with the original picture by default.
+The headphones icon switches audio at the current position.
+The folder button shows total space used by recordings and opens Finder.
+Only delete completed sessions you no longer need.
+The filter icon **Только речь** hides screen rows, recognized background labels
+and likely echoes across system and microphone. It leaves the transcript file
+intact. The arrows switch between compact and full views before recording. The compact view highlights the latest line above
+a transparency slider and keeps two preceding lines for context. Source,
+language, model, transparency and filter settings persist.
+
+Install **Разделение говорящих** in the
 Studio models screen to label recurring voices on each source. The panel
 shows anonymous numbers such as **Голос 1** and **Голос 2**. Short or uncertain
 turns can remain unlabeled. Detected overlapping voices receive a separate
@@ -92,8 +150,14 @@ their original cues.
 - Входящий звук проходит от приложений через микшер в выбранные наушники.
 - Исходящий звук проходит с выбранного микрофона через микшер в приложения.
 
-На каждом маршруте свой переключатель шумоподавления. Он приглушает тихий
-устойчивый фон и по умолчанию выключен. Микшер работает при закрытом окне
+Для каждого направления доступны четыре уровня шумоподавления и **Изоляция голоса**.
+Изоляция включается отдельно для наушников и виртуального микрофона. Два потока
+работают параллельно, каждый собирает по секунде монофонического звука 16 кГц.
+Первый запуск модели требует дополнительного времени. Пока буфер пуст или нет
+связи с локальной службой, на выходе тишина. Для разговоров с минимальной
+задержкой выберите обычное шумоподавление. По умолчанию оно
+выключено. Прежняя включённая настройка переходит в «Мягко». «Средне» усиливает
+подавление, «Сильно» повторяет прежнюю обработку. Микшер работает при закрытом окне
 панели. **Остановить** или штатный выход из Studio возвращает прежние системные
 устройства. Если Studio завершилась аварийно, откройте панель снова или
 выберите физические устройства в настройках звука macOS.

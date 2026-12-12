@@ -23,6 +23,19 @@ jobs:
       - run: uv venv --python 3.12 .venv
       - run: uv pip install --python .venv/bin/python -r requirements-core.txt
       - run: .venv/bin/python -m unittest tests.test_desktop_runtime tests.test_russian_numbers tests.test_frontend_assets tests.test_chinese_dub tests.test_dub_audio_quality -v
+      - name: Test voice isolation and the mixer callback without opening devices
+        run: |
+          .venv/bin/python -m unittest tests.test_capture_isolation tests.test_capture_isolation_model tests.test_capture_archive tests.test_capture_echo tests.test_screen_capture
+          clang -std=c11 tests/native/mixer_isolation.c packaging/native/MixerDSP.c -framework CoreAudio -framework AudioToolbox -framework CoreFoundation -o /tmp/test-mixer-isolation
+          /tmp/test-mixer-isolation
+      - name: Check recording permission indicators without accessing devices
+        run: |
+          swiftc -parse-as-library packaging/native/CapturePermissions.swift tests/native/capture_permissions.swift -o /tmp/test-capture-permissions
+          /tmp/test-capture-permissions
+          swiftc -parse-as-library packaging/native/{CapturePicker,CapturePanelMask}.swift tests/native/capture_picker.swift -o /tmp/test-capture-picker
+          /tmp/test-capture-picker
+          swiftc -parse-as-library packaging/native/{ScreenCaptureAudio,ScreenCaptureRecorder,ScreenCaptureSession,ScreenOCR,ScreenOCRChanges,ScreenOCRStream,CapturePicker,CaptureSpeech,CapturePermissions,CapturePanelMask}.swift tests/native/capture_speech.swift -o /tmp/test-capture-speech
+          /tmp/test-capture-speech
       - name: Check out the pinned macOS audio driver dependency
         uses: actions/checkout@v4
         with:

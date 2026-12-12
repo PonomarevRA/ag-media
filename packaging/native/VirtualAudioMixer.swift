@@ -23,6 +23,16 @@ final class VirtualAudioMixer {
         }
     }
 
+    private let headphonesIsolation: MixerIsolation
+    private let microphoneIsolation: MixerIsolation
+    var incomingStatus: String { headphonesIsolation.status }
+    var outgoingStatus: String { microphoneIsolation.status }
+
+    init(origin: URL, token: String) {
+        headphonesIsolation = MixerIsolation(origin: origin, token: token)
+        microphoneIsolation = MixerIsolation(origin: origin, token: token)
+    }
+
     var running: Bool { incoming != nil && outgoing != nil }
     var incomingLevel: Float { AGMixerPeak(incoming) }
     var outgoingLevel: Float { AGMixerPeak(outgoing) }
@@ -37,7 +47,7 @@ final class VirtualAudioMixer {
 
     /// Acquire permission, bind both routes, then expose them as the system defaults.
     func start(mic: MixerDevices.Device, headphones: MixerDevices.Device,
-               suppressIncoming: Bool, suppressOutgoing: Bool) async throws {
+               suppressIncoming: MixerCleanup, suppressOutgoing: MixerCleanup) async throws {
         guard MixerDevices.driverReady else { throw Failure.driverMissing }
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure.microphonePermission }
         try Task.checkCancellation()
@@ -55,7 +65,8 @@ final class VirtualAudioMixer {
                 return (id, uid, rate)
             }
             incoming = try makeRoute(returnID, headphones.id, suppressIncoming, "Наушники")
-            outgoing = try makeRoute(mic.id, feedID, suppressOutgoing, "Микрофон")
+            outgoing = try makeRoute(mic.id, feedID, suppressOutgoing, "Микрофон", voiceOutput: true)
+            setSuppression(incoming: suppressIncoming, outgoing: suppressOutgoing)
             for kind in MixerDevices.Default.allCases {
                 guard let id = MixerDevices.id(kind.virtualUID), MixerDevices.set(kind, id) else { throw Failure.defaultDevice }
             }
@@ -65,10 +76,11 @@ final class VirtualAudioMixer {
         }
     }
 
-    /// Change the suppression flags independently while keeping both devices open.
-    func setSuppression(incoming: Bool, outgoing: Bool) {
-        AGMixerSetSuppression(self.incoming, incoming)
-        AGMixerSetSuppression(self.outgoing, outgoing)
+    /// Change the suppression strengths independently while keeping both devices open.
+    func setSuppression(incoming: MixerCleanup, outgoing: MixerCleanup) {
+        guard let headphones = self.incoming, let mic = self.outgoing else { return }
+        headphonesIsolation.configure(headphones, mode: incoming)
+        microphoneIsolation.configure(mic, mode: outgoing, reference: headphones)
     }
 
     /// A disappearing or renegotiated endpoint requires binding new HAL units.
@@ -83,6 +95,8 @@ final class VirtualAudioMixer {
     @discardableResult
     func stop() -> Bool {
         guard lease >= 0 else { return true }
+        microphoneIsolation.stop()
+        headphonesIsolation.stop()
         let restored = restore()
         AGMixerStop(incoming)
         AGMixerStop(outgoing)
@@ -100,9 +114,13 @@ final class VirtualAudioMixer {
         guard stop() else { throw Failure.restoreDefaults }
     }
 
-    private func makeRoute(_ source: AudioDeviceID, _ sink: AudioDeviceID, _ suppress: Bool, _ name: String) throws -> OpaquePointer {
+    /// Arm isolation before the first render callback, including on startup from saved settings.
+    private func makeRoute(_ source: AudioDeviceID, _ sink: AudioDeviceID, _ mode: MixerCleanup,
+                           _ name: String, voiceOutput: Bool = false) throws -> OpaquePointer {
         var status: OSStatus = noErr
-        guard let route = AGMixerStart(source, sink, suppress, &status) else { throw Failure.route(name, status) }
+        guard let route = AGMixerStartIsolated(source, sink, mode.strength, mode == .isolation, voiceOutput, &status) else {
+            throw Failure.route(name, status)
+        }
         return route
     }
 
