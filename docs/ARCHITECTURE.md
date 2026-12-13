@@ -13,6 +13,7 @@ graphs from the workspace. The desktop host owns the HTTP process and its lifecy
 | `voice_studio/graph/` | Saved media graph, incremental analysis and interval queries |
 | `voice_studio/mcp/` | Agent tool catalog and adapters for the studio and graphs |
 | `voice_studio/workers/` | Model processes that run in a provisioned interpreter |
+| `voice_studio/mods/` | [Model providers](MODEL-PROVIDERS.md), selection, versioned contracts and per-run settings |
 | `web/`, `scripts/`, `packaging/` | Browser code, operator utilities and desktop or source builds |
 
 The four root launchers `ag_media_studio.py`, `ag_media_studio_mcp.py`,

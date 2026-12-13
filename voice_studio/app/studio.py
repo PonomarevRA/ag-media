@@ -1,7 +1,7 @@
 """Persist voice samples, queue model runs, and assemble approved audio."""
 
 from voice_studio.builtin_mods.synthesis import capture_synthesis
-from voice_studio.mod_runtime import current_snapshot
+from voice_studio.mod_runtime import builtin_provider, current_snapshot, mod_scope, submit_with_context
 
 from voice_studio.app.transcript_editor import TranscriptEditor
 from voice_studio.app.voice_library import library_counts, update_library
@@ -24,6 +24,10 @@ import wave
 from zipfile import ZipFile
 
 from voice_studio.synthesis.auto_synthesis import AutoSynthesis
+from voice_studio.synthesis import external_tts
+from voice_studio.synthesis.external_quality import join_phrases, prepare_take
+from voice_studio.synthesis.pronunciation import prepare_reading
+from voice_studio.synthesis.russian_numbers import normalize_russian_numbers
 from voice_studio.synthesis.block_assembly import checked_blocks, render_blocks
 from voice_studio.synthesis.corpus import EXTRA, reading_plan
 from voice_studio.synthesis.commercial_voice import MODELS as MLX_VOICES, REVISIONS as VOICE_REVISIONS
@@ -132,7 +136,8 @@ class Studio:
                                ("word_error_rate", "REAL"), ("speaker_cosine", "REAL"), ("variant", "TEXT"), ("baseline_id", "TEXT"),
                                ("comparison_start", "INTEGER"), ("retry_focus", "INTEGER"), ("retry_stress", "INTEGER"),
                                ("batch_id", "TEXT"), ("accent_mode", "TEXT"), ("speaker_encoder", "TEXT"),
-                               ("delivery_comparison", "TEXT"), ("voice_sequence", "TEXT")):
+                               ("delivery_comparison", "TEXT"), ("voice_sequence", "TEXT"),
+                               ("external_tts", "TEXT"), ("external_quality", "TEXT"), ("spoken_text", "TEXT")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
             for row in db.execute("SELECT run_id FROM jobs WHERE status IN ('queued', 'running')"):
@@ -159,6 +164,28 @@ class Studio:
         with closing(self.connect()) as db, db:
             return db.execute(sql, args).lastrowid
 
+    def external_enabled(self):
+        """Respect the selected synthesis mod and keep demo mode entirely offline."""
+        return (not self.demo and external_tts.configured()
+                and not current_snapshot().to_wire()["selections"].get("synthesis.tts"))
+
+    def external_catalog(self):
+        """Probe the companion on explicit request only."""
+        if not self.external_enabled():
+            raise ValueError("Внешний синтез недоступен в текущем режиме.")
+        try:
+            return external_tts.discover()
+        except external_tts.ExternalTTSError as exc:
+            raise ValueError(str(exc)) from exc
+
+    @staticmethod
+    def unpack_external_job(job):
+        """Expose the requested voice and measured signal without connection settings."""
+        for column, field in (("external_tts", "externalTts"), ("external_quality", "externalQuality")):
+            value = job.pop(column, None)
+            if value:
+                job[field] = json.loads(value)
+
     def state(self, language):
         """Return only UI fields, current prompt and engine status."""
         base_whisper_ready = recognition_ready()
@@ -170,16 +197,24 @@ class Studio:
         jobs = self.rows("""SELECT jobs.id,kind,jobs.model,status,text,seconds,score,error,jobs.profile,
                                    demo,run_id,checkpoint_id,checkpoints.profile AS checkpoint_profile,
                                    comparison_id,seed,word_error_rate,speaker_cosine,speaker_encoder,jobs.variant,
-                                   jobs.baseline_id,jobs.retry_focus,jobs.batch_id,jobs.delivery_comparison,jobs.voice_sequence
+                                   jobs.baseline_id,jobs.retry_focus,jobs.batch_id,jobs.delivery_comparison,jobs.voice_sequence,
+                                   jobs.external_tts,jobs.external_quality,jobs.spoken_text AS spokenText
                             FROM jobs LEFT JOIN checkpoints ON jobs.checkpoint_id=checkpoints.id
                             WHERE jobs.language=? AND demo=? AND jobs.archived=0 ORDER BY jobs.rowid DESC""",
                          (language, int(self.demo)))
         for job in jobs:
+            self.unpack_external_job(job)
             if job["variant"] == "pilot-plain" and job["status"] == "done" and job["run_id"]:
                 job["listener_choice"] = self.tracking.client.get_run(job["run_id"]).data.tags.get(
                     "listener_stress_choice")
         with closing(self.connect()) as db:
             archived = library_counts(db, language, int(self.demo))
+        engines = dict(availability(self.demo, language, any(c["model"] == "f5" for c in checkpoints)))
+        names = dict(MODELS)
+        if self.external_enabled():
+            names["external"] = "VoiceStudio / External TTS"
+            engines["external"] = {"name": names["external"], "ready": True, "automatic": False, "connection": "unchecked",
+                                   "reason": "Локальный адаптер. Подключение проверяется по запросу."}
         return {"recordings": recordings, "profiles": profiles, **plan, "recognition": base_whisper_ready,
                 "voiceCatalog": voice_catalog(profiles, recordings),
                 "referenceBatchReady": base_whisper_ready or recognition_ready(SMALL_MODEL),
@@ -188,8 +223,7 @@ class Studio:
                 "referenceScript": reference_script(language), "referenceTakeLimit": MAX_TAKES,
                 "autoRuns": self.automatic.state(language), "autoReady": self.automatic.enabled(),
                 "stressComparisonReady": research_enabled() and not self.demo and language == "ru" and F5_ACCENT_WEIGHTS.is_file(),
-                "modelNames": MODELS,
-                "engines": availability(self.demo, language, any(c["model"] == "f5" for c in checkpoints)),
+                "modelNames": names, "engines": engines,
                 "trainers": [m for m in MODELS if (self.demo or research_enabled()) and self.trainer(m, language)], "testText": TEST_TEXT[language]}
 
     def record(self, language, text, audio, prompt_number=None, evaluation_only=False, *, reference_prompt=None):
@@ -455,9 +489,15 @@ class Studio:
                                        ensure_ascii=False))
         archive.writestr("manifest.jsonl", "\n".join(manifest) + "\n")
 
+    @mod_scope
     def synthesize(self, language, data):
-        """Queue the same held-out text and reference set for selected engines."""
+        """Validate against the display script, then prepare one shared reading for all engines."""
         text = require_text(data.get("text"), 500)
+        spoken = aliases = None
+        if "pronunciation" in data:
+            reading, aliases = prepare_reading(text, language, data["pronunciation"])
+            if reading["spokenText"] != text:
+                spoken = reading["spokenText"]
         comparison_id = data.get("comparison")
         repeats = data.get("repeats", 1)
         if type(repeats) is not int or not 1 <= repeats <= 5:
@@ -469,11 +509,21 @@ class Studio:
         elif repeats != 1:
             raise ValueError("Для серии дублей выбери исходную запись.")
         models = data.get("models")
-        if (not isinstance(models, list) or not 1 <= len(models) <= len(MODELS)
-                or any(not isinstance(item, str) or item not in MODELS for item in models)):
+        if (not isinstance(models, list) or not 1 <= len(models) <= len(MODELS) + 1
+                or any(not isinstance(item, str) or (item not in MODELS and item != "external") for item in models)):
             raise ValueError("Выберите доступные модели.")
+        external = None
+        if "external" in models:
+            if not self.external_enabled():
+                raise ValueError("Внешний синтез недоступен в текущем режиме.")
+            external = external_tts.validated_options(data.get("externalTts"))
+        elif "externalTts" in data:
+            raise ValueError("Для внешнего голоса выберите внешний синтез.")
+        local = any(model != "external" for model in models)
         ids = data.get("refs")
         profile = data.get("profile", 0)
+        if not local and (ids or profile):
+            raise ValueError("Для внешнего синтеза укажите ID голоса вместо местных записей.")
         if type(profile) is not int or not 0 <= profile < 2**63:
             raise ValueError("Неизвестная версия профиля.")
         if profile:
@@ -482,7 +532,7 @@ class Studio:
             if saved_ids is None or (ids is not None and ids != saved_ids):
                 raise ValueError("Набор записей не совпадает с версией профиля.")
             ids = saved_ids
-        rows = self.references(language, ids)
+        rows = self.references(language, ids) if local else []
         jobs = self.synthesis_plan(language, models, data.get("checkpoints", {}))
         settings = data.get("prosody", {})
         if (not isinstance(settings, dict) or set(settings) - {"stress", "pauses", "tone", "sequence"}
@@ -490,7 +540,7 @@ class Studio:
                 or settings.get("tone", "") not in ("", "question", "exclamation")):
             raise ValueError("Некорректные настройки просодии.")
         # Prepare the text once per engine, before expanding the sampling plan.
-        variants = {model: synthesis_variants(text, language, model, settings) for model, _ in jobs}
+        variants = {model: synthesis_variants(spoken or text, language, model, settings) for model, _ in jobs}
         if settings.get("sequence"):
             if "qwen" not in variants or not recognition_ready():
                 raise ValueError("Для подбора фраз нужны Qwen и локальный Whisper.")
@@ -498,14 +548,17 @@ class Studio:
                 raise ValueError("Для подбора фраз введи от двух до четырёх предложений.")
         candidates = []
         for take in range(repeats):
-            # Reuse the same sampling plan when switching models or checkpoints.
+            # Keep VoiceStudio's saved profile seed on the first take of every line.
             seed_material = f"{comparison_id}:{take}" if comparison_id else text
             seed = int.from_bytes(hashlib.sha256(seed_material.encode()).digest()[:4], "big")
             for model, checkpoint in jobs:
-                candidates.extend((model, checkpoint, seed, variant, phrases)
+                take_seed = None if model == "external" and take == 0 else seed
+                candidates.extend((model, checkpoint, take_seed, variant, phrases)
                                   for variant, phrases in variants[model] if take == 0 or variant != "voice-sequence")
-        return self.enqueue_synthesis(language, text, rows, profile, candidates, comparison_id)
+        return self.enqueue_synthesis(language, text, rows, profile, candidates, comparison_id,
+                                      external=external, prepared=spoken is not None, aliases=aliases)
 
+    @mod_scope
     def compare_lapshi(self, language, data):
         """Queue three paired A/B rounds against a held-out Russian recording."""
         if self.demo or language != "ru" or not F5_ACCENT_WEIGHTS.is_file():
@@ -567,6 +620,11 @@ class Studio:
         available = availability(self.demo, language, any(row["model"] == "f5" for row in checkpoint_rows))
         jobs = []
         for model in dict.fromkeys(models):
+            if model == "external":
+                if selected.get(model) or not self.external_enabled():
+                    raise ValueError("Внешняя модель недоступна или выбран локальный checkpoint.")
+                jobs.append((model, None))
+                continue
             if model not in available:
                 raise ValueError("Модель недоступна в текущем режиме.")
             checkpoint = checkpoints.get(str(selected.get(model)))
@@ -581,33 +639,57 @@ class Studio:
             jobs.append((model, checkpoint))
         return jobs
 
+    @mod_scope
     def enqueue_synthesis(self, language, text, rows, profile, jobs, comparison_id,
-                          parent_id=None, comparison_start=None, retry_focus=None, retry_stress=False, *, batch_id=None):
-        """Commit the complete batch before handing it to the worker."""
+                          parent_id=None, comparison_start=None, retry_focus=None, retry_stress=False, *,
+                          batch_id=None, external=None, prepared=False, aliases=None):
+        """Commit the batch and keep every queued take on the provider chosen at submission."""
         refs = json.dumps([row["id"] for row in rows])
+        # Delivery instructions belong to this request only.
+        identity = None
+        if external:
+            identity = json.dumps({k: external[k] for k in ("model", "voice", "speed") if k in external})
+        # Keep grouping by the planned round even when the provider accepts no seed.
+        native_seed = external_tts.uses_voicestudio_protocol()
+
+        def requested_seed(model, seed):
+            """Record only a seed that the chosen adapter actually sends."""
+            return None if model == "external" and not native_seed else seed
+
         keys = [uuid4().hex for _ in jobs]
         baselines = {(model, seed): key for key, (model, _, seed, variant, _) in zip(keys, jobs)
                      if variant in {"baseline", "pilot-plain"}}
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            self.references(language, [row["id"] for row in rows])
+            if rows:
+                self.references(language, [row["id"] for row in rows])
             if comparison_id:
                 self.references(language, [comparison_id], include_evaluation=True)
             db.executemany(
                 """INSERT INTO jobs(id,kind,model,status,language,text,refs,demo,profile,checkpoint_id,
                                     comparison_id,seed,variant,baseline_id,comparison_start,retry_focus,
-                                    retry_stress,batch_id,accent_mode)
-                   VALUES(?,'synthesis',?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                [(key, model, language, text, refs, int(self.demo), profile,
-                  checkpoint["id"] if checkpoint else None, comparison_id, seed, variant,
+                                    retry_stress,batch_id,accent_mode,external_tts,spoken_text)
+                   VALUES(?,'synthesis',?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                [(key, model, language, text, "[]" if model == "external" else refs,
+                  int(self.demo), 0 if model == "external" else profile,
+                  checkpoint["id"] if checkpoint else None, comparison_id, requested_seed(model, seed), variant,
                   None if variant in {"baseline", "pilot-plain"} else parent_id or baselines.get((model, seed)),
                   comparison_start, retry_focus, int(retry_stress), batch_id,
-                  checkpoint.get("accent_mode") if checkpoint else None)
-                 for key, (model, checkpoint, seed, variant, _) in zip(keys, jobs)],
+                  checkpoint.get("accent_mode") if checkpoint else None,
+                  identity if model == "external" else None,
+                  " ".join(part for part, _ in phrases) if prepared else None)
+                 for key, (model, checkpoint, seed, variant, phrases) in zip(keys, jobs)],
             )
         for key, (model, checkpoint, seed, variant, phrases) in zip(keys, jobs):
-            self.worker.submit(self.run_synthesis, key, model, language, rows, profile,
-                               checkpoint, comparison_id, seed, variant, phrases)
+            options = {"prepared": True} if prepared else {}
+            if aliases:
+                options["aliases"] = aliases
+            if model == "external":
+                submit_with_context(self.worker, self.run_synthesis, key, model, language, [], 0, None,
+                                    comparison_id, requested_seed(model, seed), variant, phrases, external=external, **options)
+                continue
+            submit_with_context(self.worker, self.run_synthesis, key, model, language, rows, profile,
+                                checkpoint, comparison_id, seed, variant, phrases, **options)
         return keys
 
     def synthesis_result(self, language, key):
@@ -623,7 +705,7 @@ class Studio:
     def inspect_words(self, language, key):
         """Compare the completed WAV with its own saved synthesis text."""
         job = self.synthesis_result(language, key)
-        graph = self.cached_word_graph(language, key, job["text"])
+        graph = self.cached_word_graph(language, key, job["spoken_text"] or job["text"])
         original_id = job["comparison_id"]
         original_exists = original_id and (self.media / f"{original_id}.wav").is_file()
         return {**graph, "hasOriginal": bool(original_exists) and not self.demo, "focusIndex": job["retry_focus"]}
@@ -649,7 +731,7 @@ class Studio:
         if not self.fragment_scoring.acquire(blocking=False):
             raise ValueError("Энкодер голоса уже сравнивает фрагменты. Попробуй ещё раз.")
         try:
-            return self.cached_fragment_score(language, key, job["text"], original_id, original["text"],
+            return self.cached_fragment_score(language, key, job["spoken_text"] or job["text"], original_id, original["text"],
                                               job["comparison_start"] or 0, index)
         finally:
             self.fragment_scoring.release()
@@ -664,10 +746,13 @@ class Studio:
             return {"cosine": None, "reason": "Нужно совпадение слов и около 1,5 с речи вокруг выбранного слова."}
         return score_windows(self.root, self.media / f"{key}.wav", self.media / f"{original_id}.wav", windows)
 
+    @mod_scope
     def retry_words(self, language, key, index, count, context="short"):
         """Queue independent takes of a contextual fragment using its parent's engine and references."""
         parent = self.synthesis_result(language, key)
-        text, trials = fragment_trials(parent["text"], index, count, context)
+        if parent["model"] == "external":
+            raise ValueError("Для внешнего голоса запустите новый дубль с тем же ID.")
+        text, trials = fragment_trials(parent["spoken_text"] or parent["text"], index, count, context)
         radius = fragment_radius(context)
         rows = self.references(language, json.loads(parent["refs"]))
         checkpoint = None
@@ -700,7 +785,8 @@ class Studio:
         offset = (parent["comparison_start"] or 0) + max(0, index - radius)
         return self.enqueue_synthesis(language, text, rows, parent["profile"], jobs, comparison_id,
                                       parent_id=key, comparison_start=offset if comparison_id else None,
-                                      retry_focus=min(index, radius), retry_stress=inherited_stress)
+                                      retry_focus=min(index, radius), retry_stress=inherited_stress,
+                                      prepared=parent["spoken_text"] is not None)
 
     def retry_accent_mode(self, language, parent):
         """Inherit saved accent policy, following legacy retry links within the same workspace."""
@@ -719,8 +805,25 @@ class Studio:
             parent = rows[0] if rows else None
         return None
 
+    def log_model_choice(self, run_id, model, mode):
+        """Attribute a take to its captured provider without crediting a bypassed MLX checkpoint."""
+        log = self.tracking.client.log_param
+        if mode in {"reference", "checkpoint"}:
+            snapshot = current_snapshot()
+            provider = snapshot.to_wire()["selections"].get("synthesis.tts")
+            if provider:
+                log(run_id, "tts_provider", provider)
+                variant_id = snapshot.selected_model("synthesis.tts")
+                if variant_id:
+                    log(run_id, "tts_checkpoint", variant_id)
+                if not builtin_provider(snapshot, "synthesis.tts", provider):
+                    return
+                model = provider.removeprefix("builtin.")
+        if model in MLX_VOICES:
+            log(run_id, "model_revision", VOICE_REVISIONS[model][1])
+
     def execute(self, key, model, language, rows, profile, mode, operation,
-                checkpoint_id=None, comparison_id=None, seed=None, variant=None, deadline=None, *, accent_mode=None):
+                checkpoint_id=None, comparison_id=None, seed=None, variant=None, deadline=None, *, accent_mode=None, aliases=None):
         """Run one queued operation, recording final status and MLflow metadata."""
         started = monotonic()
         run_id = None
@@ -730,8 +833,7 @@ class Studio:
                 self.tracking.client.log_param(run_id, "prosody_variant", variant)
                 self.tracking.client.log_param(run_id, "prosody_version", PROSODY_VERSION)
                 self.tracking.client.log_param(run_id, "revolver_version", REVOLVER_VERSION)
-            if model in MLX_VOICES:
-                self.tracking.client.log_param(run_id, "model_revision", VOICE_REVISIONS[model][1])
+            self.log_model_choice(run_id, model, mode)
             if seed is not None:
                 self.tracking.client.log_param(run_id, "seed", seed)
             if comparison_id:
@@ -747,7 +849,7 @@ class Studio:
                     if variant == "word-retry":
                         self.score_fragment(key, language, run_id)
                     else:
-                        self.score_comparison(key, language, comparison_id, run_id, deadline=deadline)
+                        self.score_comparison(key, language, comparison_id, run_id, deadline=deadline, aliases=aliases)
                 except Exception as exc:
                     print(f"Comparison score unavailable for {key}: {type(exc).__name__}", flush=True)
             self.tracking.finish(run_id, generated_in, duration)
@@ -767,7 +869,8 @@ class Studio:
 
     def score_fragment(self, key, language, run_id):
         """Log word errors and contextual speaker similarity for the requested word."""
-        job = self.rows("SELECT text, comparison_id, comparison_start, retry_focus FROM jobs WHERE id=?", (key,))[0]
+        job = self.rows("SELECT COALESCE(spoken_text,text) AS text, comparison_id, comparison_start, retry_focus "
+                        "FROM jobs WHERE id=?", (key,))[0]
         graph = self.cached_word_graph(language, key, job["text"])
         rate = graph["wordErrorRate"]
         if rate is not None:
@@ -784,11 +887,14 @@ class Studio:
                 self.write("UPDATE jobs SET speaker_cosine=?, speaker_encoder=? WHERE id=?",
                            (score["cosine"], encoder, key))
 
-    def score_comparison(self, key, language, comparison_id, run_id, *, deadline=None):
+    def score_comparison(self, key, language, comparison_id, run_id, *, deadline=None, aliases=None):
         """Store optional word and speaker scores for an already generated WAV."""
-        text = self.rows("SELECT text FROM jobs WHERE id=?", (key,))[0]["text"]
+        text = self.rows("SELECT COALESCE(spoken_text,text) AS text FROM jobs WHERE id=?", (key,))[0]["text"]
+        options = {"deadline": deadline} if deadline else {}
+        if aliases:
+            options["aliases"] = aliases
         metrics = measure(self.root, language, text, self.media / f"{comparison_id}.wav",
-                          self.media / f"{key}.wav", **({"deadline": deadline} if deadline else {}))
+                          self.media / f"{key}.wav", **options)
         encoder = "eres2net" if "eres2net_encoder_cosine" in metrics else "xtts"
         cosine = metrics.get(f"{encoder}_encoder_cosine")
         self.write("UPDATE jobs SET word_error_rate=?, speaker_cosine=?, speaker_encoder=? WHERE id=?",
@@ -803,7 +909,7 @@ class Studio:
 
     @capture_synthesis
     def run_synthesis(self, key, model, language, rows, profile, checkpoint, comparison_id,
-                      seed, variant, phrases, *, deadline=None):
+                      seed, variant, phrases, *, deadline=None, external=None, prepared=False, aliases=None):
         """Render a baseline or bounded prosody variant and publish a validated WAV."""
         refs = [{"path": str(self.media / f"{row['id']}.wav"), "text": row["text"]}
                 for row in (rows[:1] if model in SINGLE_REFERENCE_ENGINES else rows[:5])]
@@ -811,7 +917,18 @@ class Studio:
         def render(text, path, take_seed):
             """Run one normalized take using the requested engine and reference."""
             raw = path.with_name(f"raw-{path.name}")
+            if model == "external":
+                if not external or not self.external_enabled():
+                    raise ValueError("Проверьте настройки внешнего синтеза.")
+                spoken = normalize_russian_numbers(text) if language == "ru" and not prepared else text
+                try:
+                    external_tts.synthesize(spoken, raw, language=language, seed=take_seed, **external)
+                except external_tts.ExternalTTSError as exc:
+                    raise ValueError(str(exc)) from exc
+                normalize(raw, path, deadline=deadline)
+                return
             generate(model, {"output": str(raw), "text": text, "language": language,
+                             **({"verbatimText": True} if prepared else {}),
                              "references": refs, "seed": take_seed,
                              "checkpoint": checkpoint["path"] if checkpoint else "",
                              "config": checkpoint["config"] if checkpoint else "",
@@ -826,7 +943,8 @@ class Studio:
 
         def recognize_candidate(path):
             """Check the generated wording without adding a corpus recording."""
-            return transcribe(self.root, language, path.read_bytes(), deadline=deadline)
+            transcript = transcribe(self.root, language, path.read_bytes(), deadline=deadline)
+            return aliases.recognized(transcript) if aliases else transcript
 
         def operation():
             """Render segments, assemble with explicit rests, and validate the result."""
@@ -848,27 +966,30 @@ class Studio:
                 if len(parts) == 1:
                     output = parts[0][0]
                 else:
-                    self.join_prosody_parts(parts, work / "combined.wav")
+                    join = join_phrases if model == "external" else self.join_prosody_parts
+                    join(parts, work / "combined.wav")
                     normalize(work / "combined.wav", output, deadline=deadline)
+                if model == "external":
+                    report = prepare_take(output)
+                    if report["after"]["durationMs"] < 350:
+                        raise ValueError("После обработки осталось меньше 0,35 с звука.")
+                    self.write("UPDATE jobs SET external_quality=? WHERE id=?", (json.dumps(report), key))
                 with wave.open(str(output)) as audio:
                     seconds = audio.getnframes() / audio.getframerate()
                 publish_file(output, self.media / f"{key}.wav")
                 return seconds
 
         mode = "checkpoint" if checkpoint else "reference"
+        if model == "external":
+            mode = "external"
         self.execute(key, model, language, refs, profile, mode, operation,
                      checkpoint["id"] if checkpoint else None, comparison_id, seed, variant, deadline=deadline,
-                     accent_mode=checkpoint.get("accent_mode") if checkpoint else None)
+                     accent_mode=checkpoint.get("accent_mode") if checkpoint else None, aliases=aliases)
 
     @staticmethod
     def join_prosody_parts(parts, output):
-        """Join normalized PCM and place fixed silence between complete sentences."""
-        with wave.open(str(output), "wb") as writer:
-            writer.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
-            for part, pause_ms in parts:
-                with wave.open(str(part)) as audio:
-                    writer.writeframesraw(audio.readframes(audio.getnframes()))
-                writer.writeframesraw(bytes(48 * pause_ms))
+        """Soften discontinuities while preserving built-in sentence timing."""
+        join_phrases(parts, output, preserve_padding=True)
 
     def rate(self, language, key, score):
         """Persist a 1–5 listening score and send it to the related MLflow run."""

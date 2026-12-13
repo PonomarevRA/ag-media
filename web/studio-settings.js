@@ -11,7 +11,7 @@ const dateFormat = new Intl.DateTimeFormat(uiLocale, {dateStyle: "medium", timeS
 export function mountStudioSettings(find, request, view) {
   const pipeline = mountStudioPipeline(find, request);
   const mods = mountStudioMods(find, request, () => pipeline.catalogChanged());
-  const installers = mountModelInstall(find, request, () => mods.open());
+  const installers = mountModelInstall(find, request, () => mods.open({force: true}));
   const language = find("settings-material-language");
   const status = find("settings-material-status");
   const list = find("settings-material-list");

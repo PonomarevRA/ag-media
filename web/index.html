@@ -677,12 +677,17 @@
             <input id="media-dub-expand-initialisms" type="checkbox">
             Раскрывать технические сокращения
           </label>
+          <label class="inline-check" id="media-dub-dictionary-field" hidden>
+            <input id="media-dub-dictionary" type="checkbox" autocomplete="off" aria-describedby="media-dub-dictionary-help">
+            Словарь языка дубляжа
+          </label>
           <label class="inline-check">
             <input id="media-dub-local-prosody" type="checkbox">
             Перенос акцентов по словам
           </label>
         </div>
         <p id="media-dub-pronunciation-help" class="muted">Экспериментальный режим уменьшает влияние исходного произношения. Выбранные профили акцента сохраняют режим произношения образца.</p>
+        <p id="media-dub-dictionary-help" class="muted" hidden>Текст в поле «Как произнести» имеет приоритет над словарём.</p>
         <p id="media-dub-translation-status" class="muted" aria-live="polite" hidden></p>
         <div id="media-dub-profiles" class="actions" aria-label="Голоса для дубляжа" data-ag-width="fill" hidden></div>
         <ol id="media-dub-cues" class="media-dub-cues"></ol>
@@ -881,57 +886,147 @@
     </section>
     <div class="voice-workspace" data-voice-workspace="synthesis" data-ag-width="fill" hidden>
     <section class="panel compare" data-ag-width="fill" aria-labelledby="compare-title">
-      <h2 id="compare-title" class="studio-panel-title" tabindex="-1">Синтез дублей</h2>
-      <div class="voice-synthesis-fields" data-ag-width="fill">
-        <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
-          <label for="synthesis-voice-profile">Голос для синтеза</label>
-          <select id="synthesis-voice-profile" aria-describedby="synthesis-voice-summary" disabled></select>
-          <p id="synthesis-voice-summary" class="muted"></p>
-        </div>
-        <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
-          <label for="test-text">Текст для синтеза</label>
-          <textarea id="test-text" rows="2" maxlength="500"></textarea>
-        </div>
+      <div class="voice-workspace-heading">
+        <h2 id="compare-title" class="studio-panel-title" tabindex="-1">Синтез дублей</h2>
+        <a id="synthesis-catalog" class="voice-action-link" href="/settings#catalog-title" data-studio-link>Каталог моделей</a>
       </div>
-      <div class="synthesis-actions" data-ag-width="fill">
-        <button id="synthesize" class="primary" aria-describedby="synthesis-hint" disabled>Сгенерировать дубли</button>
-        <p id="synthesis-hint" class="muted"></p>
-        <a id="synthesis-profile-link" class="voice-action-link" href="/#samples-title" data-studio-link hidden>К профилю</a>
-      </div>
-      <details id="voice-model-options" class="voice-options">
-        <summary>Модели и исходная запись</summary>
-        <div id="engines" class="engines" role="group" aria-label="Модели для синтеза"></div>
-        <div class="comparison-choices" data-ag-width="fill">
-          <div class="comparison-source" data-ag-width="content" data-ag-width-min-em="6">
-            <span id="comparison-source">Свободный текст</span>
-            <a class="history-jump" href="/history">Выбрать исходник</a>
-            <button id="clear-source" class="studio-icon studio-quiet-action" type="button" data-icon="close" data-hint aria-label="Сбросить исходник" hidden></button>
-          </div>
-          <label class="select-field" for="repeats">Дублей на модель
-            <select id="repeats" disabled><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+      <div class="synthesis-grid" data-ag-width="fill">
+        <div id="synthesis-setup" data-ag-width="content" data-ag-width-min-em="7">
+          <label class="voice-field" for="external-tts-mode">Источник голоса
+            <select id="external-tts-mode" aria-describedby="synthesis-mode-info" autocomplete="off">
+              <option value="local">Профиль</option>
+              <option value="external">Сервис</option>
+              <option value="mixed">Оба</option>
+            </select>
+            <span class="muted" id="synthesis-mode-info"></span>
           </label>
-          <button id="held-out" type="button">Следующая тестовая фраза</button>
+          <div class="voice-field" id="synthesis-local-profile" data-ag-width="content" data-ag-width-min-em="7">
+            <label for="synthesis-voice-profile">Голос для синтеза</label>
+            <select id="synthesis-voice-profile" aria-describedby="synthesis-voice-summary" disabled></select>
+            <button type="button" class="voice-sample-button" id="synthesis-listen" hidden>Прослушать образец</button>
+            <audio id="synthesis-sample" preload="none" hidden></audio>
+            <p id="synthesis-voice-summary" class="muted"></p>
+          </div>
+          <div id="synthesis-local-models" data-ag-width="fill">
+            <div class="voice-workspace-heading">
+              <h3 id="synthesis-model-title">Модель синтеза</h3>
+              <label class="inline-check"><input id="synthesis-compare" type="checkbox" autocomplete="off"> Сравнить модели</label>
+            </div>
+            <div id="engines" class="engines" role="group" aria-labelledby="synthesis-model-title" data-ag-width="fill"></div>
+            <a id="synthesis-install" class="voice-action-link" href="/settings#model-install-title" data-studio-link hidden>Открыть установку моделей</a>
+          </div>
+          <details class="voice-options" id="external-tts-options">
+            <summary>VoiceStudio и другие сервисы <span class="ready" id="external-tts-active" hidden>· включён</span></summary>
+            <p class="muted" id="external-tts-unavailable" hidden>Внешний синтез недоступен в текущем режиме.</p>
+            <div id="external-tts-settings" data-ag-width="fill" hidden>
+              <div class="record-actions" data-ag-width="fill">
+                <button type="button" id="external-tts-discover">Загрузить модели и голоса</button>
+              </div>
+              <p class="muted">Сервис получит текст и настройки голоса. Записи профиля останутся в AG Media.</p>
+              <p class="muted" id="external-tts-status" role="status"></p>
+              <div class="voice-synthesis-fields" data-ag-width="fill">
+                <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
+                  <label id="external-tts-model-choice-wrap" hidden>Модель сервиса
+                    <select id="external-tts-model-choice"></select>
+                  </label>
+                  <label for="external-tts-model">ID модели</label>
+                  <input id="external-tts-model" type="text" value="tts-1" maxlength="128" list="external-tts-models" spellcheck="false" autocomplete="off" aria-describedby="external-tts-model-hint">
+                  <datalist id="external-tts-models"></datalist>
+                  <span class="muted" id="external-tts-model-hint" hidden></span>
+                </div>
+                <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
+                  <label id="external-tts-voice-choice-wrap" hidden>Голос сервиса
+                    <select id="external-tts-voice-choice"></select>
+                  </label>
+                  <label for="external-tts-voice">ID голоса</label>
+                  <input id="external-tts-voice" type="text" value="alloy" maxlength="128" list="external-tts-voices" spellcheck="false" autocomplete="off" aria-describedby="external-tts-voice-hint">
+                  <datalist id="external-tts-voices"></datalist>
+                  <span class="muted" id="external-tts-voice-hint" hidden></span>
+                </div>
+                <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
+                  <label for="external-tts-speed">Темп (×)</label>
+                  <input id="external-tts-speed" type="number" inputmode="decimal" min="0.25" max="4" step="any" value="1" autocomplete="off">
+                </div>
+                <div class="voice-field" data-ag-width="content" data-ag-width-min-em="7">
+                  <label for="external-tts-instructions">Инструкции для голоса (необязательно)</label>
+                  <input id="external-tts-instructions" type="text" maxlength="500" autocomplete="off" aria-describedby="external-tts-instruction-hint">
+                  <span class="muted" id="external-tts-instruction-hint" hidden></span>
+                </div>
+              </div>
+            </div>
+            <details class="voice-options">
+              <summary>Как подключить сервис</summary>
+              <p class="muted">Запусти VoiceStudio и выбери модель и голос. Для другого сервиса задай адрес и перезапусти Studio.</p>
+              <code>AG_MEDIA_TTS_BASE_URL=http://127.0.0.1:3900/v1</code>
+              <p class="muted">Ключ при необходимости задаётся через AG_MEDIA_TTS_API_KEY.</p>
+            </details>
+          </details>
         </div>
-        <p id="comparison-help" class="muted" hidden>Whisper считает ошибки слов. Энкодер сравнивает голос по косинусной близости от −1 до +1, без калибровки. Оцени сходство также на слух и проверь новую фразу.</p>
-      </details>
-      <details class="prosody-panel voice-options">
-        <summary>Проверка произношения</summary>
-        <div class="actions">
-          <button id="review-prosody" type="button">Проверить текст</button>
-          <label class="inline-check"><input id="try-stress" type="checkbox"> Дубль с ударениями · F5</label>
-          <label class="inline-check"><input id="try-pauses" type="checkbox"> Дубль с паузами между фразами</label>
-          <label class="inline-check"><input id="try-voice-sequence" type="checkbox" aria-describedby="voice-sequence-help"> Подобрать и сгладить фразы · Qwen</label>
+        <div class="synthesis-script" data-ag-width="content" data-ag-width-min-em="7">
+          <div class="voice-field" data-ag-width="fill">
+            <div class="voice-workspace-heading">
+              <label for="test-text">Текст для синтеза</label>
+              <span class="muted"><span id="synthesis-language"></span> · <span id="synthesis-count">0 / 500</span></span>
+            </div>
+            <textarea id="test-text" rows="5" maxlength="500" aria-describedby="synthesis-count"></textarea>
+          </div>
+          <div class="synthesis-actions" data-ag-width="fill">
+            <button id="synthesize" class="primary" aria-describedby="synthesis-hint" disabled>Сгенерировать дубли</button>
+            <button id="synthesis-preview" type="button" aria-describedby="synthesis-probe-text synthesis-hint" disabled>Озвучить начало</button>
+            <a id="synthesis-profile-link" class="voice-action-link" href="/#samples-title" data-studio-link hidden>К профилю</a>
+          </div>
+          <p id="synthesis-hint" class="muted" role="status"></p>
+          <p id="synthesis-probe-text" class="muted" hidden></p>
+          <details id="voice-model-options" class="voice-options">
+            <summary>Исходная запись и повторы</summary>
+            <div class="comparison-choices" data-ag-width="fill">
+              <div class="comparison-source" data-ag-width="content" data-ag-width-min-em="6">
+                <span id="comparison-source">Свободный текст</span>
+                <a class="history-jump" href="/history">Выбрать исходник</a>
+                <button id="clear-source" class="studio-icon studio-quiet-action" type="button" data-icon="close" data-hint aria-label="Сбросить исходник" hidden></button>
+              </div>
+              <label class="select-field" for="repeats">Дублей на модель
+                <select id="repeats" disabled><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select>
+              </label>
+              <button id="held-out" type="button">Следующая тестовая фраза</button>
+            </div>
+            <p id="comparison-help" class="muted" hidden>Whisper считает ошибки слов. Энкодер сравнивает голос по косинусной близости от −1 до +1, без калибровки. Оцени сходство также на слух и проверь новую фразу.</p>
+          </details>
+          <details class="voice-options" id="pronunciation-options">
+            <summary>Словарь произношения <span class="ready" id="pronunciation-active" hidden>· включён</span></summary>
+            <div class="voice-field" data-ag-width="fill">
+              <label for="pronunciation-rules">До 50 замен, по одной в строке</label>
+              <textarea id="pronunciation-rules" rows="3" placeholder="API = эй пи ай" autocomplete="off" spellcheck="false" aria-describedby="pronunciation-help pronunciation-status" disabled></textarea>
+              <span class="muted" id="pronunciation-help">Словарь сохраняется в этом браузере для выбранного языка. Исходный текст остаётся в дубле.</span>
+              <span class="muted" id="pronunciation-storage" hidden>Сохранение в браузере недоступно. Правила действуют до перезагрузки.</span>
+            </div>
+            <div class="record-actions" data-ag-width="fill">
+              <label class="inline-check"><input id="pronunciation-enabled" type="checkbox" autocomplete="off" disabled> Применять в этом сеансе</label>
+              <button type="button" id="pronunciation-preview" disabled>Показать текст для озвучки</button>
+            </div>
+            <p id="pronunciation-status" class="muted" role="status"></p>
+            <p id="pronunciation-output" hidden></p>
+          </details>
+          <details class="prosody-panel voice-options">
+            <summary>Проверка произношения</summary>
+            <div class="actions">
+              <button id="review-prosody" type="button">Проверить текст</button>
+              <label class="inline-check"><input id="try-stress" type="checkbox"> Дубль с ударениями · F5</label>
+              <label class="inline-check"><input id="try-pauses" type="checkbox"> Дубль с паузами между фразами</label>
+              <label class="inline-check"><input id="try-voice-sequence" type="checkbox" aria-describedby="voice-sequence-help"> Подобрать и сгладить фразы · Qwen</label>
+            </div>
+            <p id="voice-sequence-help" class="muted">Для текста из двух–четырёх предложений. На каждое предложение — два дубля с проверкой слов Whisper.</p>
+            <label class="select-field" for="try-tone">Подача в отдельном дубле
+              <select id="try-tone"><option value="">Как в тексте</option><option value="question">Вопрос</option>
+                <option value="exclamation">Восклицание</option></select>
+            </label>
+            <p class="muted">Экспериментальные дубли добавляются к базовым. Подача проверяется через знаки в конце фразы.</p>
+            <p id="prosody-marks"></p>
+            <p id="prosody-shadow" class="muted" hidden></p>
+            <p id="prosody-notes" class="muted" role="status"></p>
+          </details>
         </div>
-        <p id="voice-sequence-help" class="muted">Для текста из двух–четырёх предложений. На каждое предложение — два дубля с проверкой слов Whisper.</p>
-        <label class="select-field" for="try-tone">Подача в отдельном дубле
-          <select id="try-tone"><option value="">Как в тексте</option><option value="question">Вопрос</option>
-            <option value="exclamation">Восклицание</option></select>
-        </label>
-        <p class="muted">Экспериментальные дубли добавляются к базовым. Подача проверяется через знаки в конце фразы.</p>
-        <p id="prosody-marks"></p>
-        <p id="prosody-shadow" class="muted" hidden></p>
-        <p id="prosody-notes" class="muted" role="status"></p>
-      </details>
+      </div>
       <a id="stress-jump" class="voice-action-link" href="/#stress-title" data-studio-link hidden>Ударение «у лапши́»</a>
     </section>
     <section class="panel" id="prosody-pilot" aria-labelledby="prosody-pilot-title" hidden>
@@ -1207,17 +1302,57 @@
       <section id="settings-mods" class="panel settings-mods" aria-labelledby="mods-title" data-ag-width="fill">
         <div class="settings-mods-heading" data-ag-width="fill">
           <h2 id="mods-title">Моды и модели</h2>
+          <a id="synthesis-return" class="voice-action-link" href="/#compare-title" data-studio-link hidden>Вернуться к синтезу</a>
           <button id="mods-rescan" data-mods-focus="catalog:rescan" class="studio-icon studio-quiet-action" type="button" data-icon="refresh" data-hint aria-label="Обновить каталог"></button>
         </div>
         <p class="muted" data-ag-width="content" data-ag-width-min-em="7">Встроенные и пользовательские обработчики. Выбор моделей и параметры фиксируются при запуске анализа; текущая обработка продолжится с прежними настройками.</p>
         <p class="muted">Моды запускаются по потребности выбранных этапов. «Включён» разрешает использование; статус ресурсов показывается в карточке.</p>
         <p id="mods-status" role="status" aria-live="polite"></p>
-        <section class="studio-model-install" aria-labelledby="model-install-title" data-ag-width="fill">
-          <h3 id="model-install-title">Установка моделей</h3>
-          <p class="muted">Выберите нужную функцию. Студия скачает модели в локальное хранилище.</p>
-          <p id="model-install-status" role="status"></p>
-          <ul id="model-install-list" role="list" class="studio-model-install-list" data-ag-width="fill"></ul>
+        <section class="studio-catalog" aria-labelledby="catalog-title" data-ag-width="fill">
+          <h3 id="catalog-title" tabindex="-1">Модели по задачам</h3>
+          <form id="catalog-filters" class="catalog-fields" data-ag-width="fill">
+            <label>Задача<select name="task"><option value="">Все задачи</option></select></label>
+            <label>Код языка<input name="language" maxlength="24" placeholder="ru" autocomplete="off"></label>
+            <label>Бюджет для весов, МиБ<input name="memoryMiB" type="number" step="1" min="1" placeholder="Авто"></label>
+            <button type="submit">Подобрать</button>
+          </form>
+          <p id="catalog-status" role="status"></p>
+          <div id="catalog-groups" data-ag-width="fill"></div>
+          <details class="studio-mod-authoring">
+            <summary>Добавить свою модель</summary>
+            <p class="muted">Файл до 4 ГиБ будет скопирован в новый мод. Проверь совместимость с загрузчиком и включи мод вручную.</p>
+            <form id="catalog-import" class="catalog-fields" data-ag-width="fill">
+              <label>Источник<select name="source"><option value="local">Локальный файл</option><option value="hf">Hugging Face</option></select></label>
+              <label>ID нового мода<input name="id" required maxlength="96" placeholder="my.model" spellcheck="false"></label>
+              <label>Загрузчик<select name="capability" required>
+                <option value="speech.asr">Whisper · GGML .bin</option>
+                <option value="speech.embedding-resource">Speaker embedding · ONNX</option>
+                <option value="vision.objects">NanoDet · ONNX</option>
+                <option value="vision.faces">YuNet · ONNX</option>
+                <option value="vision.face-embedding">SFace · ONNX</option>
+                <option value="vision.expressions">Facial Expression · ONNX</option>
+                <option value="vision.depth">Depth Anything · ONNX</option>
+              </select></label>
+              <label class="catalog-wide">Путь к файлу<input name="path" required placeholder="~/Models/ggml-base.bin" spellcheck="false"></label>
+              <label hidden>Репозиторий<input name="repo" placeholder="owner/model" disabled></label>
+              <label hidden>Ревизия<input name="revision" value="main" disabled></label>
+              <label hidden>Файл в репозитории<input name="filename" placeholder="models/ggml-base.bin" disabled></label>
+              <label class="catalog-wide">SHA-256<input name="sha256" pattern="[0-9a-fA-F]{64}" spellcheck="false" aria-describedby="catalog-digest"></label>
+              <small id="catalog-digest" class="catalog-wide muted">Для Hugging Face обязателен SHA-256 из доверенного источника.</small>
+              <button type="submit" data-mods-focus="import:create">Импортировать</button>
+            </form>
+            <p id="catalog-import-status" role="status"></p>
+          </details>
         </section>
+        <details class="studio-mod-authoring">
+          <summary>Установка моделей</summary>
+          <section class="studio-model-install" aria-labelledby="model-install-title" data-ag-width="fill">
+            <h3 id="model-install-title" tabindex="-1">Встроенные пакеты</h3>
+            <p class="muted">Выберите нужную функцию. Студия скачает модели в локальное хранилище.</p>
+            <p id="model-install-status" role="status"></p>
+            <ul id="model-install-list" role="list" class="studio-model-install-list" data-ag-width="fill"></ul>
+          </section>
+        </details>
         <details class="studio-mod-provider-disclosure" data-ag-width="fill">
           <summary>Выбор обработчиков</summary>
           <div id="mods-providers" class="studio-mod-providers" data-ag-form-row="auto" data-ag-width="fill"></div>
@@ -1245,6 +1380,7 @@
               <select id="mods-template-kind" data-mods-focus="template:kind">
                 <option value="word-count">Дополнительный этап: статистика слов</option>
                 <option value="asr-seconds">ASR: секунды модели → миллисекунды студии</option>
+                <option value="whisper-local">Whisper · локальные модели GGML</option>
               </select>
             </div>
             <div data-ag-form-field data-ag-width="fill">

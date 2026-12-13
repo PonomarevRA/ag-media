@@ -1,0 +1,27 @@
+{
+  "apiVersion": 1,
+  "id": "whisper-local",
+  "name": "Whisper local checkpoints",
+  "version": "1.0.0",
+  "description": "Use an existing multilingual whisper.cpp model from Models/whisper. Edit the checkpoint enum to add your own GGML filenames. Missing files fail at run time.",
+  "capabilities": [{
+    "id": "speech.asr",
+    "entrypoint": "model.py:run",
+    "modelSetting": "checkpoint",
+    "contract": {"id": "studio.asr", "version": 1}
+  }],
+  "settingsSchema": {
+    "type": "object",
+    "properties": {
+      "checkpoint": {
+        "title": "Whisper",
+        "type": "string",
+        "enum": ["ggml-base-q5_1.bin", "ggml-base.bin", "ggml-small-q5_1.bin"],
+        "enumLabels": ["Base Q5", "Base", "Small Q5"]
+      }
+    }
+  },
+  "settings": {"checkpoint": "ggml-base.bin"},
+  "license": "MIT (adapter)",
+  "provenance": {"source": "AG Media Studio example. Existing user-supplied whisper.cpp runtime and weights."}
+}

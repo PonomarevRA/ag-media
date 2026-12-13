@@ -68,8 +68,8 @@ export function mountModelInstall(find, request, onComplete) {
   }
 
   /** Render exact byte progress when available and indeterminate runtime installation. */
-  function render(report) {
-    const completed = active && !report.active;
+  function render(report, previous = active) {
+    const completed = report.active ? null : previous;
     active = report.active;
     for (const item of report.items) {
       const row = rows.get(item.id);
@@ -107,6 +107,7 @@ export function mountModelInstall(find, request, onComplete) {
     }
   }
 
+  /** A fast install may already be complete before the first status response. */
   async function start(id) {
     if (active || pending) return;
     pending = true;
@@ -116,7 +117,7 @@ export function mountModelInstall(find, request, onComplete) {
     try {
       const report = await request("model-install", {id});
       pending = false;
-      render(report);
+      render(report, id);
     } catch (error) {
       pending = false;
       await refresh();

@@ -126,6 +126,30 @@ def validate_value(value, schema, path="value"):
             raise ModError(f"{path} is outside numeric limits")
 
 
+def validate_bindings(manifest):
+    """Bind each opt-in model picker to a separate, bounded string enum with a saved default."""
+    bound = set()
+    properties = manifest["settingsSchema"].get("properties", {})
+    for declaration in manifest["capabilities"]:
+        if "modelSetting" not in declaration:
+            continue
+        key = declaration["modelSetting"]
+        if (declaration["kind"] != "provider" or not isinstance(key, str)
+                or key not in properties or key in bound or key not in manifest["settings"]):
+            raise ModError("modelSetting needs a distinct provider setting with a default")
+        bound.add(key)
+        schema = properties[key]
+        choices = schema.get("enum", [])
+        if schema["type"] != "string" or not 1 <= len(choices) <= 64:
+            raise ModError("modelSetting requires a string enum with 1 to 64 models")
+        seen = set()
+        for value in choices:
+            if not isinstance(value, str) or not 1 <= len(value) <= 160 or value != value.strip() or value in seen:
+                raise ModError("Model IDs must be unique nonblank strings up to 160 characters")
+            validate_value(value, schema, "modelId")
+            seen.add(value)
+
+
 def manifest(value, *, builtin=False):
     """Normalize a v1 manifest; executable declarations remain strings and are never imported."""
     allowed = {"apiVersion", "id", "name", "version", "description", "capabilities", "requires",
@@ -149,7 +173,7 @@ def manifest(value, *, builtin=False):
         raise ModError("Declare between 1 and 32 capabilities")
     seen = set()
     for capability in capabilities:
-        if not isinstance(capability, dict) or set(capability) - {"id", "kind", "entrypoint", "inputSchema", "outputSchema", "rawOutputSchema", "contract", "inputContract", "prepare_input", "convert_output", "default", "description"}:
+        if not isinstance(capability, dict) or set(capability) - {"id", "kind", "entrypoint", "inputSchema", "outputSchema", "rawOutputSchema", "contract", "inputContract", "prepare_input", "convert_output", "default", "description", "modelSetting"}:
             raise ModError("Invalid capability declaration")
         cap_id = identifier(capability.get("id"), "capability id")
         if cap_id in seen:
@@ -186,6 +210,7 @@ def manifest(value, *, builtin=False):
     if settings_schema["type"] != "object":
         raise ModError("Settings schema must describe an object")
     validate_value(result.setdefault("settings", {}), settings_schema, "settings defaults")
+    validate_bindings(result)
     requirements = result.setdefault("requirements", {})
     if not isinstance(requirements, dict) or set(requirements) - {"python", "packages", "files", "platforms"}:
         raise ModError("Invalid requirements declaration")

@@ -20,6 +20,7 @@ from voice_studio.core.analysis_stages import ignore_progress, serialized_progre
 from voice_studio.core.analysis_runs import AnalysisRuns
 from voice_studio.core.analysis_cancel import AnalysisCancelled, analysis_cancellation, check_cancelled
 from voice_studio.synthesis.engines import MAX_AUDIO, ROOT
+from voice_studio.synthesis.pronunciation import preview as preview_pronunciation
 from voice_studio.prosody.reference_take_matching import transcribe_reference_window
 from voice_studio.audio.audio_processing import process_wave
 from voice_studio.speech.asr_context_graph import VERSION as ASR_CONTEXT_VERSION, corrections
@@ -164,6 +165,8 @@ class Handler(LoopbackRequestHandler):
                 self.reply(200, mod_operation("pipeline"))
             elif url.path == "/api/mods/contracts":
                 self.reply(200, mod_operation("contracts"))
+            elif url.path == "/api/mods/models":
+                self.reply(200, mod_operation("models"))
             elif url.path == "/api/mods":
                 self.reply(200, mod_operation("list"))
             elif url.path == "/api/storage":
@@ -219,12 +222,14 @@ class Handler(LoopbackRequestHandler):
                 query = parse_qs(url.query, keep_blank_values=True)
                 key = query.get("id", [None])[0]
                 jobs = self.server.studio.rows(
-                    "SELECT id, model, status, seconds, error, word_error_rate, speaker_cosine, speaker_encoder, delivery_comparison, voice_sequence FROM jobs "
+                    "SELECT id, model, status, seconds, error, word_error_rate, speaker_cosine, speaker_encoder, "
+                    "delivery_comparison, voice_sequence, external_tts, external_quality, spoken_text AS spokenText FROM jobs "
                     "WHERE id=? AND language=? AND demo=? AND kind='synthesis'",
                     (key, self.language(query), int(self.server.studio.demo)))
                 if jobs:
                     from voice_studio.builtin_mods.synthesis import synthesis_provenance
                     job = jobs[0]
+                    self.server.studio.unpack_external_job(job)
                     job["deliveryComparison"] = json.loads(job.pop("delivery_comparison") or "null")
                     job["voiceSequence"] = json.loads(job.pop("voice_sequence") or "null")
                     self.reply(200, {**job, **synthesis_provenance(self.server.studio.media, key)})
@@ -707,6 +712,10 @@ class Handler(LoopbackRequestHandler):
                                                  audio_classifier=data.get("audio_classifier", "auto")))
             elif url.path == "/api/compare-lapshi":
                 self.reply(202, {"ids": studio.compare_lapshi(language, data)})
+            elif url.path == "/api/pronunciation-preview":
+                self.reply(200, preview_pronunciation(data.get("text"), language, data.get("pronunciation", [])))
+            elif url.path == "/api/external-tts-catalog":
+                self.reply(200, studio.external_catalog())
             elif url.path == "/api/synthesize":
                 self.reply(202, {"ids": studio.synthesize(language, data)})
             elif url.path == "/api/voice-sources":

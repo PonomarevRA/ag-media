@@ -7,6 +7,9 @@ CONTENT_SECURITY_POLICY = "default-src 'self'; media-src 'self' blob:; img-src '
 WIKI_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY.replace("frame-ancestors 'none'", "frame-ancestors 'self'") + "; script-src 'none'; form-action 'none'; frame-src 'none'"
 
 STATIC = {
+    "/pronunciation.js": ("pronunciation.js", "text/javascript; charset=utf-8"),
+    "/external-tts.js": ("external-tts.js", "text/javascript; charset=utf-8"),
+    "/synthesis-setup.js": ("synthesis-setup.js", "text/javascript; charset=utf-8"),
     "/ui-measurements.js": ("ui-measurements.js", "text/javascript; charset=utf-8"),
     "/ui-measurement-geometry.js": ("ui-measurement-geometry.js", "text/javascript; charset=utf-8"),
     "/tool-names.js": ("tool-names.js", "text/javascript; charset=utf-8"),
@@ -27,6 +30,7 @@ STATIC = {
     "/studio-mod-fields.js": ("studio-mod-fields.js", "text/javascript; charset=utf-8"),
     "/studio-model-install.js": ("studio-model-install.js", "text/javascript; charset=utf-8"),
     "/studio-mods.js": ("studio-mods.js", "text/javascript; charset=utf-8"),
+    "/studio-model-catalog.js": ("studio-model-catalog.js", "text/javascript; charset=utf-8"),
     "/dialogue-audit.js": ("dialogue-audit.js", "text/javascript; charset=utf-8"),
     "/browser-ml.js": ("browser-ml.js", "text/javascript; charset=utf-8"),
     "/browser-ml-worker.js": ("browser-ml-worker.js", "text/javascript; charset=utf-8"),

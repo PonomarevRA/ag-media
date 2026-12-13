@@ -157,7 +157,7 @@ export function openMorphemeGraph(job, request, approve, refresh, restoreFocus, 
     }
     renderWordProsody(details, row, measuredPauses);
     controls.hidden = false;
-    find(".graph-repeat").hidden = row?.index == null;
+    find(".graph-repeat").hidden = row?.index == null || job.model === "external";
     find(".graph-time-hint").textContent = row
       ? uiText("Время от Whisper приблизительное. Прослушай и уточни границы.")
       : uiText("Отметь начало и конец удачного фрагмента.");

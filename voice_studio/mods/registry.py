@@ -10,8 +10,9 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from .discovery import MAX_PACKAGES, Package, builtin_package, read_package, unmet_requirements
+from .discovery import MAX_PACKAGES, DistributionIndex, Package, builtin_package, read_package, unmet_requirements
 from .errors import ModError
+from .model_options import model_choices
 from .schema import identifier, json_bytes, validate_value
 from .snapshot import ExecutionSnapshot
 from .state import StateStore
@@ -19,6 +20,25 @@ from .state import StateStore
 NOTICE = ("Executable mods are trusted local Python running with your user permissions, including "
           "filesystem and network access. Worker limits are not an OS sandbox. No dependencies or "
           "model weights are installed automatically.")
+
+
+def _provider_metadata(package, capability):
+    """Keep only inventory fields, excluding executable schemas and other capabilities."""
+    manifest = package.manifest
+    declarations = []
+    for item in manifest["capabilities"]:
+        if item["kind"] == "provider" and capability in (None, item["id"]):
+            declarations.append({"id": item["id"], "kind": item["kind"]})
+    if not declarations:
+        return None
+    metadata = {"name": manifest["name"], "capabilities": declarations}
+    if package.origin == "builtin":
+        metadata["availability"] = deepcopy(manifest.get("availability", {}))
+    else:
+        # Imported checkpoints require the private file declaration and provenance.
+        metadata["requirements"] = deepcopy(manifest["requirements"])
+        metadata["provenance"] = deepcopy(manifest.get("provenance"))
+    return metadata
 
 
 class ModRegistry:
@@ -81,6 +101,7 @@ class ModRegistry:
         """Compute activation, settings, prerequisites and dependencies without code execution."""
         packages, errors, truncated = self._discover()
         records = {}
+        distributions = DistributionIndex()
         for mod_id, package in packages.items():
             pinned = state["enabled"].get(mod_id)
             if package.origin == "builtin":
@@ -93,7 +114,7 @@ class ModRegistry:
             settings = deepcopy(package.manifest["settings"])
             settings.update(deepcopy(state["settings"].get(mod_id, {})))
             record = {"package": package, "enabled": enabled, "status": status, "settings": settings,
-                      "requirementsMissing": unmet_requirements(package)}
+                      "requirementsMissing": unmet_requirements(package, distributions)}
             try:
                 validate_value(settings, package.manifest["settingsSchema"], "settings")
             except ModError as error:
@@ -143,15 +164,36 @@ class ModRegistry:
         return cycles
 
     def catalog(self):
-        """Return safe metadata and effective settings, never importing or executing package code."""
+        """Return independent metadata and settings for all mods without executing code."""
+        return self._catalog(models_only=False, capability=None)
+
+    def model_view(self, capability=None):
+        """Project the fields needed by model inventory after resolving all dependencies."""
+        if capability is not None:
+            identifier(capability, "capability")
+        return self._catalog(models_only=True, capability=capability)
+
+    def _catalog(self, *, models_only, capability):
+        """Read one revision, skipping unrelated schemas and artifact probes for model queries."""
         state = self.store.read()
         records, errors, truncated = self._records(state)
         rows = []
         for mod_id, record in sorted(records.items()):
             package = record["package"]
-            row = {key: deepcopy(value) for key, value in record.items() if key != "package"}
-            row.update(id=mod_id, manifest=deepcopy(package.manifest), origin=package.origin,
-                       fingerprint=package.fingerprint)
+            manifest = package.manifest
+            if models_only:
+                metadata = _provider_metadata(package, capability)
+                if metadata is None:
+                    continue
+                row = {"enabled": record["enabled"], "status": record["status"]}
+            else:
+                metadata = deepcopy(manifest)
+                row = {key: value for key, value in record.items() if key != "package"}
+                row["fingerprint"] = package.fingerprint
+            row.update(id=mod_id, manifest=metadata, origin=package.origin)
+            choices = model_choices(manifest, record["settings"])
+            if choices:
+                row["modelChoices"] = choices
             if package.origin == "builtin":
                 availability = row["manifest"].get("availability", {})
                 files = availability.get("files", [])
@@ -199,12 +241,14 @@ class ModRegistry:
                 state["enabled"][mod_id] = False
         return self.catalog()
 
-    def select(self, capability, mod_id):
+    def select(self, capability, mod_id, *, model_id=None, expected_revision=None):
         """Persist an enabled replacement provider, or reset one capability to its host default.
 
         Args:
             capability: Exact declared provider capability ID.
             mod_id: Enabled package ID, or None to clear only this selection.
+            model_id: Optional declared variant, committed atomically with the provider.
+            expected_revision: Reject stale UI edits when supplied.
 
         Returns:
             Refreshed metadata catalog. Package activation and other selections are preserved.
@@ -215,7 +259,12 @@ class ModRegistry:
         identifier(capability, "capability")
         if mod_id is not None:
             identifier(mod_id, "mod id")
+        elif model_id is not None:
+            raise ModError("A model requires a provider")
         with self.store.transaction() as state:
+            if expected_revision is not None and (type(expected_revision) is not int
+                                                  or expected_revision != state["revision"]):
+                raise ModError("Model settings changed. Refresh the catalog and retry.")
             if mod_id is None:
                 state["selections"].pop(capability, None)
             else:
@@ -224,8 +273,19 @@ class ModRegistry:
                 if record is None or not record["enabled"]:
                     raise ModError("Select requires an enabled compatible mod")
                 declarations = record["package"].manifest["capabilities"]
-                if not any(item["id"] == capability and item["kind"] == "provider" for item in declarations):
+                provider = next((item for item in declarations if item["id"] == capability and item["kind"] == "provider"), None)
+                if provider is None:
                     raise ModError("Mod does not declare this provider capability")
+                if model_id is not None:
+                    key = provider.get("modelSetting")
+                    if not key:
+                        raise ModError("This provider has no selectable model variants")
+                    settings = state["settings"].setdefault(mod_id, {})
+                    settings[key] = model_id
+                    schema = record["package"].manifest["settingsSchema"]
+                    validate_value({**record["settings"], key: model_id}, schema, "settings")
+                    if len(json_bytes(settings)) > 65536:
+                        raise ModError("Settings exceed 64 KiB")
                 state["selections"][capability] = mod_id
         return self.catalog()
 
@@ -299,10 +359,10 @@ class ModRegistry:
         return ExecutionSnapshot(records, state["selections"], self._callbacks, extensions)
 
     def create_template(self, mod_id, template="word-count"):
-        """Create an inert, disabled custom analysis-stage example in the external package directory."""
+        """Create a disabled stage or model adapter in the external package directory."""
         identifier(mod_id, "mod id")
-        if template not in {"word-count", "asr-seconds"}:
-            raise ModError("Unknown bundled template; choose word-count or asr-seconds")
+        if template not in {"word-count", "asr-seconds", "whisper-local"}:
+            raise ModError("Unknown bundled template; choose word-count, asr-seconds or whisper-local")
         # Use the same cross-process lock as mutations so concurrent creations cannot
         # replace each other's package. State revision also records this catalog change.
         with self.store.transaction():

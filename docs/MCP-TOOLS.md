@@ -6,6 +6,48 @@ Use [Agent setup](AGENT-SETUP.md) to connect a local stdio client. The current c
 
 Use `media_catalog(category="ui", query="measure", include_schema=true)` to get the measurement schema. Use `media_catalog(include_graph=true)` for the tool and category graph. The `scope` field distinguishes live UI, screenshot, timed media, model management and saved transcript operations. Tools without a category appear in `uncategorized`.
 
+Use `media_models_list` to see models by capability and `media_mods_contracts` for their interfaces.
+Use `media_models_packages` for bundled downloads, `media_models_install` for a checkpoint
+and `media_models_compare` for quality and timing trials. See [Model providers](MODEL-PROVIDERS.md)
+for selection, download hosts, evaluation metrics, adapter examples and `media_synthesize`.
+
+## Pronunciation preview
+
+Preview a reading locally before queuing synthesis. Browser dictionaries stay in the browser.
+Pass the same list explicitly to both tools. Keep the original text for subtitles.
+
+```python
+rules = [{"from": "API", "to": "эй пи ай"}]
+text = "Проверим API через 5 минут."
+speech_pronunciation_preview(text=text, language="ru", pronunciation=rules)
+speech_generate(text=text, language="ru", pronunciation=rules,
+                engine="qwen", reference_ids=["<authorized reference id>"])
+```
+
+Preview returns `matches` and `spokenText` without invoking a model. Up to 50 literal,
+case-sensitive rules apply once, longest first at each position. The original script stays
+in `text`. Check `spokenText` on the job for an alternate reading when present.
+The same rules work with the external engine. Check the actual duration before fitting a cue.
+
+## Local VoiceStudio speech
+
+`speech_sources()` reports adapter availability. A connection marked `unchecked` has not been probed.
+Only invoke `speech_external_catalog()` when the user wants the local companion queried.
+Use an authorized saved voice ID and an explicit engine ID to keep the selection stable.
+The aliases in the example use the active engine and default voice.
+
+```python
+speech_external_catalog(language="ru")
+speech_generate(engine="external", external_model="tts-1", external_voice="alloy",
+                text="Встречаемся в 12 часов. Ты успеешь?", language="ru",
+                external_speed=1.0, pauses=True)
+speech_job(job_id="<each returned id>", language="ru", download=True)
+```
+
+Poll until done or failed. Check `externalTts` for requested IDs and `externalQuality` for signal
+measurements before and after the output adjustment. Saved profile audio stays with its owner.
+Do not pass local reference IDs or a checkpoint for this engine. See [settings and limits](VOICE-REFERENCE.md).
+
 ## Adaptive local video review
 
 Start with `media_catalog(category="graph", include_schema=true)`. Pin the same

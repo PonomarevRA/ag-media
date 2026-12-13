@@ -37,7 +37,7 @@ from voice_studio.mcp.ui_bridge_mcp import register_ui_bridge_tools
 
 Language = Literal["ru", "en"]
 TranscriptionLanguage = Literal["auto", "ru", "en"]
-Engine = Literal["qwen", "chatterbox", "f5", "coqui", "fish"]
+Engine = Literal["qwen", "chatterbox", "f5", "coqui", "fish", "external"]
 
 
 class StudioClient:
@@ -201,7 +201,19 @@ def build_server(studio, *, studio_root=None, graph_root=None):
     resources.extend(register_dialogue_tools(mcp, studio_root))
     register_catalog(mcp)
     resources.append(register_mod_tools(mcp))
+    from voice_studio.mcp.model_tools import register_model_tools
+    resources.extend(register_model_tools(mcp, studio))
     register_ui_bridge_tools(mcp, studio)
+
+    generation_lane = AsyncWorkLane("media-synthesis")
+    resources.append(generation_lane)
+
+    @mcp.tool()
+    @generation_lane.offload
+    def media_synthesize(kind: Literal["audio", "video"], prompt: str, durationMs: int) -> dict:
+        """Render a WAV or MP4 with a selected synthesis.audio or synthesis.video mod. Target up to 120 s."""
+        from voice_studio.synthesis.generated_media import synthesize_media
+        return synthesize_media(studio_root, kind, prompt, durationMs)
 
     @mcp.tool()
     def browser_ml_capabilities() -> dict[str, Any]:
@@ -234,6 +246,12 @@ def build_server(studio, *, studio_root=None, graph_root=None):
 
     @mcp.tool()
     @http_lane.offload
+    def speech_external_catalog(language: Language = "ru") -> dict[str, Any]:
+        """Ask the local VoiceStudio companion for engine IDs and saved voice IDs. Sends no audio or text."""
+        return studio.request("external-tts-catalog", language, {})
+
+    @mcp.tool()
+    @http_lane.offload
     def speech_profile_check(reference_ids: list[str], language: Language = "ru",
                              save: bool = False, name: str | None = None) -> dict[str, Any]:
         """Compare up to eight authorized local takes and optionally save their verified order."""
@@ -247,15 +265,41 @@ def build_server(studio, *, studio_root=None, graph_root=None):
         return reference_script(language)
 
     @mcp.tool()
+    def speech_pronunciation_preview(text: str, pronunciation: list[dict[str, str]],
+                                     language: Language = "ru") -> dict[str, Any]:
+        """Preview up to 50 literal {from, to} pronunciation rules and number expansion without inference."""
+        from voice_studio.synthesis.pronunciation import preview
+        return preview(text, language, pronunciation)
+
+    @mcp.tool()
     @http_lane.offload
     def speech_generate(text: str, reference_ids: list[str] | None = None, engine: Engine = "qwen",
                        language: Language = "ru", checkpoint_id: str | None = None,
-                       profile_version: int = 0, smooth_sequence: bool = False) -> dict[str, Any]:
-        """Queue local speech from authorized samples or a saved profile. With smooth_sequence, add a matched Qwen variant for two to four sentences."""
+                       profile_version: int = 0, smooth_sequence: bool = False,
+                       external_model: str | None = None, external_voice: str | None = None,
+                       instructions: str = "", external_speed: float = 1.0,
+                       pauses: bool = False, tone: Literal["", "question", "exclamation"] = "",
+                       pronunciation: list[dict[str, str]] | None = None) -> dict[str, Any]:
+        """Queue local speech. For external, specify external_model and authorized external_voice IDs from
+        speech_external_catalog instead of recordings. Instructions and external_speed (0.25–4) depend on the engine. Pauses and tone add
+        comparison takes for external, F5 or Coqui. Smooth sequence is Qwen-only.
+        Pass the same {from, to} list as speech_pronunciation_preview to change only the spoken text.
+        """
         checkpoints = {engine: checkpoint_id} if checkpoint_id else {}
-        return studio.request("synthesize", language, {"text": text, "models": [engine],
-                              "refs": reference_ids, "profile": profile_version, "checkpoints": checkpoints,
-                              "prosody": {"sequence": smooth_sequence}})
+        data = {"text": text, "models": [engine], "refs": reference_ids, "profile": profile_version,
+                "checkpoints": checkpoints, "prosody": {"sequence": smooth_sequence}}
+        if pronunciation is not None:
+            data["pronunciation"] = pronunciation
+        if engine == "external":
+            data["externalTts"] = {"model": external_model, "voice": external_voice,
+                                   "instructions": instructions, "speed": external_speed}
+        elif external_model is not None or external_voice is not None or instructions or external_speed != 1:
+            raise ValueError("Select engine=external to use external voice settings.")
+        if pauses or tone:
+            if engine not in {"external", "f5", "coqui"}:
+                raise ValueError("Pause and tone variants require external, f5 or coqui.")
+            data["prosody"].update(pauses=pauses, tone=tone)
+        return studio.request("synthesize", language, data)
 
     @mcp.tool()
     @http_lane.offload

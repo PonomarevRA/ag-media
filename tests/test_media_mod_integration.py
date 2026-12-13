@@ -209,6 +209,13 @@ class MediaModIntegrationTests(TestCase):
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
             self.assertTrue(json.loads(response.read())['contracts'])
+            connection.request('GET', '/api/mods/models')
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            models = json.loads(response.read())
+            self.assertIn('vision.scene-batch', {row['capability'] for row in models['providers']})
+            self.assertEqual(post('select', {'id': 'builtin.qwen', 'capability': 'synthesis.tts',
+                                             'modelId': 'missing'})[0], 400)
             connection.request('GET', '/api/mods/pipeline')
             response = connection.getresponse()
             self.assertEqual(response.status, 200)

@@ -47,6 +47,8 @@ export function uiText(message, ...values) {
 /** Translate studio diagnostics and preserve the original when it has no catalog entry. */
 export function apiText(message) {
   if (!message || uiLocale !== "en") return message;
+  const speechServer = /^Локальный сервер синтеза вернул HTTP (\d{3})\.$/.exec(message);
+  if (speechServer) return textFor(uiLocale, "Локальный сервер синтеза вернул HTTP {0}.", speechServer[1]);
   const count = /^Размечено говорящих: (\d+) из (\d+)\. Проверь метки\.$/.exec(message);
   if (count) return `${count[1]} of ${count[2]} speakers labeled. Review the labels.`;
   const size = /^Размер файла должен быть не больше (\d+) МиБ\.$/.exec(message);

@@ -17,6 +17,11 @@ DOMAINS = {
     "ui": "Live Studio window control, recorded interfaces, controls, diagrams, screen OCR and scrolling captures.",
 }
 PROFILES = {
+    "media_models_list": (("models",), "model variants provider checkpoints выбор модели каталог"),
+    "media_models_install": (("models",), "install Hugging Face local GGML ONNX установка моделей"),
+    "media_models_packages": (("models",), "bundled model groups installation штатные наборы"),
+    "media_models_compare": (("models", "picture", "sound"), "benchmark quality WER performance сравнение моделей"),
+    "media_synthesize": (("sound", "picture", "models"), "generate audio video prompt synthesis синтез звука видео"),
     "ui_windows": (("ui",), "live application window browser native MCP Bridge интерфейс окно управление"),
     "ui_inspect": (("ui",), "live interface page controls state inspect состояние интерфейс окно"),
     "ui_execute": (("ui",), "live interface navigation seek command bridge управление таймкод"),
@@ -79,6 +84,8 @@ PROFILES.update({
     "ui_ocr_frame_selection": (("picture", "ui"), "OCR crop quality track selected frame reading time экран резкость выбор кадра OCR мелкий текст"),
     "ui_measure": (("ui",), "live measure geometry padding gap alignment text inset batch измерение отступы текст кнопка массив"),
     "speech_sources": (("sound",), "speech synthesis engines reference recordings voice profile catalog dubbing голос синтез источники каталог дубляж"),
+    "speech_external_catalog": (("sound",), "VoiceStudio external TTS local synthesis models voices profiles внешние модели голоса синтез"),
+    "speech_pronunciation_preview": (("sound",), "preview pronunciation rules dictionary spoken text словарь произношение замены синтез"),
     "speech_profile_check": (("sound",), "compare enrollment takes embedding cosine voice quality профиль эталон сходство голосов"),
     "speech_reference_script": (("sound",), "voice reference script recording intonation cues голос эталон текст запись интонации"),
     "speech_generate": (("sound",), "speech synthesis generation voice clone синтез озвучка голос"),
@@ -102,6 +109,10 @@ def tool_scope(name):
         return "timed-media-graph"
     if name == "media_pipeline_status":
         return "studio-pipeline"
+    if name.startswith("media_models_"):
+        return "model-management"
+    if name == "media_synthesize":
+        return "media-synthesis"
     scopes = {"ui_": "live-window", "screen_": "local-screenshot", "media_graph_": "timed-media-graph",
               "media_mods_": "model-management", "transcript_": "saved-transcript", "audio_": "source-audio",
               "speech_": "speech-synthesis", "dialogue_": "dialogue-audit", "video_": "source-video"}

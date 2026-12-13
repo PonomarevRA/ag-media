@@ -194,8 +194,65 @@
   min-inline-size: 0;
 }
 .voice-profile-editor .voice-field { max-inline-size: 32rem; }
+.synthesis-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(16px, 2.4vw, 36px);
+  align-items: start;
+  margin-block-start: 14px;
+}
+.synthesis-grid :is(#synthesis-setup, .synthesis-script, .voice-field, .engine, label, .record-actions) {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+#synthesis-setup > .voice-field { margin-block-end: 14px; }
+#synthesis-mode-info { font-weight: normal; font-size: .9rem; }
+#synthesis-setup .voice-sample-button {
+  justify-self: start;
+  max-inline-size: 100%;
+  font-size: .9rem;
+}
+#synthesis-setup .inline-check { flex-wrap: nowrap; }
+#synthesis-setup .engines {
+  padding: 0;
+  border: none;
+  background: transparent;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-block: 6px;
+}
+#synthesis-setup .engine {
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+  align-items: center;
+  gap: 3px 8px;
+  padding: 8px 12px;
+  border-radius: var(--profile-radius);
+}
+#synthesis-setup .engine:has(input:checked) { border-color: var(--accent); background: var(--surface-alt); }
+#synthesis-setup .engine label { min-block-size: 36px; cursor: pointer; }
+#synthesis-setup .engine input[type="radio"] { accent-color: var(--accent); flex: none; inline-size: 18px; block-size: 18px; margin: 0; }
+#synthesis-setup .engine > :is(small:not(.ready), .weights-field) { grid-column: 1 / -1; }
+#synthesis-setup .engine > .ready { text-align: end; }
+#synthesis-setup .engine:has(:disabled) label { cursor: default; }
+.synthesis-grid :is(select, input, button, textarea) { min-inline-size: 0; max-inline-size: 100%; }
+.synthesis-grid .voice-workspace-heading { margin-block-end: 2px; }
+.synthesis-grid .synthesis-actions { justify-content: flex-start; gap: 8px; }
+.synthesis-script .comparison-choices {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+}
+.synthesis-script .comparison-choices button { grid-column: auto; }
+.synthesis-script .comparison-choices :is(.select-field, .comparison-source) { min-inline-size: 0; }
+.synthesis-grid .voice-field .voice-sample-button { padding: 4px 0; border: 0; background: none; box-shadow: none; color: var(--accent); }
+.synthesis-grid .voice-field .voice-sample-button:hover { text-decoration: underline; }
+#catalog-title, #model-install-title { scroll-margin-block-start: 5rem; }
+.synthesis-script :is(#synthesis-hint, #synthesis-probe-text) { margin-block: 8px; }
+.synthesis-script #test-text { resize: vertical; min-block-size: 8em; padding: 12px; line-height: 1.5; }
+#external-tts-settings .voice-synthesis-fields { margin-block-start: 12px; }
+@media (max-width: 62em) {
+  .synthesis-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+}
 .voice-field :is(input, select, textarea) { inline-size: 100%; min-inline-size: 0; margin: 0; }
-.voice-field input[type="text"] {
+.voice-field input:is([type="text"], [type="number"]) {
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--control);

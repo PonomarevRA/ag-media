@@ -19,14 +19,35 @@ class DepthUnavailable(Exception):
     """Report a missing or unusable optional model without interrupting other analysis."""
 
 
+def depth_resource():
+    """Keep bundled weights pinned and resolve opt-in compatible ONNX providers in this run."""
+    from voice_studio.mod_runtime import execution_scope, model_resource
+    from voice_studio.mods import ModError
+
+    default = "builtin.depth-anything"
+    try:
+        with execution_scope() as snapshot:
+            provider = snapshot.selected("vision.depth", default=default)
+            path = model_path(*MODEL_PARTS)
+            if provider == default:
+                return path, None
+            target = model_resource("vision.depth", default, path)
+            return target, provider
+    except ModError as exc:
+        raise DepthUnavailable("provider-unavailable") from exc
+
+
 def model_stamp():
-    """Return the optional model identity for the scene cache without loading its weights."""
+    """Return the optional model identity for the scene cache without starting inference."""
     if os.environ.get("VOICE_DEPTH_ASSIST") == "0" or not runtime_ready(RUNTIME):
         return None
     try:
-        stat = model_path(*MODEL_PARTS).stat()
-    except OSError:
+        path, provider = depth_resource()
+        stat = path.stat()
+    except (DepthUnavailable, OSError):
         return None
+    if provider:
+        return [provider, stat.st_size, stat.st_mtime_ns]
     if stat.st_size != MODEL_BYTES:
         return None
     return [MODEL_SHA256, stat.st_size, stat.st_mtime_ns]
@@ -50,10 +71,13 @@ class DepthEstimator:
     def __init__(self, path=None):
         import onnxruntime as ort
 
-        path = path or model_path(*MODEL_PARTS)
-        with path.open("rb") as stream:
-            if file_digest(stream, "sha256").hexdigest() != MODEL_SHA256:
-                raise DepthUnavailable("weights-integrity")
+        self.provider = None
+        if path is None:
+            path, self.provider = depth_resource()
+        if self.provider is None:
+            with path.open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != MODEL_SHA256:
+                    raise DepthUnavailable("weights-integrity")
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
@@ -123,7 +147,8 @@ class DepthPass:
 
     def report(self):
         """Describe the sampled result independently of the detector's status."""
-        report = {"status": self.status, "model": "Depth Anything V2 Small · Q4F16",
+        model = getattr(self.estimator, "provider", None) or "Depth Anything V2 Small · Q4F16"
+        report = {"status": self.status, "model": model,
                   "enabled": self.enabled, "frames": self.frames, "elapsedMs": self.elapsed_ms}
         if self.reason:
             report["reason"] = self.reason

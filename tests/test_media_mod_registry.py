@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -49,6 +50,40 @@ class MediaModRegistryTests(unittest.TestCase):
     def enable(self, mod_id):
         """Activate exactly the package version currently displayed by the catalog."""
         self.registry.enable(mod_id, self.row(mod_id)["fingerprint"])
+
+    def test_requirements_share_one_lazy_scan_per_read(self):
+        """Missing and normalized names share one pass, and the next scan sees changes."""
+        with patch("voice_studio.mods.discovery.importlib.metadata.distributions") as scan:
+            self.package("no-deps")
+            scan.assert_not_called()
+            for name in ("adapter-a", "adapter-b"):
+                self.package(name, requirements={"packages": ["missing", "Tool-Kit"]})
+            scan.reset_mock()
+            scan.return_value = [SimpleNamespace(metadata={"Name": "tool.kit"})]
+            rows = self.registry.catalog()["mods"]
+            self.assertEqual(scan.call_count, 1)
+            for row in rows[:2]:
+                self.assertEqual(row["requirementsMissing"], ["Python distribution missing"])
+            scan.return_value = []
+            self.assertIn("Python distribution Tool-Kit", self.row("adapter-b")["requirementsMissing"])
+            self.assertEqual(scan.call_count, 2)
+
+    def test_asset_size_changes_reject_partial_fingerprints(self):
+        """An edit between stat and read must never authorize a truncated package."""
+        self.package()
+        original = Path.lstat
+        for delta in (-1, 1):
+            def stale_size(path):
+                """Return a stale length only for the fixture's worker source."""
+                info = original(path)
+                if path.name == "worker.py":
+                    return SimpleNamespace(st_mode=info.st_mode, st_size=info.st_size + delta)
+                return info
+
+            with patch.object(Path, "lstat", stale_size):
+                row = self.row("custom-provider")
+                self.assertEqual(row["status"], "error")
+                self.assertIn("changed during discovery", row["error"])
 
     def test_discovery_never_imports_and_activation_requires_exact_hash(self):
         sentinel = self.root / "imported"

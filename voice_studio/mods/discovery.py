@@ -40,20 +40,24 @@ def read_package(root):
         count += 1
         if count > 128:
             raise ModError("Package contains too many filesystem entries")
-        mode = path.lstat().st_mode
+        info = path.lstat()
+        mode = info.st_mode
         if stat.S_ISLNK(mode):
             raise ModError("Package symlinks are not supported")
         if stat.S_ISDIR(mode):
             continue
         if not stat.S_ISREG(mode):
             raise ModError("Package assets must be regular files")
-        if len(files) >= MAX_FILES or path.stat().st_size > MAX_PACKAGE_BYTES:
+        if len(files) >= MAX_FILES or info.st_size > MAX_PACKAGE_BYTES:
             raise ModError("Package asset budget exceeded")
-        with path.open("rb") as source:
-            data = source.read(MAX_PACKAGE_BYTES + 1)
-        total += len(data)
-        if total > MAX_PACKAGE_BYTES:
+        if total + info.st_size > MAX_PACKAGE_BYTES:
             raise ModError("Package exceeds 4 MiB; store model weights externally")
+        with path.open("rb") as source:
+            # One extra byte detects growth without reserving the whole budget per tiny file.
+            data = source.read(info.st_size + 1)
+        if len(data) != info.st_size:
+            raise ModError("Package changed during discovery; rescan after editing")
+        total += len(data)
         files[path.relative_to(root).as_posix()] = data
     raw = files.get("mod.json")
     if raw is None or len(raw) > 65536:
@@ -84,7 +88,31 @@ def builtin_package(value):
     return Package(declared, sha256(json_bytes(identity)).hexdigest(), "builtin", None, {})
 
 
-def unmet_requirements(package):
+class DistributionIndex:
+    """Scan isolated worker sites lazily, sharing only names within a single registry read."""
+
+    def __init__(self):
+        """Delay filesystem access until a mod actually declares a distribution."""
+        self._seen = set()
+        self._remaining = None
+
+    def contains(self, distribution):
+        """Resume the scan on misses, stopping at the first matching normalized name."""
+        normalized = distribution.lower().replace("-", "_").replace(".", "_")
+        if normalized in self._seen:
+            return True
+        if self._remaining is None:
+            # Isolated workers omit the user site and PYTHONPATH.
+            self._remaining = iter(importlib.metadata.distributions(path=site.getsitepackages()))
+        for item in self._remaining:
+            name = (item.metadata.get("Name") or "").lower().replace("-", "_").replace(".", "_")
+            self._seen.add(name)
+            if name == normalized:
+                return True
+        return False
+
+
+def unmet_requirements(package, distributions=None):
     """Inspect declared installed prerequisites only; never install dependencies or download models."""
     required = package.manifest["requirements"]
     missing = []
@@ -97,15 +125,9 @@ def unmet_requirements(package):
     if platforms and sys.platform not in platforms:
         missing.append(f"platform {sys.platform} (supported: {', '.join(platforms)})")
     for distribution in required.get("packages", []):
-        # -I workers omit user-site and PYTHONPATH; inspect only interpreter-owned sites.
-        normalized = distribution.lower().replace("-", "_").replace(".", "_")
-        installed = False
-        for item in importlib.metadata.distributions(path=site.getsitepackages()):
-            name = (item.metadata.get("Name") or "").lower().replace("-", "_").replace(".", "_")
-            if name == normalized:
-                installed = True
-                break
-        if not installed:
+        if distributions is None:
+            distributions = DistributionIndex()
+        if not distributions.contains(distribution):
             missing.append(f"Python distribution {distribution}")
     for filename in required.get("files", []):
         path = Path(filename).expanduser()

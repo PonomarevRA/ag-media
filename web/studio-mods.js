@@ -1,3 +1,4 @@
+import {mountModelCatalog} from "./studio-model-catalog.js";
 import {uiText} from "./i18n.js";
 import {modSettingsForm} from "./studio-mod-fields.js";
 
@@ -7,6 +8,7 @@ const STATUS = {ready: "Готов", enabled: "Включён", disabled: "Вы�
   "dependency-cycle": "Цикл зависимостей", "invalid-settings": "Ошибка параметров"};
 
 const CAPABILITY_LABELS = {
+  "synthesis.video": "Синтез видео", "synthesis.audio": "Синтез звука",
   "speech.asr": "Распознавание речи", "speech.diarization": "Разделение говорящих",
   "speech.embedding": "Сравнение голосов", "audio.classification": "Музыка и фоновые звуки",
   "audio.denoise": "Шумоподавление", "audio.separation": "Разделение звуковых дорожек",
@@ -26,8 +28,12 @@ export function filterMediaMods(items, query, origin = "all") {
   return items.filter(item => {
     if (origin !== "all" && (item.origin === "builtin" ? "builtin" : "user") !== origin) return false;
     const manifest = item.manifest ?? {};
-    const text = [item.id, manifest.name, manifest.description,
-      ...(manifest.capabilities ?? []).map(cap => cap.id)].join(" ").toLocaleLowerCase();
+    const terms = [item.id, manifest.name, manifest.description];
+    for (const cap of manifest.capabilities ?? []) {
+      terms.push(cap.id, CAPABILITY_LABELS[cap.id]);
+      for (const model of item.modelChoices?.[cap.id]?.choices ?? []) terms.push(model.name, model.id);
+    }
+    const text = terms.join(" ").toLocaleLowerCase();
     return !needle || text.includes(needle);
   });
 }
@@ -48,6 +54,24 @@ export function mediaModProviders(items, selections = {}) {
   return groups;
 }
 
+/** Keep provider and variant IDs separate even if two providers share a checkpoint name. */
+export function providerOptions(items, capability, current) {
+  const options = [];
+  for (const item of items) {
+    const variants = item.modelChoices?.[capability];
+    const disabled = !item.enabled || Boolean(item.error) || Boolean(item.requirementsMissing?.length);
+    for (const model of variants?.choices ?? [null]) {
+      const selected = current === item.id && (!model || model.id === variants.modelId);
+      const label = model ? `${item.manifest.name} · ${model.name}` : item.manifest.name;
+      options.push({id: item.id, modelId: model?.id, label, disabled, selected});
+    }
+  }
+  if (current && !options.some(option => option.selected)) {
+    options.unshift({id: current, label: uiText`Недоступный мод: ${current}`, disabled: true, selected: true});
+  }
+  return options;
+}
+
 /** Mount mod management without running any model or user code while listing the catalog. */
 export function mountStudioMods(find, request, onChange = () => {}) {
   const root = find("settings-mods");
@@ -58,10 +82,21 @@ export function mountStudioMods(find, request, onChange = () => {}) {
   const origin = find("mods-origin");
   const directory = find("mods-directory");
   const template = find("mods-template-form");
+  const models = mountModelCatalog(find, request, change, reveal);
+  let pendingList = null;
+  let reloadAfterChange = false;
   let catalog = null;
   let sequence = 0;
   let working = false;
   let disabled = new Map();
+
+  /** Reveal a disabled package for review without granting permission to run it. */
+  function reveal(id) {
+    query.value = id;
+    origin.value = "all";
+    renderList(new Set([id]));
+    list.querySelector("details[open] > summary")?.focus();
+  }
 
   /** Lock competing changes and restore the previous disabled state after failures. */
   function busy(value) {
@@ -69,6 +104,8 @@ export function mountStudioMods(find, request, onChange = () => {}) {
     if (value) {
       disabled = new Map();
       for (const control of root.querySelectorAll("button,input,select,textarea")) {
+        // The installer and the external catalogue own independent asynchronous button states.
+        if (control.closest(".catalog-engines, .studio-model-install")) continue;
         disabled.set(control, control.disabled);
         control.disabled = true;
       }
@@ -83,20 +120,36 @@ export function mountStudioMods(find, request, onChange = () => {}) {
   /** Apply one explicit mutation and render only a validated catalog response. */
   async function change(operation, body) {
     if (working) return;
+    const interruptedInstall = pendingList?.force;
+    pendingList = null;
     ++sequence;
     const focused = root.contains(document.activeElement) ? document.activeElement.dataset.modsFocus : null;
     busy(true);
-    status.textContent = uiText("Сохраняем настройки модов…");
+    const importing = operation === "install";
+    const notice = importing ? find("catalog-import-status") : status;
+    notice.textContent = uiText(importing ? "Импортируем модель…" : "Сохраняем настройки модов…");
     try {
       const result = await request(`mods/${operation}`, body);
       render(Array.isArray(result.mods) ? result : await request("mods"));
-      status.textContent = uiText("Сохранено. Изменения применятся к следующему запуску.");
+      await models.refresh({force: true, revision: catalog.revision});
+      if (importing) {
+        notice.textContent = uiText`Мод ${result.id} добавлен. Проверь его и включи вручную. SHA-256 · ${result.sha256}`;
+        reveal(result.id);
+      } else {
+        notice.textContent = uiText("Сохранено. Изменения применятся к следующему запуску.");
+      }
       onChange();
     } catch (error) {
-      status.textContent = error.message;
+      // Only a successful mutation supplies its own replacement inventory.
+      if (interruptedInstall) reloadAfterChange = true;
+      notice.textContent = error.message;
     } finally {
       busy(false);
-      if (focused) {
+      if (reloadAfterChange) {
+        reloadAfterChange = false;
+        await refresh({force: true, preserveNotice: true});
+      }
+      if (focused && !importing) {
         const target = [...root.querySelectorAll("[data-mods-focus]")].find(node => node.dataset.modsFocus === focused);
         target?.focus({preventScroll: true});
       }
@@ -104,17 +157,35 @@ export function mountStudioMods(find, request, onChange = () => {}) {
   }
 
   /** Read refreshed metadata, ignoring late responses from an older settings visit. */
-  async function refresh() {
-    if (working) return;
+  async function refresh({force = false, preserveNotice = false} = {}) {
+    if (force) models.invalidate();
+    if (working) {
+      if (force) reloadAfterChange = true;
+      return;
+    }
     const revision = ++sequence;
-    status.textContent = uiText("Читаем каталог модов…");
+    const notice = preserveNotice ? status.textContent : "";
+    if (!preserveNotice) status.textContent = uiText("Читаем каталог модов…");
+    let refreshModels = force;
     try {
-      const result = await request("mods");
+      // Reopening during a post-install read must retain its forced catalog refresh.
+      if (force || !pendingList) pendingList = {promise: request("mods"), force};
+      const read = pendingList;
+      refreshModels = read.force;
+      const result = await read.promise;
       if (revision !== sequence) return;
+      pendingList = null;
       render(result);
-      status.textContent = result.truncated ? uiText("Каталог ограничен. Проверь количество папок модов.") : "";
+      await models.refresh({force: read.force, revision: result.revision});
+      if (revision !== sequence) return;
+      const warning = result.truncated ? uiText("Каталог ограничен. Проверь количество папок модов.") : "";
+      status.textContent = [notice, warning].filter(Boolean).join(" ");
     } catch (error) {
-      if (revision === sequence) status.textContent = error.message;
+      if (revision === sequence) {
+        pendingList = null;
+        status.textContent = [notice, error.message].filter(Boolean).join(" ");
+        if (refreshModels) await models.refresh({force: true});
+      }
     }
   }
 
@@ -271,25 +342,20 @@ export function mountStudioMods(find, request, onChange = () => {}) {
       defaultOption.textContent = uiText("По умолчанию");
       select.append(defaultOption);
       const current = catalog.selections?.[capability];
-      if (current && !items.some(item => item.id === current)) {
-        const missing = document.createElement("option");
-        missing.value = current;
-        missing.textContent = uiText`Недоступный мод: ${current}`;
-        missing.disabled = true;
-        select.append(missing);
-      }
-      for (const item of items) {
+      const choices = providerOptions(items, capability, current);
+      for (const choice of choices) {
         const option = document.createElement("option");
-        option.value = item.id;
-        option.textContent = item.manifest.name;
-        option.disabled = !item.enabled || Boolean(item.error) || Boolean(item.requirementsMissing?.length);
+        option.value = choice.modelId ? JSON.stringify([choice.id, choice.modelId]) : choice.id;
+        option.textContent = choice.label;
+        option.disabled = choice.disabled;
+        option.selected = choice.selected;
         select.append(option);
       }
-      select.value = catalog.selections?.[capability] ?? "";
+      const previousIndex = select.selectedIndex;
       select.addEventListener("change", () => {
-        const next = select.value || null;
-        select.value = catalog.selections?.[capability] ?? "";
-        change("select", {capability, id: next});
+        const next = choices[select.selectedIndex - 1];
+        select.selectedIndex = previousIndex;
+        change("select", {capability, id: next?.id ?? null, modelId: next?.modelId, expectedRevision: catalog.revision});
       });
       field.append(caption, select);
       providers.append(field);

@@ -2228,3 +2228,34 @@ button.editor-compact-action:is(:hover, :focus-visible) { color: var(--accent); 
 .pipeline-edge-disclosure { margin-top: 1rem; }
 #pipeline-edges .ag-card-connections__list { display: grid; gap: .35rem; }
 #pipeline-edges button { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+
+/* Task catalogue and import share the existing settings controls. */
+.studio-catalog h3 { margin-block: 1.25rem .65rem; }
+.catalog-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: end;
+  gap: .75rem;
+  margin-block: .75rem;
+}
+.catalog-fields label:not([hidden]) { display: grid; min-width: 0; gap: .35rem; }
+.catalog-fields .catalog-wide { grid-column: 1 / -1; }
+.catalog-fields button { min-height: 44px; }
+.studio-catalog [role="status"]:empty { display: none; }
+#catalog-groups > details { border-block-end: 1px solid var(--line); }
+#catalog-groups summary { cursor: pointer; padding-block: .8rem; font-weight: 600; }
+.catalog-row { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding-block: .65rem; }
+.catalog-row > div { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
+.catalog-row small { display: block; color: var(--muted); line-height: 1.55; }
+.catalog-row select { flex: 0 1 13rem; }
+.catalog-row em {
+  display: inline-block;
+  margin-inline-start: .65rem;
+  padding: .18rem .45rem;
+  border-radius: var(--profile-radius, 6px);
+  color: var(--accent);
+  background: var(--surface-alt);
+  font-size: .825em;
+  font-style: normal;
+}
+.catalog-engines { padding-inline-start: 1rem; border-inline-start: 2px solid var(--line); margin-block: .65rem; }

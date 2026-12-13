@@ -12,13 +12,15 @@ from .errors import ModError
 
 RESOURCE_CAPABILITIES = (
     "speech.embedding-resource", "speech.metric-resource", "vision.faces", "vision.face-embedding",
-    "vision.active-speaker", "vision.expressions", "vision.objects", "vision.gaze",
+    "vision.active-speaker", "vision.expressions", "vision.objects", "vision.gaze", "vision.depth",
     "vision.segmentation", "vision.appearance", "synthesis.accent-resource",
     "synthesis.vocoder-resource", "synthesis.tokenizer-resource", "prosody.context", "prosody.lexical",
 )
 OUTPUT_IDS = {"speech.asr": "studio.asr", "speech.asr.ru": "studio.asr", "speech.diarization": "studio.diarization",
               "speech.embedding": "studio.embedding", "audio.classification": "studio.audio-classification",
               "translation.text": "studio.translations",
+              "synthesis.audio": "studio.generated-media", "synthesis.video": "studio.generated-media",
+              "vision.ocr": "studio.ocr",
               "vision.visual-batch": "studio.visual", "vision.scene-batch": "studio.scene"}
 for _capability in RESOURCE_CAPABILITIES:
     OUTPUT_IDS[_capability] = "studio.model-resource"
@@ -42,6 +44,18 @@ _SEGMENT = _object_schema({"text": {"type": "string"},
                            "offsets": _object_schema({"from": _TIME, "to": _TIME}, ("from", "to"))},
                           ("text", "offsets"))
 _DEFINITIONS = {
+    "studio.ocr": {
+        "schema": {"type": "array", "minItems": 2, "maxItems": 2,
+                   "prefixItems": [{"type": "object", "additionalProperties": _array_schema(
+                       _object_schema({"text": {"type": "string"}, "box": _BOX}, ("text", "box")))},
+                       _object_schema()]},
+        "units": {"box": "normalized [x,y,width,height] in source coordinates"},
+        "supportLimits": ["Pair of readings by input job key and stage statuses. Each key is the decimal form of the integer supplied in jobs[i][0]."]},
+    "studio.generated-media": {
+        "schema": _object_schema({"status": {"type": "string", "enum": ["ok"]}}, ("status",)),
+        "units": {"durationMs": "requested milliseconds"},
+        "supportLimits": ["The provider receives prompt, durationMs and a fresh absolute output path.",
+                          "Write a WAV or MP4 to output. Only media_synthesize checks and publishes the file."]},
     "studio.asr": {
         "schema": _array_schema(_object_schema({"transcription": _array_schema(_SEGMENT)}, ("transcription",))),
         "units": {"transcription[].offsets.from": "milliseconds", "transcription[].offsets.to": "milliseconds"},
@@ -249,6 +263,23 @@ def _scene(value, path):
                 _box(row["box"], row_path + ".box")
 
 
+def _ocr(value, path):
+    """Keep projected OCR rows addressable by the original integer job key."""
+    if not isinstance(value, list) or len(value) != 2:
+        _fail(path, "expected [readings, statuses]")
+    readings, statuses = value
+    _object(readings, path + "[0]")
+    _object(statuses, path + "[1]")
+    for key, lines in readings.items():
+        if len(key) > 20 or not key or not key.removeprefix("-").isdecimal() or str(int(key)) != key:
+            _fail(path, "expected a canonical integer OCR job key")
+        for index, row in _rows(lines, path + "[0]." + key):
+            field = f"{path}[0].{key}[{index}]"
+            _object(row, field, ("text", "box"))
+            _text(row["text"], field + ".text")
+            _box(row["box"], field + ".box")
+
+
 def _embedding(value, path):
     """Validate finite speaker embeddings and a consistent nonempty vector dimension."""
     _object(value, path)
@@ -302,10 +333,14 @@ def validate_contract(value, reference, path="result", *, capability=None, direc
     contract_id = resolve_contract(reference, capability=capability, direction=direction)
     _finite(value, path)
     validators = {"studio.asr": _asr, "studio.diarization": _diarization,
-                  "studio.scene": _scene, "studio.embedding": _embedding,
+                  "studio.scene": _scene, "studio.ocr": _ocr, "studio.embedding": _embedding,
                   "studio.audio-classification": _audio, "studio.translations": _translations}
     if contract_id in validators:
         validators[contract_id](value, path)
+    elif contract_id == "studio.generated-media":
+        _object(value, path, ("status",))
+        if value["status"] != "ok":
+            _fail(path + ".status", "expected ok after generating the file")
     elif contract_id == "studio.model-resource":
         _object(value, path, ("modelPath",))
         _text(value["modelPath"], path + ".modelPath")

@@ -1,6 +1,6 @@
 """Extract local media audio and return segment timestamps and SRT subtitles."""
 
-from voice_studio.mod_runtime import analysis_run, current_snapshot, is_replacement, submit_with_context
+from voice_studio.mod_runtime import analysis_run, current_snapshot, execution_scope, is_replacement, submit_with_context
 from voice_studio.mods import ModError
 
 from array import array
@@ -554,13 +554,23 @@ def decode_russian(snapshot, provider, wav, output, words, threads):
 
 
 def decode_speech(wav, output, language, small, words, emit, threads=None, *, routing=None):
-    """Route Russian through its installed mod and keep Whisper as the general-purpose decoder."""
+    """Give an explicit ASR replacement priority over automatic Russian and Whisper routing."""
     model_options = {"model": SMALL_MODEL} if small else {}
     if threads is not None:
         model_options["threads"] = threads
-    with stage(emit, "whisper") as progress:
-        snapshot = current_snapshot() if routing is not None and language in ("ru", "auto") else None
-        provider = russian_provider(snapshot) if snapshot is not None else None
+    with stage(emit, "whisper") as progress, execution_scope():
+        default = "builtin.whisper-small" if small else "builtin.whisper-base"
+        snapshot = current_snapshot()
+        replacement = is_replacement("speech.asr", default)
+        provider = None
+        if replacement:
+            selected = snapshot.selected("speech.asr", default=default)
+            progress["detail"] = selected
+            if routing is not None and selected != default:
+                routing["recognitionProvider"] = selected
+                routing["recognitionModel"] = snapshot.selected_model("speech.asr") or selected
+        elif routing is not None and language in ("ru", "auto"):
+            provider = russian_provider(snapshot)
         detected = language
         if provider and language == "auto":
             detected = detect_whisper_language(wav, output, **model_options) or "auto"
@@ -576,12 +586,13 @@ def decode_speech(wav, output, language, small, words, emit, threads=None, *, ro
             except (ModError, OSError, ValueError, TypeError, KeyError, wave.Error):
                 logging.getLogger(__name__).warning("Russian ASR provider %s failed; using Whisper.", provider)
                 routing["recognitionFallback"] = {"from": provider, "to": "whisper", "reason": "recognition-failed"}
-        progress["detail"] = "Whisper Small" if small else "Whisper Base"
+        if not replacement:
+            progress["detail"] = "Whisper Small" if small else "Whisper Base"
         # The offline Small pass leaves four cores for diarization and other
         # work. Preserve explicit thread budgets and other providers' defaults.
-        if (small and routing is not None and threads is None and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
-                and host_threads() >= 12 and host_memory_mib() >= 16384
-                and not is_replacement("speech.asr", "builtin.whisper-small")):
+        if (small and not replacement and routing is not None and threads is None
+                and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
+                and host_threads() >= 12 and host_memory_mib() >= 16384):
             model_options["threads"] = 8
         if detected == "auto":
             response = recognize_result(wav, output, detected, words=words, timeout=600, **model_options)

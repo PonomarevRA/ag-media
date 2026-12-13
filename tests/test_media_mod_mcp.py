@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import wave
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 
@@ -35,10 +36,43 @@ class MediaModMcpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(changed['revision'], 1)
                 contracts = await call('media_mods_contracts')
                 self.assertTrue(any(item['id'] == 'studio.asr' for item in contracts['contracts']))
+                self.assertIn('media_synthesize', names)
+                self.assertTrue({'media_models_compare', 'media_models_install', 'media_models_packages'} <= names)
+                onnx = work / 'object.onnx'
+                onnx.write_bytes(b'\x08fixture')
+                imported = await call('media_models_install', {'id': 'test.object', 'capability': 'vision.objects',
+                                                               'path': str(onnx)})
+                self.assertFalse(imported['enabled'])
+                listed = await call('media_models_list', {'task': 'objects', 'language': 'en', 'memoryMiB': 512})
+                record = next(item for item in listed['providers'] if item['id'] == 'test.object')
+                self.assertEqual((record['sizeBytes'], record['installed']), (onnx.stat().st_size, True))
+                template = await call('media_mods_template', {'id': 'local.asr', 'template': 'whisper-local'})
+                adapter = next(row for row in template['mods'] if row['id'] == 'local.asr')
+                await call('media_mods_enable', {'id': 'local.asr', 'fingerprint': adapter['fingerprint']})
+                current = await call('media_models_list', {'capability': 'speech.asr'})
+                await call('media_mods_select', {'capability': 'speech.asr', 'id': 'local.asr',
+                                                'modelId': 'ggml-small-q5_1.bin', 'expectedRevision': current['revision']})
+                choices = await call('media_models_list', {'capability': 'speech.asr'})
+                chosen, = [item for item in choices['providers'] if item['selected']]
+                self.assertEqual(chosen['modelId'], 'ggml-small-q5_1.bin')
+                await call('media_mods_select', {'capability': 'speech.asr'})
                 converted = await call('media_mods_template', {'id': 'mcp.adapter', 'template': 'asr-seconds'})
                 adapter = next(row for row in converted['mods'] if row['id'] == 'mcp.adapter')
                 self.assertFalse(adapter['enabled'])
                 self.assertEqual(adapter['manifest']['capabilities'][0]['contract'], {'id': 'studio.asr', 'version': 1})
+                audio = work / 'example.wav'
+                with wave.open(str(audio), 'wb') as stream:
+                    stream.setparams((1, 2, 16000, 0, 'NONE', ''))
+                    stream.writeframes(bytes(32000))
+                another = await call('media_mods_template', {'id': 'test.second', 'template': 'asr-seconds'})
+                second = next(row for row in another['mods'] if row['id'] == 'test.second')
+                for provider in (adapter, second):
+                    await call('media_mods_enable', {'id': provider['id'], 'fingerprint': provider['fingerprint']})
+                comparison = await call('media_models_compare', {
+                    'capability': 'speech.asr', 'source': str(audio), 'reference': 'Example vendor transcript',
+                    'candidates': [{'id': adapter['id']}, {'id': second['id']}]})
+                self.assertEqual([row['loss'] for row in comparison['results']], [0, 0])
+                self.assertFalse((await call('media_models_list'))['selections'])
                 catalog = await call('media_mods_template', {'id': 'mcp.fixture'})
                 row = next(row for row in catalog['mods'] if row['id'] == 'mcp.fixture')
                 await call('media_mods_enable', {'id': row['id'], 'fingerprint': row['fingerprint']})

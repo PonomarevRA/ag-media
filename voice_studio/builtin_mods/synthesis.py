@@ -13,11 +13,13 @@ def capture_synthesis(operation):
         with execution_scope() as snapshot:
             result = operation(studio, key, model, *args, **kwargs)
             if (studio.media / (key + '.wav')).is_file():
-                actual = snapshot.selected('synthesis.tts', default='builtin.' + model)
-                relevant = snapshot.provenance(('synthesis.tts', 'synthesis.accent-resource',
-                                                'synthesis.vocoder-resource', 'synthesis.tokenizer-resource'))
-                identifiers = {item['modId'] for item in relevant}
-                records = [item for item in run_provenance(snapshot) if item['modId'] in identifiers]
+                actual, records = "external", []
+                if model != "external":
+                    actual = snapshot.selected('synthesis.tts', default='builtin.' + model)
+                    relevant = snapshot.provenance(('synthesis.tts', 'synthesis.accent-resource',
+                                                    'synthesis.vocoder-resource', 'synthesis.tokenizer-resource'))
+                    identifiers = {item['modId'] for item in relevant}
+                    records = [item for item in run_provenance(snapshot) if item['modId'] in identifiers]
                 provenance = {'requestedModel': model, 'actualProvider': actual,
                               'modProvenance': records}
                 target = studio.media / (key + '.mods.json')

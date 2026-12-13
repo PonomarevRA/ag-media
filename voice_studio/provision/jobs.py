@@ -1,6 +1,7 @@
 """Coordinate explicit builtin model installs requested from Studio settings."""
 
 from dataclasses import dataclass
+from functools import cache
 import os
 import platform
 import subprocess
@@ -43,10 +44,16 @@ GROUPS = {
 }
 
 
+@cache
+def _macos_major():
+    """The OS release is stable for the process lifetime. Never cache installed models here."""
+    return platform.mac_ver()[0].split(".")[0]
+
+
 def supported(group):
     """Use the platforms with binary wheels for each pinned runtime."""
     machine = platform.machine().lower()
-    major = platform.mac_ver()[0].split(".")[0]
+    major = _macos_major() if sys.platform == "darwin" else ""
     apple_silicon = sys.platform == "darwin" and machine == "arm64" and major.isdecimal()
     if group.runtime in {"light-asd", "gigaam"}:
         if sys.version_info[:2] not in {(3, 12), (3, 13)}:

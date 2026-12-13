@@ -21,6 +21,12 @@ def validate_provider_output(capability, payload, result):
         jobs = payload.get('jobs')
         if isinstance(jobs, list) and len(result) != len(jobs):
             raise ModExecutionError('ASR provider must return exactly one canonical result per input job.')
+    if capability == 'vision.ocr' and isinstance(payload, dict):
+        jobs = payload.get('jobs')
+        if isinstance(jobs, list):
+            allowed = {str(job[0]) for job in jobs if isinstance(job, (tuple, list)) and job}
+            if not set(result[0]).issubset(allowed):
+                raise ModExecutionError('OCR provider returned readings outside the requested jobs.')
     if capability == 'translation.text':
         texts = payload.get('texts') if isinstance(payload, dict) else None
         if not isinstance(texts, list) or len(result['translations']) != len(texts):

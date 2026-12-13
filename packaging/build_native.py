@@ -41,7 +41,9 @@ def copy_agent_skills(source, destination):
 def copy_sources(source, destination):
     """Copy the finite application source/assets, excluding every data, engine and model directory."""
     destination.mkdir(parents=True)
-    for name in ("ag_media_studio.py", "ag_media_studio_mcp.py", "server.py", "voice_mcp.py", "voice_paths.py"):
+    for name in ("ag_media_studio.py", "ag_media_studio_mcp.py", "server.py", "voice_mcp.py", "voice_paths.py",
+                 "voice_studio/builtin_mods/catalog.yaml"):
+        (destination / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / name, destination / name)
     for directory in ("voice_studio", "web", "docs/wiki"):
         root = source / directory

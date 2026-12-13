@@ -4,7 +4,7 @@ import {effectiveSpeaker} from "./speaker-label.js";
 import {accentStyleLabel, voiceProfileLabel, voiceProfileSummary} from "./voice-catalog.js";
 
 /** Edit dubbing text for the transcript clock and request a local dub package. */
-export function mountVideoDub(find, request) {
+export function mountVideoDub(find, request, dictionary) {
   const root = find("media-dub");
   const list = find("media-dub-cues");
   const status = find("media-dub-status");
@@ -18,6 +18,7 @@ export function mountVideoDub(find, request) {
   const whisperOption = method.querySelector('[value="whisper"]');
   const reduceAccent = find("media-dub-pronunciation");
   const expandInitialisms = find("media-dub-expand-initialisms");
+  const useDictionary = find("media-dub-dictionary");
   const localProsody = find("media-dub-local-prosody");
   const profilePanel = find("media-dub-profiles");
   let source;
@@ -34,6 +35,16 @@ export function mountVideoDub(find, request) {
   const profileSelects = new Map();
   const profileDrafts = new Map();
   const pronunciationDrafts = new Map();
+  let savedRules = [];
+
+  /** A file, language or dictionary change requires a fresh dubbing opt-in. */
+  function resetDictionary() {
+    savedRules = dictionary?.savedFor(target) || [];
+    useDictionary.checked = false;
+    find("media-dub-dictionary-field").hidden = !savedRules.length;
+    find("media-dub-dictionary-help").hidden = !savedRules.length;
+  }
+  dictionary?.onSaved(resetDictionary);
 
   /** Use neutral pronunciation for Russian dubs unless the editor chose otherwise. */
   function setPronunciationDefault() {
@@ -52,7 +63,7 @@ export function mountVideoDub(find, request) {
     translationStatus.textContent = message ? apiText(message) : "";
     translationStatus.hidden = !message;
     dubLanguage.disabled = reduceAccent.disabled = expandInitialisms.disabled = method.disabled = working;
-    localProsody.disabled = working;
+    localProsody.disabled = useDictionary.disabled = working;
     for (const select of profileSelects.values()) select.disabled = active === source;
   }
 
@@ -187,6 +198,7 @@ export function mountVideoDub(find, request) {
       speaking.updateSummary();
     }
     target = dubLanguage.value;
+    resetDictionary();
     setPronunciationDefault();
     status.textContent = "";
     void loadProfiles();
@@ -262,6 +274,7 @@ export function mountVideoDub(find, request) {
     const speakerProfiles = Object.fromEntries([...profileSelects]
       .filter(([, select]) => select.value).map(([speaker, select]) => [speaker, Number(select.value)]));
     const pronunciationMode = reduceAccent.checked ? "neutral" : "source";
+    const pronunciation = useDictionary.checked && savedRules.length ? savedRules : undefined;
     active = file;
     syncButton();
     try {
@@ -284,7 +297,7 @@ export function mountVideoDub(find, request) {
       status.textContent = uiText("Отделяем фон и собираем дорожку дубляжа…");
       const blob = await request("video-dub", packMedia(file, {
         sourceLanguage: language, dubLanguage: outputLanguage, cues,
-        pronunciationMode,
+        pronunciationMode, pronunciation,
         expandInitialisms: expandInitialisms.checked,
         localProsodyMatrix: localProsody.checked,
         speakerProfiles,
@@ -315,6 +328,7 @@ export function mountVideoDub(find, request) {
       status.textContent = "";
       profileDrafts.clear();
       pronunciationDrafts.clear();
+      resetDictionary();
     }
     source = file;
     language = data?.language;

@@ -125,8 +125,8 @@ class MCPIoIsolationTests(IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "controlled exit"):
                     async with server.settings.lifespan(server):
                         raise RuntimeError("controlled exit")
-            # The source-character tool owns one lane in addition to the earlier nine.
-            self.assertEqual(close_lane.call_count, 10)
+            # Rendering, checkpoint installation and comparison each own an additional lane.
+            self.assertEqual(close_lane.call_count, 13)
             self.assertEqual(close_queue.call_count, 3)
 
     async def test_one_cleanup_failure_does_not_abandon_other_owned_resources(self):
@@ -140,5 +140,5 @@ class MCPIoIsolationTests(IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(RuntimeError, "close failed"):
                     async with server.settings.lifespan(server):
                         pass
-            self.assertEqual(close_lane.call_count, 10)
+            self.assertEqual(close_lane.call_count, 13)
             self.assertEqual(close_queue.call_count, 3)

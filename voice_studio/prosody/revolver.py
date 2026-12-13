@@ -94,7 +94,7 @@ def synthesis_variants(text, language, model, settings):
         if marked != text:
             result.append(("stress", [(marked, 0)]))
     tone = settings.get("tone")
-    if tone and model in {"f5", "coqui"}:
+    if tone and model in {"f5", "coqui", "external"}:
         # Test the engine's own response to a terminal punctuation change.
         ending = {"question": "?", "exclamation": "!"}[tone]
         candidate = re.sub(r"[.!?…]*$", "", text) + ending
@@ -102,7 +102,7 @@ def synthesis_variants(text, language, model, settings):
             result.append(("tone-" + tone, [(candidate, 0)]))
     if settings.get("sequence") and model == "qwen":
         split_variant = "voice-sequence"
-    elif settings.get("pauses") and model in {"f5", "coqui"}:
+    elif settings.get("pauses") and model in {"f5", "coqui", "external"}:
         split_variant = "pauses"
     else:
         return result

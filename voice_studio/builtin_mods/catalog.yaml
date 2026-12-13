@@ -1,0 +1,422 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "whisper-live",
+      "name": "Whisper Base Q5_1 live",
+      "capability": "speech.asr",
+      "group": "asr",
+      "path": "whisper/ggml-base-q5_1.bin",
+      "license": "MIT",
+      "entrypoint": "speech/recognition.py:run_whisper",
+      "languages": [
+        "ru",
+        "en"
+      ]
+    },
+    {
+      "id": "whisper-base",
+      "name": "Whisper Base",
+      "capability": "speech.asr",
+      "group": "asr",
+      "path": "whisper/ggml-base.bin",
+      "license": "MIT",
+      "entrypoint": "speech/recognition.py:run_whisper",
+      "installGroup": "transcription",
+      "languages": "whisper"
+    },
+    {
+      "id": "whisper-small",
+      "name": "Whisper Small Q5_1",
+      "capability": "speech.asr",
+      "group": "asr",
+      "path": "whisper/ggml-small-q5_1.bin",
+      "license": "MIT",
+      "entrypoint": "speech/recognition.py:run_whisper",
+      "languages": "whisper"
+    },
+    {
+      "id": "whisper-recovery",
+      "name": "Whisper Large V3 Turbo Q5_0",
+      "capability": "speech.asr",
+      "group": "asr",
+      "path": "whisper/ggml-large-v3-turbo-q5_0.bin",
+      "license": "MIT",
+      "entrypoint": "speech/recognition.py:run_whisper",
+      "languages": "whisper"
+    },
+    {
+      "id": "gigaam-v4",
+      "name": "GigaAM-v4 RNN-T INT8",
+      "capability": "speech.asr.ru",
+      "group": "asr",
+      "path": "gigaam-v4/v4_rnnt_encoder.int8.onnx",
+      "license": "MIT",
+      "entrypoint": "speech/gigaam.py:run_gigaam",
+      "installGroup": "gigaam",
+      "languages": [
+        "ru"
+      ]
+    },
+    {
+      "id": "pyannote-segmentation",
+      "name": "Pyannote Segmentation ONNX",
+      "capability": "speech.diarization",
+      "group": "audio",
+      "path": "diarization/segmentation.onnx",
+      "license": "MIT upstream; exact ONNX redistribution unconfirmed",
+      "entrypoint": "speech/speaker_diarization.py:detect_turns",
+      "installGroup": "speakers"
+    },
+    {
+      "id": "sherpa-embedding",
+      "name": "3D Speaker ERes2Net ONNX",
+      "capability": "speech.embedding",
+      "group": "audio",
+      "path": "diarization/embedding.onnx",
+      "license": "Apache-2.0 upstream; exact ONNX redistribution unconfirmed",
+      "entrypoint": "speech/speaker_review.py:extract_embeddings",
+      "installGroup": "speakers"
+    },
+    {
+      "id": "apple-sound",
+      "name": "Apple SoundAnalysis",
+      "capability": "audio.classification",
+      "group": "audio",
+      "path": null,
+      "license": "Apple system framework",
+      "entrypoint": "audio/audio_scene.py:classify"
+    },
+    {
+      "id": "zipformer",
+      "name": "Zipformer Small INT8 2024-04-15",
+      "capability": "audio.classification",
+      "group": "audio",
+      "path": "audio-tagging/zipformer-small-int8/model.int8.onnx",
+      "license": "Apache-2.0",
+      "entrypoint": "audio/zipformer_audio.py:classify_zipformer",
+      "installGroup": "sounds"
+    },
+    {
+      "id": "rnnoise",
+      "name": "RNNoise cb.rnnn",
+      "capability": "audio.denoise",
+      "group": "cleanup",
+      "path": "denoise/cb.rnnn",
+      "license": "BSD-3-Clause code; cb.rnnn weights unconfirmed",
+      "entrypoint": "audio/audio_processing.py:denoise_wave"
+    },
+    {
+      "id": "fft-denoise",
+      "name": "FFmpeg FFT denoiser",
+      "capability": "audio.denoise",
+      "group": "cleanup",
+      "path": null,
+      "license": "Installed FFmpeg license; see THIRD-PARTY.md",
+      "entrypoint": "audio/audio_processing.py:denoise_wave"
+    },
+    {
+      "id": "mrx",
+      "name": "MERL MRX SNR",
+      "capability": "audio.separation",
+      "group": "cleanup",
+      "path": "separation/mrx/default_mrx_pre_trained_weights.pth",
+      "license": "See THIRD-PARTY.md exact checkpoint terms",
+      "entrypoint": "audio/agent_audio.py:run_separator"
+    },
+    {
+      "id": "hdemucs",
+      "name": "HDemucs high MUSDB",
+      "capability": "audio.background",
+      "group": "cleanup",
+      "path": "separation/hdemucs_high_trained.pt",
+      "license": "See THIRD-PARTY.md exact checkpoint terms",
+      "entrypoint": "synthesis/dub_background.py:prepare_background",
+      "installGroup": "dub-background"
+    },
+    {
+      "id": "yunet",
+      "name": "YuNet 2023mar",
+      "capability": "vision.faces",
+      "group": "video",
+      "path": "vision/yunet.onnx",
+      "license": "MIT",
+      "entrypoint": "workers/light_asd_worker.py:load_frames",
+      "installGroup": "vision"
+    },
+    {
+      "id": "sface",
+      "name": "SFace INT8 2021dec",
+      "capability": "vision.face-embedding",
+      "group": "video",
+      "path": "vision/sface-int8.onnx",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/face_reid.py:Signatures",
+      "installGroup": "vision"
+    },
+    {
+      "id": "nanodet",
+      "name": "NanoDet Plus 2022nov",
+      "capability": "vision.objects",
+      "group": "objects",
+      "path": "vision/nanodet.onnx",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/video_scene.py:analyze_frames",
+      "installGroup": "vision"
+    },
+    {
+      "id": "light-asd",
+      "name": "Light ASD AVA",
+      "capability": "vision.active-speaker",
+      "group": "video",
+      "path": "vision/light-asd/pretrain_AVA_CVPR.model",
+      "license": "MIT code; exact weights redistribution unconfirmed",
+      "entrypoint": "workers/light_asd_worker.py:score_scan",
+      "installGroup": "light-asd"
+    },
+    {
+      "id": "mobilefacenet-expression",
+      "name": "MobileFaceNet FER 2022july",
+      "capability": "vision.expressions",
+      "group": "video",
+      "path": "vision/facial_expression_recognition_mobilefacenet_2022july.onnx",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/facial_expression_model.py:ExpressionClassifier",
+      "installGroup": "vision"
+    },
+    {
+      "id": "apple-translation",
+      "name": "Apple Translation",
+      "capability": "translation.text",
+      "group": "other",
+      "path": null,
+      "license": "Apple system framework",
+      "entrypoint": "synthesis/dub_text_translation.py:translate_apple"
+    },
+    {
+      "id": "apple-ocr",
+      "name": "Apple Vision OCR",
+      "capability": "vision.ocr",
+      "group": "video",
+      "path": null,
+      "license": "Apple system framework",
+      "entrypoint": "vision/scene_ocr.py:recognize"
+    },
+    {
+      "id": "tesseract",
+      "name": "Tesseract Russian + English",
+      "capability": "vision.ocr",
+      "group": "video",
+      "path": "vision/tessdata/rus.traineddata",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/scene_ocr.py:recognize",
+      "languages": [
+        "ru",
+        "en"
+      ]
+    },
+    {
+      "id": "mediapipe-face",
+      "name": "MediaPipe Face Landmarker",
+      "capability": "vision.gaze",
+      "group": "video",
+      "path": "mediapipe/face_landmarker.task",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/person_layers.py:dispatch_layers",
+      "installGroup": "mediapipe"
+    },
+    {
+      "id": "mediapipe-selfie",
+      "name": "MediaPipe Selfie Multiclass",
+      "capability": "vision.segmentation",
+      "group": "video",
+      "path": "mediapipe/selfie_multiclass_256x256.tflite",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/person_layers.py:dispatch_layers",
+      "installGroup": "mediapipe"
+    },
+    {
+      "id": "qwen",
+      "engineFamily": "mlx-audio",
+      "name": "Qwen3 TTS 0.6B MLX",
+      "capability": "synthesis.tts",
+      "group": "tts",
+      "path": "commercial/qwen/config.json",
+      "license": "See THIRD-PARTY.md pinned MLX checkpoint",
+      "entrypoint": "synthesis/engines.py:generate",
+      "installGroup": "qwen",
+      "languages": [
+        "ru",
+        "en"
+      ]
+    },
+    {
+      "id": "chatterbox",
+      "engineFamily": "mlx-audio",
+      "name": "Chatterbox Multilingual V3 MLX",
+      "capability": "synthesis.tts",
+      "group": "tts",
+      "path": "commercial/chatterbox/config.json",
+      "license": "See THIRD-PARTY.md pinned MLX checkpoint",
+      "entrypoint": "synthesis/engines.py:generate",
+      "installGroup": "chatterbox",
+      "languages": [
+        "ru",
+        "en"
+      ]
+    },
+    {
+      "id": "f5",
+      "name": "F5 TTS",
+      "capability": "synthesis.tts",
+      "group": "tts",
+      "path": "f5/model.safetensors",
+      "license": "Noncommercial checkpoint; see THIRD-PARTY.md",
+      "entrypoint": "synthesis/engines.py:generate",
+      "languages": [
+        "ru",
+        "en"
+      ]
+    },
+    {
+      "id": "fish",
+      "name": "Fish Speech local server",
+      "capability": "synthesis.tts",
+      "group": "tts",
+      "path": null,
+      "license": "Server/checkpoint license operator supplied; see THIRD-PARTY.md",
+      "entrypoint": "synthesis/engines.py:generate"
+    },
+    {
+      "id": "f5-accent",
+      "name": "F5 Russian accent tune",
+      "capability": "synthesis.accent-resource",
+      "group": "tts",
+      "path": "f5/accent-tune.safetensors",
+      "license": "CC BY-NC 4.0 checkpoint; see THIRD-PARTY.md",
+      "entrypoint": "synthesis/engines.py:generate",
+      "languages": [
+        "ru"
+      ]
+    },
+    {
+      "id": "vocos",
+      "name": "Vocos vocoder",
+      "capability": "synthesis.vocoder-resource",
+      "group": "tts",
+      "path": "vocos/pytorch_model.bin",
+      "license": "See THIRD-PARTY.md exact weights",
+      "entrypoint": "synthesis/engines.py:generate"
+    },
+    {
+      "id": "s3tokenizer",
+      "name": "S3Tokenizer V2",
+      "capability": "synthesis.tokenizer-resource",
+      "group": "tts",
+      "path": "commercial/hub/models--mlx-community--S3TokenizerV2/refs/main",
+      "license": "See THIRD-PARTY.md pinned checkpoint",
+      "entrypoint": "synthesis/commercial_voice.py:generate"
+    },
+    {
+      "id": "xtts-speaker-encoder",
+      "name": "XTTS ResNet speaker encoder",
+      "capability": "speech.metric-resource",
+      "group": "audio",
+      "path": "xtts/model.pth",
+      "license": "Coqui Public Model License 1.0.0",
+      "entrypoint": "synthesis/speaker_metric.py:cosine"
+    },
+    {
+      "id": "age-gender",
+      "name": "OpenVINO age gender",
+      "capability": "vision.appearance",
+      "group": "video",
+      "path": "vision/openvino-age-gender/model.xml",
+      "license": "See THIRD-PARTY.md exact checkpoint",
+      "entrypoint": "vision/face_appearance.py:appearance_model"
+    },
+    {
+      "id": "stress-context",
+      "name": "Stress context model",
+      "capability": "prosody.context",
+      "group": "tts",
+      "path": "prosody/context.json",
+      "license": "Project trained model",
+      "entrypoint": "prosody/stress_context.py:predict",
+      "languages": [
+        "ru"
+      ]
+    },
+    {
+      "id": "stress-lexical",
+      "name": "Stress lexical model",
+      "capability": "prosody.lexical",
+      "group": "tts",
+      "path": "prosody/selected.json.packed",
+      "license": "Project trained model",
+      "entrypoint": "prosody/stress_char_runtime.py:predict",
+      "languages": [
+        "ru"
+      ]
+    },
+    {
+      "id": "visual-batch",
+      "name": "Existing visual batch pipeline",
+      "capability": "vision.visual-batch",
+      "group": "video",
+      "path": null,
+      "license": "See constituent model licenses",
+      "entrypoint": "vision/video_revolver.py:review_video"
+    },
+    {
+      "id": "frame-changes",
+      "name": "Frame change regions",
+      "capability": "vision.frame-changes",
+      "group": "video",
+      "path": null,
+      "license": "MIT; uses installed FFmpeg and OpenCV",
+      "entrypoint": "vision/frame_changes.py:run_scan"
+    },
+    {
+      "id": "scene-batch",
+      "name": "Existing scene batch pipeline",
+      "capability": "vision.scene-batch",
+      "group": "video",
+      "path": null,
+      "license": "See constituent model licenses",
+      "entrypoint": "vision/video_scene.py:review_scene"
+    },
+    {
+      "id": "person-batch",
+      "name": "Existing person batch pipeline",
+      "capability": "vision.person-batch",
+      "group": "video",
+      "path": null,
+      "license": "See constituent model licenses",
+      "entrypoint": "vision/person_layers.py:dispatch_layers"
+    },
+    {
+      "id": "coqui",
+      "name": "Coqui XTTS v2",
+      "capability": "synthesis.tts",
+      "group": "tts",
+      "path": "xtts/model.pth",
+      "license": "Coqui Public Model License 1.0.0",
+      "entrypoint": "synthesis/engines.py:generate",
+      "languages": [
+        "ru",
+        "en"
+      ]
+    },
+    {
+      "id": "depth-anything",
+      "name": "Depth Anything V2 Small Q4F16",
+      "capability": "vision.depth",
+      "group": "depth",
+      "path": "vision/depth-anything-v2-small-q4f16.onnx",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/depth_anything.py:DepthEstimator",
+      "installGroup": "depth-anything"
+    }
+  ]
+}

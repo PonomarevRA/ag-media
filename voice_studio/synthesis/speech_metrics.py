@@ -54,12 +54,17 @@ def word_error_rate(expected, actual, *, language=None):
     return previous[-1] / len(reference)
 
 
-def measure(root, language, text, original, candidate, *, deadline=None):
+def measure(root, language, text, original, candidate, *, deadline=None, aliases=None):
     """Return available measurements without making WAV playback depend on scoring."""
     metrics = {}
     try:
         transcript = transcribe(root, language, candidate.read_bytes(), deadline=deadline)
         rate = word_error_rate(text, transcript, language=language)
+        if aliases is not None and rate is not None:
+            metrics["whisper_literal_word_error_rate"] = rate
+            expanded = aliases.recognized(transcript)
+            if expanded != transcript:
+                rate = min(rate, word_error_rate(text, expanded, language=language))
         if rate is not None:
             metrics["whisper_word_error_rate"] = rate
     except (OSError, ValueError, subprocess.SubprocessError) as exc:

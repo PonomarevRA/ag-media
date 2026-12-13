@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {filterMediaMods, mediaModProviders} from "../web/studio-mods.js";
+import {filterMediaMods, mediaModProviders, providerOptions} from "../web/studio-mods.js";
 import {modSettingValue, readModSetting, modSettingsForm} from "../web/studio-mod-fields.js";
 
 const items = [
@@ -18,6 +18,19 @@ test("mod catalog search includes capability IDs and safely lists invalid metada
   assert.deepEqual(filterMediaMods(items, "", "user").map(item => item.id), ["my.words", "my.asr", "broken"]);
   assert.deepEqual(filterMediaMods(items, "слОВарь").map(item => item.id), ["my.words"]);
   assert.equal(items.length, 4);
+});
+
+test("variant selection distinguishes providers, retains missing choices and supports model search", () => {
+  const modelChoices = {"asr.decode": {modelId: "full", choices: [
+    {id: "fast", name: "Quick"}, {id: "full", name: "Accurate"}]}};
+  const providers = [{...items[0], modelChoices}, {...items[2], modelChoices, enabled: false}];
+  const options = providerOptions(providers, "asr.decode", "my.asr");
+  assert.equal(options.length, 4);
+  assert.deepEqual(options.filter(row => row.selected), [
+    {id: "my.asr", modelId: "full", label: "Alternative ASR · Accurate", selected: true, disabled: true}]);
+  assert.equal(filterMediaMods(providers, "accurate").length, 2);
+  assert.equal(providerOptions([], "asr.decode", "gone")[0].disabled, true);
+  assert.equal(providerOptions([items[0]], "asr.decode", "builtin.whisper")[0].selected, true);
 });
 
 test("provider choices do not treat additional stages as replacements", () => {
@@ -91,4 +104,29 @@ test("production form preserves explicit and default null values on sibling edit
     if (previous === undefined) delete globalThis.document;
     else globalThis.document = previous;
   }
+});
+
+import {importRequest, modelFacts, taskGroups} from "../web/studio-model-catalog.js";
+
+test("task groups keep multi-capability providers distinct and retain unknown tasks", () => {
+  const providers = [{id: "local", group: "tts"}, {id: "local", group: "asr"}, {id: "new", group: "experimental"}];
+  assert.deepEqual([...taskGroups(providers, "asr")], [["asr", [providers[1]]]]);
+  assert.deepEqual(taskGroups(providers).get("other"), [providers[2]]);
+});
+
+test("unknown availability is different from missing files and incompatibility", () => {
+  assert.match(modelFacts({}), /Установка не проверена.*Совместимость не проверена.*Размер неизвестен/);
+  assert.match(modelFacts({installed: false, compatible: false, sizeBytes: 2097152}),
+    /Не установлена.*Несовместима.*2 МиБ/);
+  assert.match(modelFacts({memoryMiB: 0}), /0 МиБ/);
+});
+
+test("changing import source never leaks a local path to a Hub request or uses stale remote fields", () => {
+  const common = {id: "custom.test", capability: "speech.asr"};
+  const hub = {repo: "owner/name", revision: "v1", filename: "nested/model.bin", sha256: "f".repeat(64)};
+  const data = new Map(Object.entries({...common, ...hub, source: "hf", path: " ~/local.bin "}));
+  assert.deepEqual(importRequest(data), {...common, ...hub});
+  data.set("source", "local");
+  data.set("sha256", "");
+  assert.deepEqual(importRequest(data), {...common, path: "~/local.bin"});
 });

@@ -18,6 +18,7 @@ from voice_studio.synthesis.dub_background import (
 )
 from voice_studio.synthesis.dub_phrase_prosody import AUDIO_ERRORS, apply_phrase_prosody
 from voice_studio.synthesis.dub_pronunciation import expand_technical_initialisms
+from voice_studio.synthesis.pronunciation import Pronunciation, TOO_LONG
 from voice_studio.synthesis.dub_tempo_stage import apply_local_tempo
 from voice_studio.synthesis.dub_timing import source_speech_window, speech_edges
 from voice_studio.synthesis.dub_voice_profiles import RATE, reference_report, render_voice_profiles
@@ -71,6 +72,7 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
     if dub_language not in ("ru", "en"):
         raise ValueError("Выбери русский или английский язык дубляжа.")
     expand_initialisms = metadata.get("expandInitialisms", False) if require_text else False
+    dictionary = Pronunciation(metadata.get("pronunciation", []) if require_text else [])
     if type(expand_initialisms) is not bool:
         raise ValueError("Некорректная настройка чтения сокращений.")
     text_key = "englishText" if dub_language == "en" else "targetText"
@@ -114,7 +116,7 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
             if plan is not None and isinstance(override, str) and override.strip():
                 if normalized(" ".join(override.split())) != normalized(" ".join(translation.split())):
                     raise ValueError(f"Добавь текст произнесения в переведённые блоки реплики №{index}.")
-            spoken = cue_spoken_text(override, cue[text_key], dub_language, expand_initialisms, index)
+            spoken = cue_spoken_text(override, cue[text_key], dub_language, expand_initialisms, index, dictionary)
             if override and override.strip():
                 cue["spokenText"] = spoken
             elif spoken != cue[text_key]:
@@ -134,15 +136,21 @@ def clean_cues(metadata, duration_ms, *, require_text=True):
     return cues, language
 
 
-def cue_spoken_text(override, text, language, expand_initialisms, index):
+def cue_spoken_text(override, text, language, expand_initialisms, index, dictionary=None):
     """Resolve reviewed pronunciation for the engine while preserving subtitle text."""
     if override is not None and (not isinstance(override, str) or len(override.strip()) > 1000):
         raise ValueError(f"Текст произнесения реплики №{index} должен содержать до 1000 символов.")
     if override and (spoken := " ".join(override.split())):
         return spoken
+    matches = 0
+    if dictionary:
+        text, matches = dictionary.apply(text, 1000)
     if expand_initialisms:
         text = expand_technical_initialisms(text, language)
-    return normalize_russian_numbers(text) if language == "ru" else text
+    spoken = normalize_russian_numbers(text) if language == "ru" else text
+    if matches and len(spoken) > 1000:
+        raise ValueError(TOO_LONG)
+    return spoken
 
 
 def sample_index(ms):

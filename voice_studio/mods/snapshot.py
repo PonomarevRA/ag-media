@@ -19,6 +19,20 @@ class ExecutionSnapshot:
         self._callbacks = dict(callbacks)
         self._extensions = deepcopy(extensions or {})
 
+    def for_candidate(self, capability, mod_id, model_id=None):
+        """Create a benchmark-only selection from this exact run without changing shared settings."""
+        selections = {**self._selections, capability: mod_id}
+        trial = ExecutionSnapshot(self._records, selections, self._callbacks, self._extensions)
+        trial.selected(capability)
+        if model_id is not None:
+            record, declaration = trial._record(mod_id, capability)
+            key = declaration.get("modelSetting")
+            if not key:
+                raise ModError("This provider has no selectable model variants")
+            record["settings"][key] = model_id
+            validate_value(record["settings"], record["package"].manifest["settingsSchema"], "settings")
+        return trial
+
     def extension(self, name, default=None):
         """Return detached host metadata captured atomically with selection/settings for this run."""
         return deepcopy(self._extensions.get(name, default))
@@ -58,6 +72,12 @@ class ExecutionSnapshot:
     def invoke(self, capability, payload, default=None, **budgets):
         """Invoke the selected provider, using a builtin mod ID default only when none is selected."""
         return self.invoke_mod(self.selected(capability, default), capability, payload, **budgets)
+
+    def selected_model(self, capability):
+        """Return the captured checkpoint key for a selected multi-model provider, if declared."""
+        record, declaration = self._record(self.selected(capability), capability)
+        key = declaration.get("modelSetting")
+        return record["settings"][key] if key else None
 
     def selected_settings(self, capability, *, default):
         """Read detached settings for the same provider the captured operation will invoke."""

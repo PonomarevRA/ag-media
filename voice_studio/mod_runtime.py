@@ -26,7 +26,7 @@ LAYER_CAPABILITIES = {
     'audio': ('audio.classification',),
     'visual': ('vision.visual-batch', 'vision.faces', 'vision.face-embedding', 'vision.active-speaker', 'vision.expressions', 'vision.objects', 'vision.appearance', 'vision.frame-changes'),
     'people': ('vision.person-batch', 'vision.objects', 'vision.gaze', 'vision.segmentation'),
-    'scene': ('vision.scene-batch', 'vision.objects', 'vision.ocr', 'vision.frame-changes'),
+    'scene': ('vision.scene-batch', 'vision.objects', 'vision.ocr', 'vision.frame-changes', 'vision.depth'),
     'object_review': ('vision.objects',),
 }
 
@@ -285,6 +285,15 @@ RESOURCE_CACHE = {}
 RESOURCE_LOCK = Lock()
 
 
+def _resource_stamp(target):
+    """Revalidate cached paths after replacement or in-place edits without rereading weights per frame."""
+    try:
+        info = target.stat()
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns
+
+
 def model_resource(capability, default, path):
     """Resolve one local compatible weight artifact once per captured worker batch.
 
@@ -298,22 +307,22 @@ def model_resource(capability, default, path):
         return Path(value)
     key = (snapshot.fingerprint([capability]), str(path))
     with RESOURCE_LOCK:
-        if key not in RESOURCE_CACHE:
-            payload = {'modelPath': str(path), 'protocol': 'local-model-resource-v1'}
-            value = snapshot.invoke(capability, payload, default=default)
-            from voice_studio.mod_contract_bridge import validate_provider_output
-            validate_provider_output(capability, payload, value)
-            from voice_studio.mods import ModExecutionError
-            if not isinstance(value, dict) or not isinstance(value.get('modelPath'), str):
-                raise ModExecutionError('Model resource provider must return {modelPath: absolute local path}.')
-            target = Path(value['modelPath'])
-            if not target.is_absolute() or not target.is_file():
-                raise ModExecutionError('Selected model resource does not exist as an absolute local file.')
-            if len(RESOURCE_CACHE) >= 128:
-                RESOURCE_CACHE.clear()
-            RESOURCE_CACHE[key] = target
-        target = RESOURCE_CACHE[key]
-        if not target.is_file():
-            from voice_studio.mods import ModExecutionError
-            raise ModExecutionError('Previously selected model resource is no longer available.')
+        if key in RESOURCE_CACHE:
+            cached, stamp = RESOURCE_CACHE[key]
+            if stamp is not None and _resource_stamp(cached) == stamp:
+                return cached
+            del RESOURCE_CACHE[key]
+        payload = {'modelPath': str(path), 'protocol': 'local-model-resource-v1'}
+        value = snapshot.invoke(capability, payload, default=default)
+        from voice_studio.mod_contract_bridge import validate_provider_output
+        validate_provider_output(capability, payload, value)
+        from voice_studio.mods import ModExecutionError
+        if not isinstance(value, dict) or not isinstance(value.get('modelPath'), str):
+            raise ModExecutionError('Model resource provider must return {modelPath: absolute local path}.')
+        target = Path(value['modelPath'])
+        if not target.is_absolute() or not target.is_file():
+            raise ModExecutionError('Selected model resource does not exist as an absolute local file.')
+        if len(RESOURCE_CACHE) >= 128:
+            RESOURCE_CACHE.clear()
+        RESOURCE_CACHE[key] = target, _resource_stamp(target)
         return target

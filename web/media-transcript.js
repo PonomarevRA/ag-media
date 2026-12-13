@@ -110,7 +110,7 @@ function mountPreparationTabs(find) {
 }
 
 /** Connect file and live sources to the shared transcript and subtitle exports. */
-export function mountMediaTranscript(request, currentLanguage) {
+export function mountMediaTranscript(request, currentLanguage, dictionary) {
   const find = id => document.getElementById(id);
   const input = find("media-upload");
   const cancelFile = find("media-analysis-cancel");
@@ -150,7 +150,7 @@ export function mountMediaTranscript(request, currentLanguage) {
   const analysis = mountMediaAnalysis(find, rerunMediaStages);
   const stageSelection = mountAnalysisStageSelection(find, rerunMediaStages);
   const music = mountMusicSample(find, playback, request);
-  const dubbing = mountVideoDub(find, request);
+  const dubbing = mountVideoDub(find, request, dictionary);
   const previewStatus = find("media-preview-status");
   const videoExport = find("media-video-export");
   const videoExportStatus = find("media-video-export-status");

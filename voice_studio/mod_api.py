@@ -4,6 +4,30 @@ from voice_studio.mods import ModError
 from voice_studio.core.mcp_lanes import AsyncWorkLane
 
 
+def model_inventory(service, data):
+    """Project one registry revision, optionally querying the configured local speech endpoint."""
+    from voice_studio.builtin_mods.manager import enrich_catalog
+    from voice_studio.mods.model_options import model_catalog
+
+    fields = {'capability', 'task', 'language', 'memoryMiB', 'includeExternal'}
+    if set(data) - fields or type(data.get('includeExternal', False)) is not bool:
+        raise ModError("Invalid model inventory options")
+    for key in ('task', 'language'):
+        if data.get(key) is not None and (not isinstance(data[key], str) or len(data[key]) > 96):
+            raise ModError("Invalid task or language")
+    view = service.model_view(data.get('capability'))
+    compact = model_catalog(view, data.get('capability'))
+    result = enrich_catalog(compact, view, language=data.get('language'), task=data.get('task'),
+                            memory_mib=data.get('memoryMiB'), data_dir=service.data_dir)
+    if data.get('includeExternal') and data.get('capability') in (None, 'synthesis.tts'):
+        from voice_studio.synthesis import external_tts
+        try:
+            result['externalEngines'] = external_tts.discover()['models']
+        except external_tts.ExternalTTSError as exc:
+            result.update(externalEngines=[], externalError=str(exc))
+    return result
+
+
 def mod_operation(operation, data=None):
     """Apply one explicit settings action; discovery and templates never execute code."""
     data = {} if data is None else data
@@ -20,12 +44,21 @@ def mod_operation(operation, data=None):
         return get_contracts()
     if operation == 'list':
         return service.catalog()
+    if operation == 'models':
+        return model_inventory(service, data)
+    if operation == 'install':
+        from voice_studio.mods.model_install import install_model
+        if not {'id', 'capability'} <= data.keys() or set(data) - {
+                'id', 'capability', 'path', 'repo', 'revision', 'filename', 'sha256'}:
+            raise ModError("Expected id, capability and a supported model source")
+        return install_model(service, **data)
     if operation == 'rescan':
         return service.catalog()
     elif operation == 'enable':
         service.enable(data.get('id'), data.get('fingerprint'), data.get('enabled', True))
     elif operation == 'select':
-        service.select(data.get('capability'), data.get('id'))
+        return service.select(data.get('capability'), data.get('id'), model_id=data.get('modelId'),
+                              expected_revision=data.get('expectedRevision'))
     elif operation == 'configure':
         service.configure(data.get('id'), data.get('settings'))
     elif operation == 'template':
@@ -78,9 +111,24 @@ def register_mod_tools(mcp):
 
     @mcp.tool()
     @lane.offload
-    def media_mods_select(capability: str, id: str | None = None) -> dict:
-        """Select the provider for a capability; null restores the existing stage default."""
-        return mod_operation('select', {'capability': capability, 'id': id})
+    def media_models_list(capability: str | None = None, language: str | None = None,
+                          task: str | None = None, memoryMiB: int | None = None,
+                          includeExternal: bool = False) -> dict:
+        """List installed models and recommendations by task, language and weight budget in MiB.
+
+        Task accepts a capability or tts/asr/video/objects/depth/cleanup/audio/other.
+        Set includeExternal to query nested VoiceStudio engines on loopback.
+        """
+        return mod_operation('models', {'capability': capability, 'language': language, 'task': task,
+                                        'memoryMiB': memoryMiB, 'includeExternal': includeExternal})
+
+    @mcp.tool()
+    @lane.offload
+    def media_mods_select(capability: str, id: str | None = None, modelId: str | None = None,
+                          expectedRevision: int | None = None) -> dict:
+        """Select provider and optional model atomically for future runs. Null id restores host routing."""
+        return mod_operation('select', {'capability': capability, 'id': id, 'modelId': modelId,
+                                        'expectedRevision': expectedRevision})
 
     @mcp.tool()
     @lane.offload
@@ -91,7 +139,7 @@ def register_mod_tools(mcp):
     @mcp.tool()
     @lane.offload
     def media_mods_template(id: str, template: str = 'word-count') -> dict:
-        """Create a disabled editable local mod with an executable additional-stage example and tests."""
+        """Create a disabled local template: word-count, asr-seconds or whisper-local (GGML models)."""
         return mod_operation('template', {'id': id, 'template': template})
 
     @mcp.tool()

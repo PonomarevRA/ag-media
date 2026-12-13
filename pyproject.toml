@@ -17,7 +17,7 @@ py-modules = ["voice_paths"]
 include = ["voice_studio*"]
 
 [tool.setuptools.package-data]
-voice_studio = ["audio/native/*.swift", "vision/native/*.swift", "synthesis/native/*.swift"]
+voice_studio = ["builtin_mods/catalog.yaml", "mods/model-hosts.json", "audio/native/*.swift", "vision/native/*.swift", "synthesis/native/*.swift", "mods/templates/*/*.json", "mods/templates/*/*.py"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements-core.txt"]}
