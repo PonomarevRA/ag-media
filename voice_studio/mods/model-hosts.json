@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "huggingFace": {
+    "redirectHosts": [
+      "huggingface.co",
+      "cdn-lfs.huggingface.co",
+      "cdn-lfs.hf.co",
+      "cdn-lfs-us-1.hf.co",
+      "cdn-lfs-eu-1.hf.co",
+      "cas-bridge.xethub.hf.co",
+      "us.aws.cdn.hf.co",
+      "us.gcp.cdn.hf.co"
+    ]
+  }
+}
