@@ -1,5 +1,8 @@
 """Find visually matching motifs that also form a measured row."""
 
+from concurrent.futures import ThreadPoolExecutor
+import os
+
 import cv2
 import numpy as np
 
@@ -38,14 +41,37 @@ def seed_points(channel, side):
     return [(x, y) for _, x, y in proposals[:MAX_SEEDS]]
 
 
-def local_matches(channel, template, side):
+class _MatchBuffers:
+    """Hold per-channel scratch space. Parallel frames never share writable arrays."""
+
+    def __init__(self, channel):
+        """Allocate a flat score array so every scale gets contiguous rows."""
+        self.scores = np.empty(channel.size, dtype=np.float32)
+        self.patterns = {}
+
+    def compare(self, channel, template, size):
+        """Overwrite both destinations before the caller suppresses peaks in place."""
+        if size not in self.patterns:
+            self.patterns[size] = np.empty((size, size), dtype=template.dtype)
+        pattern = cv2.resize(template, (size, size), dst=self.patterns[size],
+                             interpolation=cv2.INTER_LINEAR)
+        rows, cols = channel.shape[0] - size + 1, channel.shape[1] - size + 1
+        if rows <= 0 or cols <= 0:
+            # OpenCV can reverse the inputs when a tiny frame fits inside the pattern.
+            return cv2.matchTemplate(channel, pattern, cv2.TM_CCOEFF_NORMED)
+        dest = self.scores[:rows * cols].reshape(rows, cols)
+        return cv2.matchTemplate(channel, pattern, cv2.TM_CCOEFF_NORMED, result=dest)
+
+
+def local_matches(channel, template, side, buffers=None):
     """Compare a motif at nearby scales and deduplicate physical occurrences."""
     matches = []
     gap = round(side * .7)
+    if buffers is None:
+        buffers = _MatchBuffers(channel)
     for scale in (.83, 1., 1.17):
         size = max(7, round(side * scale))
-        pattern = cv2.resize(template, (size, size), interpolation=cv2.INTER_LINEAR)
-        scores = cv2.matchTemplate(channel, pattern, cv2.TM_CCOEFF_NORMED)
+        scores = buffers.compare(channel, template, size)
         for _ in range(MAX_MATCHES):
             _, score, _, (x, y) = cv2.minMaxLoc(scores)
             if score < MATCH_THRESHOLD:
@@ -140,16 +166,29 @@ def channel_groups(channel, side):
     """Search proposals in one luminance or red–green contrast channel."""
     radius = side // 2
     groups = []
+    buffers = None
+    # All patches have the same shape and dtype. Keep at most MAX_SEEDS exact
+    # byte keys for this channel only, including negative results.
+    searches = {}
     for x, y in seed_points(channel, side):
         template = channel[y-radius:y+radius+1, x-radius:x+radius+1]
-        if np.std(template) < 2.5:
+        key = template.tobytes()
+        if key not in searches:
+            searches[key] = None
+            if np.std(template) < 2.5:
+                continue
+            if buffers is None:
+                buffers = _MatchBuffers(channel)
+            matches = local_matches(channel, template, side, buffers)
+            if len(matches) >= 3:
+                searches[key] = (matches, normalized_gradient_covariance(template))
+        if searches[key] is None:
             continue
-        matches = local_matches(channel, template, side)
-        if len(matches) >= 3:
-            covariance = normalized_gradient_covariance(template)
-            group = repeated_row(matches, np.array([x + .5, y + .5]), side, covariance)
-            if group is not None:
-                groups.append(group)
+        # Each seed has its own lattice origin even for pixel-identical motifs.
+        matches, covariance = searches[key]
+        group = repeated_row(matches, np.array([x + .5, y + .5]), side, covariance)
+        if group is not None:
+            groups.append(group)
     return groups
 
 
@@ -175,6 +214,35 @@ def consistent_appearance(lab, group):
     return span[0] <= 45 and np.linalg.norm(span[1:]) <= 26
 
 
+# Workers start on first submission. The outer geometry stage uses at most three frame workers.
+_COLOR_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="geometry-color")
+
+
+def parallel_color():
+    """Only overlap color and luminance on hosts with room for both worker groups."""
+    if os.getenv("AG_MEDIA_PILOT") != "1" or os.getenv("AG_MEDIA_PARALLEL_RHYTHM", "1") != "1":
+        return False
+    if os.getenv("VOICE_GEOMETRY_WORKERS") == "1":
+        return False
+    from voice_studio.core.media_resources import host_memory_mib, host_threads, resource_override
+    threads = resource_override("VOICE_CPU_BUDGET", host_threads())
+    return threads >= 8 and resource_override("VOICE_MEMORY_MIB", host_memory_mib()) >= 8192
+
+
+def channel_candidates(lab, side):
+    """Reuse a contiguous channel across all template searches. Keep the original ranking order."""
+    luminance = cv2.extractChannel(lab, 0)
+    color = cv2.extractChannel(lab, 1)
+    if np.ptp(color) < 10:
+        return channel_groups(luminance, side) if np.ptp(luminance) >= 10 else []
+    if np.ptp(luminance) < 10:
+        return channel_groups(color, side)
+    if parallel_color():
+        future = _COLOR_POOL.submit(channel_groups, color, side)
+        return channel_groups(luminance, side) + future.result()
+    return channel_groups(luminance, side) + channel_groups(color, side)
+
+
 def find_rhythms(frame):
     """Return measured motif centers and their apparent image-space period."""
     height, width = frame.shape[:2]
@@ -186,14 +254,7 @@ def find_rhythms(frame):
     # A patch spans the detail around each motif; phase estimates use only observed centers.
     side = max(13, int(round(min(work.shape[:2]) * .075)) | 1)
     lab = cv2.cvtColor(work, cv2.COLOR_BGR2LAB)
-    channels = [lab[:, :, 0]]
-    color = lab[:, :, 1]
-    if np.ptp(color) >= 10:
-        channels.append(color)
-    candidates = []
-    for channel in channels:
-        if np.ptp(channel) >= 10:
-            candidates.extend(channel_groups(channel, side))
+    candidates = channel_candidates(lab, side)
     selected = []
     for candidate in sorted(candidates, key=lambda item: -item["score"]):
         diagonal = .30 < abs(candidate["axis"][0]) < .95

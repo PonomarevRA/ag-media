@@ -20,7 +20,7 @@ from time import monotonic
 from voice_studio.core.media_resources import stage_threads
 from voice_studio.vision.scene_objects import iou
 from voice_studio.core.storage_cache import use_cache
-from voice_studio.vision.scene_ocr_reuse import ACTIVE_SCENE_OCR, scene_ocr_scope
+from voice_studio.vision.scene_ocr_reuse import current_scope, scene_ocr_scope
 from voice_studio.vision.recognition_input_policy import adaptive_inputs_enabled
 
 from voice_paths import RUNTIME_DIR, ensure_temporary_root, model_path
@@ -163,18 +163,58 @@ def merge_lines(lines, *, line_limit=24, keep_numbers=False, min_alnum=3):
     return sorted(kept[:line_limit], key=lambda row: (row["box"][1], row["box"][0]))
 
 
+def stream_crops(sessions, binary, paths, deadline):
+    """Keep completed OCR chunks if a native process stalls on a later crop."""
+    results = []
+    for offset in range(0, len(paths), 12):
+        now = monotonic()
+        if now >= deadline:
+            break
+        chunk = paths[offset:offset + 12]
+        # Bound one stalled worker and leave time for an independent recovery process.
+        rows = sessions.read(binary, chunk, min(deadline, now + 8))
+        if rows is None:
+            break
+        results.extend(rows)
+    return results
+
+
 def vision_batches(binary, jobs, workers, *, timeout=40):
     """Run up to two native batches while preserving crop order and fallback alignment."""
+    from voice_studio import inference_pilot
+    from voice_studio.vision.ocr_session import ACTIVE
+
     paths = [str(job[1]) for job in jobs]
-    scope = ACTIVE_SCENE_OCR.get()
+    scope = current_scope()
+    sessions = ACTIVE.get()
+    if sessions and Path(binary) != inference_pilot.ROOT / "bin/scene-ocr":
+        sessions = None
 
     def read(items):
         """Preserve alignment and allow a failed batch to fall back independently."""
         try:
             if scope is not None:
                 scope.engine_started()
+            remaining = timeout
+            if sessions:
+                deadline = monotonic() + timeout
+                prefix = stream_crops(sessions, binary, items, deadline)
+                if len(prefix) == len(items):
+                    return prefix
+                if scope is not None:
+                    scope.engine_started()
+                return prefix + read_once(items[len(prefix):], deadline - monotonic())
+            return read_once(items, remaining)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return [None] * len(items)
+
+    def read_once(items, remaining):
+        """Retry the unfinished suffix in a fresh process within the original time limit."""
+        if remaining <= 0:
+            return [None] * len(items)
+        try:
             raw = subprocess.check_output([str(binary)], input=json.dumps(items), text=True,
-                                          stderr=subprocess.DEVNULL, timeout=timeout)
+                                          stderr=subprocess.DEVNULL, timeout=remaining)
             result = json.loads(raw)
             if isinstance(result, list) and len(result) == len(items):
                 return result
@@ -190,10 +230,74 @@ def vision_batches(binary, jobs, workers, *, timeout=40):
     return first + second
 
 
+def native_batch_complete(rows):
+    """Treat malformed bundled readings as a failed crop, never as valid evidence."""
+    from math import isfinite
+
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return False
+        box = row.get("box")
+        if not isinstance(box, list) or len(box) != 4:
+            return False
+        for number in [row.get("score"), *box]:
+            if type(number) not in (int, float) or not isfinite(number):
+                return False
+    return True
+
+
+def native_readings(jobs, workers, compile_missing, adaptive_retry):
+    """Try compatible Vision code first, repairing only invalid slots within the deadline."""
+    from voice_studio import inference_pilot
+
+    bundled = None
+    if (inference_pilot.enabled() and hasattr(inference_pilot, "bundled_helper") and sys.platform == "darwin"
+            and os.getenv("VOICE_SCENE_OCR", "auto") != "tesseract"):
+        source = Path(__file__).with_name("native") / "scene_ocr.swift"
+        bundled = inference_pilot.bundled_helper(source, "scene-ocr")
+    if not bundled:
+        binary = vision_binary(compile_missing=compile_missing)
+        if not binary:
+            return None
+        options = {"timeout": 6} if adaptive_retry else {}
+        return vision_batches(binary, jobs, workers, **options)
+
+    timeout = 6 if adaptive_retry else 40
+    deadline = monotonic() + timeout
+    # Reserve time to recover a stalled first batch instead of silently switching OCR engines.
+    initial = min(25, timeout) if len(jobs) >= 12 else timeout
+    batches = vision_batches(bundled, jobs, workers, timeout=initial)
+    missing = []
+    for index, batch in enumerate(batches):
+        if not native_batch_complete(batch):
+            batches[index] = None
+            missing.append(index)
+    inference_pilot.event("scene_ocr_bundle", crops=len(jobs), failed=len(missing), workers=workers)
+    if not missing or deadline <= monotonic():
+        return batches
+    try:
+        # The stock builder can take up to 25 seconds. Keep retries within the batch budget.
+        binary = vision_binary(compile_missing=compile_missing and deadline - monotonic() > 25)
+        remaining = deadline - monotonic()
+        if not binary and remaining > 0 and not adaptive_retry:
+            binary = bundled
+        if binary and remaining > 0:
+            failed = [jobs[index] for index in missing]
+            repairs = vision_batches(binary, failed, workers, timeout=remaining)
+            for index, rows in zip(missing, repairs):
+                if native_batch_complete(rows):
+                    batches[index] = rows
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return batches
+
+
 def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=False, tess_language=None,
                  tess_min_score=None):
     """Read crop-relative geometry with native OCR and bounded Tesseract repair."""
-    scope = ACTIVE_SCENE_OCR.get()
+    scope = current_scope()
     cores = stage_threads(os.cpu_count() or 1)
     setting = os.getenv("VOICE_SCENE_OCR_WORKERS")
     workers = 2 if (setting == "2" and cores >= 4) or (setting is None and cores >= 8) else 1
@@ -202,11 +306,11 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
     command = shutil.which("tesseract")
     fallback_ready = command and all((TESSDATA / f"{lang}.traineddata").is_file() for lang in ("rus", "eng"))
     try:
-        binary = None if backend == 'tesseract' else vision_binary(compile_missing=compile_vision or not fallback_ready)
-        if binary:
-            options = {"timeout": 6} if adaptive_retry else {}
-            batches = vision_batches(binary, jobs, workers, **options)
-            stages["apple-vision"] = "partial" if None in batches else "ok"
+        if backend != "tesseract":
+            native = native_readings(jobs, workers, compile_vision or not fallback_ready, adaptive_retry)
+            if native is not None:
+                batches = native
+                stages["apple-vision"] = "partial" if None in batches else "ok"
     except (OSError, ValueError, subprocess.SubprocessError):
         stages["apple-vision"] = "partial"
     missing = [index for index, batch in enumerate(batches)
@@ -248,7 +352,7 @@ def measure_scene_ocr(operation):
     @wraps(operation)
     def measured(jobs, **options):
         """Preserve the unspecialized OCR path outside a scene scope."""
-        scope = ACTIVE_SCENE_OCR.get()
+        scope = current_scope()
         if scope is None or not jobs:
             return operation(jobs, **options)
         with scope.request(len(jobs)), execution_scope():
@@ -266,7 +370,7 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
     """Project OCR onto the source, allowing a short label in an isolated-line crop."""
     if not jobs:
         return {}, {}
-    scope = ACTIVE_SCENE_OCR.get()
+    scope = current_scope()
 
     options = {"tess_language": tess_language} if tess_language else {}
     if tess_min_score is not None:
@@ -283,24 +387,22 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
 
     use_adaptive = adaptive_inputs_enabled() and backend is None
 
-    def read(selected):
-        """Retry failed or empty crops without replacing established OCR evidence."""
-        batches, statuses = native(selected)
-        if use_adaptive and any(state in {"ok", "partial"} for state in statuses.values()):
-            from voice_studio.vision.recognition_ocr_retry import retry_empty_ocr
-
-            try:
-                batches = retry_empty_ocr(selected, batches, corrected, scope)
-            except (ImportError, OSError, ValueError, subprocess.SubprocessError):
-                pass
-        return batches, statuses
-
     if scope is None:
-        batches, statuses = read(jobs)
+        batches, statuses = native(jobs)
     else:
+        # Crops use local coordinates. Time, offset and final line filtering belong to collect_lines.
         identity = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"), use_adaptive,
                     tess_language, tess_min_score)
-        batches, statuses = scope.read_native(jobs, read, identity)
+        batches, statuses = scope.read_native(jobs, native, identity)
+
+    # Retry quotas and per-frame evidence belong to the original timeline, including duplicates.
+    if use_adaptive and any(state in {"ok", "partial"} for state in statuses.values()):
+        from voice_studio.vision.recognition_ocr_retry import retry_empty_ocr
+
+        try:
+            batches = retry_empty_ocr(jobs, batches, corrected, scope)
+        except (ImportError, OSError, ValueError, subprocess.SubprocessError):
+            pass
     minimum = 1 if page_mode == ISOLATED_LINE_MODE else 3
     return collect_lines(jobs, batches, line_limit=line_limit, keep_numbers=keep_numbers, min_alnum=minimum), statuses
 

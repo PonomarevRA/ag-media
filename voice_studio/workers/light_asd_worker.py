@@ -1,5 +1,6 @@
 """Score time-aligned local audio and tracked faces with the pinned Light-ASD model."""
 
+from voice_studio import inference_pilot
 from voice_studio.mod_runtime import model_resource, is_replacement
 
 from argparse import ArgumentParser
@@ -97,7 +98,8 @@ def group_face_previews(previews, aliases):
     return photos, attributes
 
 
-def load_frames(video_path, yunet_path, signatures, storage, sampling="dense", pilot=None, expressions=None):
+def load_frames(video_path, yunet_path, signatures, storage, sampling="dense", pilot=None, expressions=None,
+                *, preparing=False):
     """Spool grayscale frames and match detections against recent same-shot tracks."""
     video = cv2.VideoCapture(str(video_path))
     try:
@@ -110,22 +112,43 @@ def load_frames(video_path, yunet_path, signatures, storage, sampling="dense", p
         height = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
         def create_detector():
             """Use identical model parameters for every independent detector."""
-            return cv2.FaceDetectorYN.create(str(yunet_path), '', (width, height), 0.78, 0.30, 500)
+            detector = cv2.FaceDetectorYN.create(str(yunet_path), '', (width, height), 0.78, 0.30, 500)
+            try:
+                from voice_studio.flow_native import wrap_yunet
+            except ImportError:
+                return detector
+            return wrap_yunet(detector, yunet_path)
 
         frames = GrayFrames(storage, width, height)
         source = source_frames(video, frames, height)
-        with closing(detect_source_frames(source, create_detector, sampling)) as detections:
+        with closing(detect_source_frames(source, create_detector, sampling,
+                                         weights=yunet_path, size=(width, height), preparing=preparing)) as detections:
             return scan_tracks(detections, signatures, frames, width, height, pilot, expressions)
     finally:
         video.release()
 
 
-def detect_source_frames(source, create_detector, sampling):
+def detect_source_frames(source, create_detector, sampling, *, weights=None, size=None, preparing=False):
     """Select dense or adaptive detection while preserving source frame order."""
     cores = stage_threads(host_threads())
     worker_default = "3" if cores >= 10 else "2" if cores >= 8 else "1"
     workers = os.getenv("VOICE_YUNET_WORKERS", worker_default)
-    if sampling == "dense":
+    from voice_studio import inference_pilot
+    if sampling == "dense" and inference_pilot.enabled():
+        from voice_studio.vision.frame_batch import batch_width
+        from voice_studio.core.media_resources import resource_override
+        count = resource_override("VOICE_YUNET_WORKERS", min(cores, batch_width()))
+        from voice_studio.model_manager import MANAGER
+        count = MANAGER.face_workers(count, preparing=preparing)
+        if count > 1:
+            from voice_studio.vision.yunet_tensor import selected_width, tensor_detections
+            width = selected_width(weights, count, size)
+            if width and not is_replacement("vision.faces", "builtin.yunet"):
+                yield from tensor_detections(source, weights, create_detector, workers=count, width=width)
+                return
+            yield from parallel_detections(source, create_detector, workers=count, reuse_identical=True)
+            return
+    elif sampling == "dense":
         if workers == "3" and cores >= 10:
             yield from parallel_detections(source, create_detector, workers=3)
             return
@@ -140,27 +163,49 @@ def detect_source_frames(source, create_detector, sampling):
             yield sample, detector.detect(sample.color)[1], True
 
 
-def parallel_detections(source, create_detector, *, workers=2):
-    """Run private detector instances with an ordered queue of four decoded frames."""
+def parallel_detections(source, create_detector, *, workers=2, reuse_identical=False):
+    """Keep ordered source frames in a bounded queue with one YuNet per thread."""
     state = local()
 
     def initialize():
         """Each OpenCV worker owns its detector and input workspace."""
         state.detector = create_detector()
 
-    def detect(sample):
-        """Return measurements linked to the exact input frame."""
-        return sample, state.detector.detect(sample.color)[1], True
+    def detect(image):
+        """Forward a private immutable frame through the thread's detector."""
+        return state.detector.detect(image)[1]
 
-    # Refill one slot at a time so a slow frame cannot stall all subsequent submissions.
+    def ordered(entry):
+        """Give each frame independent output even when its pixels repeat."""
+        sample, future = entry
+        result = future.result()
+        if reuse_identical and result is not None:
+            result = result.copy()
+        return sample, result, True
+
+    depth = 2 * workers if reuse_identical else 4
+    previous = future = None
+    repeats = count = 0
     with ThreadPoolExecutor(max_workers=workers, initializer=initialize, thread_name_prefix="yunet") as executor:
         pending = deque()
         for sample in source:
-            pending.append(executor.submit(detect, sample))
-            if len(pending) == 4:
-                yield pending.popleft().result()
+            image = sample.color
+            same = (reuse_identical and previous is not None and not sample.cut
+                    and previous.shape == image.shape and cv2.norm(previous, image, cv2.NORM_INF) == 0)
+            if same:
+                repeats += 1
+            else:
+                future = executor.submit(detect, image)
+            previous = image
+            count += 1
+            pending.append((sample, future))
+            if len(pending) >= depth:
+                yield ordered(pending.popleft())
         while pending:
-            yield pending.popleft().result()
+            yield ordered(pending.popleft())
+    if reuse_identical:
+        from voice_studio.inference_pilot import event
+        event("yunet_batch", workers=workers, frames=count, identical=repeats)
 
 
 def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=None, expressions=None):
@@ -170,7 +215,12 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
     shots, previews = [], {}
     identity_cuts, estimated_frames = [], []
     color = FaceColorSampler()
+    started = perf_counter()
+    tracking = 0.0
+    trace = inference_pilot.enabled() and os.getenv("AG_MEDIA_PILOT_EVENTS")
     for sample, detections, measured in detections_by_frame:
+        if trace:
+            received = perf_counter()
         if pilot is not None:
             detections = pilot.augment(sample, detections, measured)
         frame_number, frame = sample.number, sample.color
@@ -180,6 +230,8 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
         if not measured:
             estimated_frames.append(frame_number)
         if detections is None:
+            if trace:
+                tracking += perf_counter() - received
             continue
         recent = {index: seen for index, seen in recent.items() if frame_number - seen <= 5}
         matches = []
@@ -227,6 +279,12 @@ def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=No
         if has_identity_cut:
             identity_cuts.append(frame_number * 40)
             capture_shot(frame, frame_number, shots)
+        if trace:
+            tracking += perf_counter() - received
+    if trace:
+        elapsed = perf_counter() - started
+        inference_pilot.event("asd_scan", frames=len(frames), tracks=len(tracks), elapsed_ms=round(elapsed * 1000),
+                              tracking_ms=round(tracking * 1000), source_wait_ms=round((elapsed - tracking) * 1000))
     return FaceScan(frames, tracks, width, height, shots, previews, identity_cuts, estimated_frames,
                     pilot.data() if pilot is not None else None, expressions, color)
 
@@ -274,9 +332,24 @@ def mouth_crop(frame, size, x_center, y_center, *, scratch=None):
     return cv2.copyMakeBorder(crop, *border, cv2.BORDER_CONSTANT | cv2.BORDER_ISOLATED, dst=output, value=110)
 
 
-def build_features(frames, track, samples, *, scratch=None):
-    """Align normalized face crops with 16 kHz MFCC features."""
-    from voice_studio.vendor.speech_features.base import mfcc as speech_mfcc
+def track_mfcc(samples, first, last):
+    """Compute one face track's 16 kHz features on the half-open 25 fps interval."""
+    from voice_studio.vendor.speech_features.base import mfcc
+
+    return mfcc(samples[first * 640:last * 640], 16000, numcep=13, winlen=.025, winstep=.01)
+
+
+def window_mfcc(samples):
+    """Reuse exact intervals only within this audio window, retaining at most eight matrices."""
+    @lru_cache(maxsize=8)
+    def lookup(first, last):
+        """Keep both edges in the key since pre-emphasis and final padding depend on them."""
+        return track_mfcc(samples, first, last)
+    return lookup
+
+
+def build_features(frames, track, samples, *, scratch=None, acoustic=None):
+    """Align private face crops with borrowed, read-only 16 kHz MFCC features."""
     from scipy.ndimage import median_filter
 
     source_frames, boxes = zip(*track)
@@ -288,8 +361,8 @@ def build_features(frames, track, samples, *, scratch=None):
         median_filter(value, size=13, mode='nearest')
         for value in [np.maximum(width, height) / 2, x + width / 2, y + height / 2]
     ]
-    audio = samples[source_frames[0] * 640:(source_frames[-1] + 1) * 640]
-    mfcc = speech_mfcc(audio, 16000, numcep=13, winlen=.025, winstep=.01)
+    first, last = source_frames[0], source_frames[-1] + 1
+    mfcc = acoustic(first, last) if acoustic is not None else track_mfcc(samples, first, last)
     count = min(len(frame_indices), len(mfcc) // 4)
     # Only retain the model's 112px crop and reuse one resize buffer.
     crops = np.empty((count, 112, 112), dtype=np.uint8)
@@ -421,9 +494,8 @@ def summarize(scores, track, span, frames):
         'representative': representative,
     }
 
-def run(args, *, include_identity=False, clothing_worker=None):
-    """Score tracked faces, with private descriptors only for the window protocol."""
-    start = perf_counter()
+def prepare_scan(args, storage):
+    """Prepare frame-dependent measurements only, keeping the grayscale spool open."""
     signatures = Signatures(args.sface)
     pilot = None
     if args.person_pilot_source:
@@ -432,9 +504,39 @@ def run(args, *, include_identity=False, clothing_worker=None):
         pilot = PersonFacePilot(args.person_pilot_source, args.person_pilot_formats,
                                 args.person_pilot_offset, args.person_pilot_model, args.yunet,
                                 count_only=args.person_pilot_count_only)
-    with TemporaryFile() as storage:
-        expressions = ExpressionClassifier(getattr(args, "expressions_model", None))
-        scan = load_frames(args.video, args.yunet, signatures, storage, args.yunet_sampling, pilot, expressions)
+    expressions = ExpressionClassifier(getattr(args, "expressions_model", None))
+    scan = load_frames(args.video, args.yunet, signatures, storage, args.yunet_sampling, pilot, expressions,
+                       preparing=bool(args.prepare))
+    return signatures, scan
+
+
+def run(args, *, include_identity=False, clothing_worker=None, pending=None, startup=None):
+    """Use a prepared window at most once and keep speech-dependent scoring unchanged."""
+    start = perf_counter()
+    if startup is not None:
+        startup.begin(args)
+    if args.prepare and pending is not None:
+        if len(pending) >= 2 or args.prepare in pending:
+            raise ValueError("Too many staged windows")
+        storage = TemporaryFile()
+        try:
+            pending[args.prepare] = (storage, *prepare_scan(args, storage))
+        except BaseException:
+            storage.close()
+            raise
+        return {"prepared":args.prepare}
+    if args.consume and pending is not None:
+        storage, signatures, scan = pending.pop(args.consume)
+    else:
+        storage = TemporaryFile()
+        try:
+            signatures, scan = prepare_scan(args, storage)
+        except BaseException:
+            storage.close()
+            raise
+    with storage:
+        if startup is not None and args.spans_ms:
+            startup.finish()
         result = score_scan(args, signatures, scan, start, include_identity=include_identity,
                             clothing_worker=clothing_worker)
     if args.photo_source:
@@ -448,27 +550,45 @@ def run(args, *, include_identity=False, clothing_worker=None):
 
 
 def score_spans(args, frames, tracks, aliases, spans, color=None):
-    """Load Light-ASD dependencies only for windows with audio evidence to score."""
+    """Load weights and score tracks only for windows with audio evidence."""
+    started = perf_counter()
     import torch
     from scipy.io import wavfile
 
     sample_rate, samples = wavfile.read(args.audio)
     if sample_rate != 16000 or samples.ndim != 1 or samples.dtype != np.int16:
         raise ValueError('Audio must be 16 kHz mono 16-bit PCM WAV')
-    network, classifier = load_model(model_resource('vision.active-speaker', 'builtin.light-asd', args.weights))
+    from voice_studio.workers import asd_compute
+
+    weights = model_resource('vision.active-speaker', 'builtin.light-asd', args.weights)
+    network, classifier = load_model(weights)
+    scorer = asd_compute.select(network, classifier, weights)
     activity = {}
     threshold = getattr(args, "activity_change_threshold", None)
     remaining = MAX_RECHECKS if threshold or (color and color.mouth) else 0
     rechecks = {"attempted": 0, "accepted": 0}
 
     inputs = AudioVisualScratch()
+    ready = perf_counter()
+    feature_time = score_time = 0.0
+    model_calls = scored_frames = 0
 
     def infer(video, audio):
         """Use the resident Light-ASD model for a baseline or clipped follow-up."""
-        return audio_visual_scores(network, classifier, video, audio, scratch=inputs,
-                                   audio_worker=audio_worker)
+        nonlocal score_time, model_calls, scored_frames
+        before = perf_counter()
+        scores = asd_compute.attempt(scorer, video, audio)
+        if scores is None:
+            scores = audio_visual_scores(network, classifier, video, audio, scratch=inputs,
+                                         audio_worker=audio_worker)
+        score_time += perf_counter() - before
+        model_calls += 1
+        scored_frames += len(video)
+        return scores
 
     crop_scratch = None
+    share = inference_pilot.enabled() and os.getenv("AG_MEDIA_ASD_MFCC", "1") == "1"
+    acoustic = window_mfcc(samples) if share and len(tracks) > 1 else None
     cores = stage_threads(host_threads())
     can_overlap = cores >= 14 and 2 * torch.get_num_threads() + 2 <= cores
     audio_scope = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-audio") if can_overlap else nullcontext()
@@ -485,7 +605,9 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
                 continue
             if crop_scratch is None:
                 crop_scratch = CropScratch(frames.shape)
-            video, audio = build_features(frames, track, samples, scratch=crop_scratch)
+            before = perf_counter()
+            video, audio = build_features(frames, track, samples, scratch=crop_scratch, acoustic=acoustic)
+            feature_time += perf_counter() - before
             if len(video) < 2:
                 continue
             scores = infer(video, audio)
@@ -511,6 +633,10 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
                         result["changeReview"] = 1
                         rechecks["accepted"] += 1
                     span['candidates'].append(result)
+    inference_pilot.event("asd_scores", tracks=len(activity), model_calls=model_calls, frames=scored_frames,
+                          mfcc_hits=acoustic.cache_info().hits if acoustic is not None else 0,
+                          ready_ms=round((ready - started) * 1000), features_ms=round(feature_time * 1000),
+                          score_ms=round(score_time * 1000), elapsed_ms=round((perf_counter() - started) * 1000))
     return activity, rechecks
 
 
@@ -518,6 +644,7 @@ def score_scan(args, signatures, scan, start, *, include_identity=False, clothin
     """Package a scan, optionally adding descriptors for private window transport."""
     frames, tracks = scan.frames, scan.tracks
     qualities = {track: preview[0] for track, preview in scan.previews.items()}
+    identity_started = perf_counter()
     aliases, matches = group_tracks(tracks, signatures.samples, qualities=qualities)
     tracked = perf_counter()
     spans = [dict(span, candidates=[]) for span in args.spans_ms]
@@ -527,6 +654,9 @@ def score_scan(args, signatures, scan, start, *, include_identity=False, clothin
     aliases, outfits, clothing = review_clothing(args.video, tracks, signatures.samples, aliases,
                                                 scan.width, scan.height, active_faces, worker=clothing_worker)
     dressed = perf_counter()
+    inference_pilot.event("asd_review", tracks=len(tracks), faces=len(set(aliases.values())),
+                          identity_ms=round((tracked - identity_started) * 1000),
+                          clothing_ms=round((dressed - scored) * 1000))
     for span in spans:
         for candidate in span["candidates"]:
             candidate["face"] = aliases[candidate["track"]]
@@ -645,18 +775,23 @@ def parse_arguments(arguments=None):
     parser.add_argument('--person-pilot-formats')
     parser.add_argument('--person-pilot-offset', type=int, default=0)
     parser.add_argument('--person-pilot-count-only', action='store_true')
+    parser.add_argument("--prepare")
+    parser.add_argument("--consume")
     return parser.parse_args(arguments)
 
 def serve_windows():
     """Accept one internal request at a time and keep model weights between windows."""
     from contextlib import redirect_stdout
+    from voice_studio.workers.asd_startup import WorkerStartup
 
     output = sys.stdout
-    with clothing_worker_session() as clothing:
+    pending = {}
+    with clothing_worker_session() as clothing, closing(WorkerStartup()) as startup:
         for line in sys.stdin:
             try:
                 with redirect_stdout(sys.stderr):
-                    result = run(parse_arguments(json.loads(line)), include_identity=True, clothing_worker=clothing)
+                    result = run(parse_arguments(json.loads(line)), include_identity=True, clothing_worker=clothing,
+                                 pending=pending, startup=startup)
                 reply = json.dumps({"result": result}, separators=(",", ":"), allow_nan=False)
             except (Exception, SystemExit):
                 reply = '{"error":"window-failed"}'

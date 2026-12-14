@@ -36,9 +36,29 @@ def first_window(pending):
             wait(waiting, timeout=POLL_SECONDS, return_when=FIRST_COMPLETED)
 
 
+def activity_lanes(count):
+    """Bound independent Light-ASD processes by RAM, CPU and the number of windows."""
+    from voice_studio import inference_pilot
+    from voice_studio.model_manager import MANAGER
+    from voice_studio.core.media_resources import resource_override
+    if not parallel_activity_windows(count):
+        return 1
+    if not inference_pilot.enabled():
+        return 2
+    limits = MANAGER.plan()
+    if not limits.overlap or limits.threads < 12 or limits.memory_mib < 24576:
+        return 1
+    lanes = 3 if count >= 6 and limits.threads >= 14 and limits.resident_mib >= 8192 else 2
+    return resource_override("AG_MEDIA_ACTIVITY_LANES", lanes)
+
+
 def ordered_windows(plan, command, imports, measure):
     """Yield one ordered result at a time. Callers must close this iterator on early exit."""
-    if not parallel_activity_windows(len(plan)):
+    from voice_studio.inference_pilot import event, enabled
+    from voice_studio.vision.activity_startup import join_font_scan
+    width = activity_lanes(len(plan))
+    event("activity_schedule", lanes=width, windows=len(plan))
+    if width == 1:
         with ActivityWorkerSession(command, imports) as worker:
             for window in plan:
                 check_cancelled()
@@ -48,26 +68,53 @@ def ordered_windows(plan, command, imports, measure):
     stopped = Event()
 
     def run(window, worker):
-        """Let local teardown cancel both decoders without cancelling the parent upload."""
+        """Let local teardown cancel active decoders without cancelling the parent upload."""
         with analysis_cancellation(stopped):
             return measure(window, worker)
 
     with ExitStack() as stack:
-        workers = [stack.enter_context(ActivityWorkerSession(command, imports)) for _ in range(2)]
-        # Join the two single-thread lanes before closing their private worker pipes.
+        from voice_studio.vision.early_activity import take_workers
+        workers = take_workers(plan, command, width)
+        if workers is None:
+            workers = make_workers(stack, command, imports, width)
+        else:
+            # With prepared faces the first three clothing workers can race font discovery.
+            # Unprepared lanes naturally overlap that one-time work with the initial scan.
+            if any(worker.prepared for worker in workers):
+                join_font_scan()
+            # The outer upload owns these sessions. Free native memory before scene analysis.
+            for worker in workers:
+                stack.callback(worker.close_child)
+        # Join the single-thread lanes before closing their private worker pipes.
         lanes = [stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="asd-lane"))
                  for _ in workers]
+        # A second queued wave lets a free lane continue even if an earlier window
+        # is still being scored. Output stays ordered and each child remains serial.
+        ahead = enabled() and os.getenv("AG_MEDIA_ASD_LOOKAHEAD", "1") == "1"
+        capacity = width * 2 if ahead else width
         pending = deque()
         try:
             for index, window in enumerate(plan):
                 check_cancelled()
-                lane = index % 2
+                lane = index % width
                 pending.append(submit_with_context(lanes[lane], run, window, workers[lane]))
-                if len(pending) == 2:
+                if len(pending) == capacity:
                     yield first_window(pending)
-            if pending:
+            while pending:
                 yield first_window(pending)
         finally:
             stopped.set()
             for task in pending:
                 task.cancel()
+
+
+def make_workers(stack, command, imports, width):
+    """Allocate a private session per lane within the active upload lifetime."""
+    from voice_studio.core.media_resources import resource_override
+    workers = [stack.enter_context(ActivityWorkerSession(command, imports)) for _ in range(width)]
+    for worker in workers:
+        worker.prepared = set()
+        worker.env["AG_MEDIA_FLOW_FACE_LANES"] = str(width)
+        if width > 2:
+            worker.env["AG_MEDIA_VISION_BATCH"] = str(resource_override("AG_MEDIA_VISION_BATCH", 3))
+    return workers

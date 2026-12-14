@@ -1,5 +1,6 @@
 """Run the local Sherpa-ONNX audio tagger on overlapping PCM windows."""
 
+from voice_studio import flow_native
 from voice_studio.mod_runtime import model_provider
 
 from array import array
@@ -46,6 +47,21 @@ def classify_zipformer(wav, duration_ms):
         return [], "failed"
 
 
+def classify_window(tagger, pcm, rate, size):
+    """Compute one padded window and retain the strongest mapped labels."""
+    samples = [value / 32768 for value in pcm]
+    samples.extend([0.0] * (size - len(pcm)))
+    stream = tagger.create_stream()
+    stream.accept_waveform(rate, samples)
+    scores = {}
+    # Music and background sounds can coexist with a higher scoring speech class.
+    for event in tagger.compute(stream, top_k=527):
+        label = CLASS_MAP.get(event.index)
+        if label and event.prob >= .15:
+            scores[label] = max(scores.get(label, 0), event.prob)
+    return scores
+
+
 def window_tags(wav):
     """Return scored events using one CPU session and a bounded audio buffer."""
     import sherpa_onnx as sherpa
@@ -55,6 +71,9 @@ def window_tags(wav):
     )
     config = sherpa.AudioTaggingConfig(model=model, labels=str(LABELS))
     tagger = sherpa.AudioTagging(config)
+    calls = None
+    if flow_native.builtin(MODEL, "model.int8.onnx"):
+        calls = flow_native.NativeCalls(tagger, "model.int8.onnx", "sherpa")
     with wave.open(str(wav)) as audio:
         rate = audio.getframerate()
         if rate != 16000 or audio.getnchannels() != 1 or audio.getsampwidth() != 2:
@@ -67,18 +86,14 @@ def window_tags(wav):
             pcm = array("h", audio.readframes(size))
             if sys.byteorder != "little":
                 pcm.byteswap()
-            samples = [value / 32768 for value in pcm]
-            samples.extend([0.0] * (size - len(pcm)))
-            stream = tagger.create_stream()
-            stream.accept_waveform(rate, samples)
-            scores = {}
-            # Music and background sounds can coexist with a higher scoring speech class.
-            for event in tagger.compute(stream, top_k=527):
-                label = CLASS_MAP.get(event.index)
-                if label and event.prob >= .15:
-                    scores[label] = max(scores.get(label, 0), event.prob)
+            if calls is None:
+                scores = classify_window(tagger, pcm, rate, size)
+            else:
+                scores = calls.call(pcm, lambda model, data: classify_window(model, data, rate, size))
             yield {"start": start / rate, "end": (start + len(pcm)) / rate,
                    "scores": [{"label": label, "score": score} for label, score in scores.items()]}
+    if calls:
+        calls.finish()
 
 
 if __name__ == "__main__":

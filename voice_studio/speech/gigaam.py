@@ -1,14 +1,17 @@
 """Run the optional Russian ASR provider outside the Studio process."""
 
 import json
+import os
 import subprocess
 import sys
 from threading import Lock
 
 from voice_paths import model_path
+from voice_studio.model_manager import MANAGER
 from voice_studio.core.analysis_cancel import acquire_for_analysis, analysis_check_output
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready
 from voice_studio.core.worker_process import worker_command
+from voice_studio.speech.gigaam_resident import RESIDENT
 
 
 GIGAAM_ID = "builtin.gigaam-v4"
@@ -16,6 +19,16 @@ GIGAAM_CAPABILITY = "speech.asr.ru"
 GIGAAM_MODEL = "gigaam-v4-rnnt-int8"
 MODEL_FILES = ("v4_rnnt_encoder.int8.onnx", "v4_rnnt_advance.onnx", "v4_rnnt_e2e_vocab.txt")
 SLOT = Lock()
+
+
+def close_worker():
+    """Release the optional resident process without resetting lifetime counters."""
+    RESIDENT.close()
+
+
+def worker_stats():
+    """Report resident activity without exposing transcripts or filenames."""
+    return RESIDENT.stats()
 
 
 def gigaam_ready():
@@ -42,6 +55,8 @@ def russian_provider(snapshot):
 
 def run_gigaam(payload):
     """Decode one canonical PCM recording, returning Whisper-compatible timed rows."""
+    from voice_studio import inference_pilot
+
     job, = payload["jobs"]
     wav, _ = job
     options = payload.get("options", [])
@@ -49,9 +64,16 @@ def run_gigaam(payload):
     if not acquire_for_analysis(SLOT, 20):
         raise ValueError("GigaAM занята другим заданием.")
     try:
+        paths = [model_path("gigaam-v4", name) for name in MODEL_FILES]
+        words = "-sow" in options
+        if inference_pilot.enabled() and os.getenv("VOICE_GIGAAM_MODE", "resident") == "resident":
+            threads = min(MANAGER.plan().threads, inference_pilot.threads(threads or 4))
+            with MANAGER.lease("gigaam", 640, close_worker) as resident:
+                if resident:
+                    return [RESIDENT.run(wav, paths, words, threads, inference_pilot.idle_seconds(), timeout=240)]
+        close_worker()
         command = worker_command(sys.executable, "voice_studio.speech.gigaam_worker", wav,
-                                 *[model_path("gigaam-v4", name) for name in MODEL_FILES],
-                                 int("-sow" in options), threads or 4)
+                                 *paths, int(words), threads or 4)
         body = analysis_check_output(command, env=runtime_environment("gigaam"),
                                        stderr=subprocess.DEVNULL, timeout=240)
         return [json.loads(body)]

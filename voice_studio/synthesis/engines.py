@@ -10,7 +10,6 @@ import subprocess
 import urllib.request
 import wave
 
-import msgpack
 
 from voice_studio.core.analysis_cancel import run_analysis_process
 
@@ -166,6 +165,10 @@ def generate(model, job, demo):
         commercial_voice.generate(model, json.dumps(job), bounded_timeout(deadline, 900))
         return
     if model == "fish":
+        try:
+            import msgpack
+        except ImportError as exc:
+            raise ValueError("Для Fish Speech нужен пакет msgpack.") from exc
         refs = [{"audio": Path(item["path"]).read_bytes(), "text": item["text"]}
                 for item in job["references"]]
         body = {"text": job["text"], "references": refs, "format": "wav",

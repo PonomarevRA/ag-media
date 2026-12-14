@@ -33,7 +33,8 @@ def session(path, threads):
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    return ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"])
+    from voice_studio.flow_ort import attach
+    return attach(path, ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"]))
 
 
 def read_pcm(wav):
@@ -80,7 +81,7 @@ def speech_windows(audio):
 
 
 class Decoder:
-    """Reuse the installed encoder, decoder and frontend for all windows in one recording."""
+    """Reuse the installed encoder, decoder and frontend across independent windows."""
 
     def __init__(self, encoder, advance, vocabulary, threads):
         """Load the two paired ONNX graphs and the formatted SentencePiece vocabulary."""
@@ -171,11 +172,36 @@ def transcribe(wav, encoder, advance, vocab, words, threads):
     ort.disable_telemetry_events()
     audio = read_pcm(wav)
     model = Decoder(encoder, advance, vocab, max(1, min(8, int(threads))))
+    return decode_audio(audio, model, words == "1")
+
+
+def decode_audio(audio, model, words):
+    """Keep window state, timestamps and output local to the current recording."""
     result = []
     for left, start, end, window in speech_windows(audio):
         result.extend(timed_words(model.decode(window), left, start, end))
-    return {"transcription": result if words == "1" else phrase_rows(result), "result": {"language": "ru"}}
+    return {"transcription": result if words else phrase_rows(result), "result": {"language": "ru"}}
+
+
+def reply(model, line):
+    """Return one complete response and release request data before waiting again."""
+    request = json.loads(line)
+    result = decode_audio(read_pcm(request["wav"]), model, request["words"])
+    print(json.dumps({"id": request["id"], "body": result}, allow_nan=False), flush=True)
+
+
+def serve(threads, encoder, advance, vocab):
+    """Load one immutable model configuration. Any failure ends this worker."""
+    ort.disable_telemetry_events()
+    model = Decoder(encoder, advance, vocab, max(1, min(8, int(threads))))
+    while line := sys.stdin.buffer.readline(65537):
+        if len(line) > 65536 or not line.endswith(b"\n"):
+            raise ValueError("Invalid GigaAM request frame")
+        reply(model, line)
 
 
 if __name__ == "__main__":
-    print(json.dumps(transcribe(*sys.argv[1:]), ensure_ascii=False))
+    if sys.argv[1:2] == ["--resident"]:
+        serve(*sys.argv[2:])
+    else:
+        print(json.dumps(transcribe(*sys.argv[1:]), ensure_ascii=False))

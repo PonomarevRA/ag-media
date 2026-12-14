@@ -1,5 +1,7 @@
 """Transcribe a local recording with multilingual Whisper."""
 
+from voice_studio import inference_pilot
+from voice_studio.model_manager import MANAGER
 from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled, kill_worker, run_analysis_process
 from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
 from voice_studio.mod_runtime import current_snapshot, model_provider
@@ -8,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 from threading import Lock
 from time import monotonic
 
@@ -185,6 +188,110 @@ def resolve_whisper_language(requested, model, *, clip_languages=False):
     return language if isinstance(language, str) and language in supported else "auto"
 
 
+def _metal_candidate(jobs, language, options, model, threads, on_window):
+    """Return a verified CLI for one profiled Russian transcript or None for the normal CPU path."""
+    if on_window is not None or len(jobs) != 1 or not inference_pilot.enabled():
+        return None
+    if language != "ru" or threads != 4 or options not in ([], ["-sow", "-ml", "1"]):
+        return None
+    if model not in (MODEL, SMALL_MODEL, RECOVERY_MODEL):
+        return None
+    return inference_pilot.whisper_binary(model)
+
+
+def _validate_timed_rows(rows):
+    """Reject malformed text or millisecond ranges before publishing a timed transcript."""
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            raise ValueError("invalid transcription row")
+        offsets = row.get("offsets")
+        if not isinstance(offsets, dict):
+            raise ValueError("missing transcription offsets")
+        start, end = offsets.get("from"), offsets.get("to")
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end:
+            raise ValueError("invalid transcription offsets")
+
+
+def _whisper_attempt(command, job, deadline):
+    """Decode one (wav, output) job before the monotonic deadline and return a one-item result list."""
+    wav, output = job
+    # A failed CLI can leave valid-looking JSON. Isolate each attempt until the result is validated.
+    with TemporaryDirectory(dir=output.parent, prefix=".whisper-") as work:
+        prefix = Path(work) / "result"
+        check_cancelled()
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(command, 0)
+        run_analysis_process(whisper_command(command, [(wav, prefix)]), check=True, timeout=remaining,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        result = read_whisper_output(prefix)
+        _validate_timed_rows(result["transcription"])
+        check_cancelled()
+        prefix.with_suffix(".json").replace(output.with_suffix(".json"))
+        return [result]
+
+
+def _run_qualified_whisper(binary, args, cpu_command, job, model, deadline):
+    """Return timed segments from the qualified CLI, retrying once on CPU within the original deadline."""
+    inference_pilot.event("whisper_selected", backend="metal", model=model.name)
+    try:
+        return _whisper_attempt([str(binary), *args], job, deadline)
+    except (BrokenPipeError, ConnectionResetError, subprocess.TimeoutExpired):
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        check_cancelled()
+        if monotonic() >= deadline:
+            raise
+        inference_pilot.event("whisper_fallback", backend="cpu", model=model.name, reason=type(exc).__name__)
+    inference_pilot.event("whisper_selected", backend="cpu", model=model.name)
+    return _whisper_attempt(cpu_command, job, deadline)
+
+
+def _hindi_threads(jobs, language, options, model, threads, on_window, timeout):
+    """Tune only the offline Hindi Base word pass, preserving live and translation budgets."""
+    if (language != "hi" or timeout != 600 or threads != 4 or model != MODEL
+            or on_window is not None or len(jobs) != 1 or not inference_pilot.enabled()):
+        return None
+    from voice_studio import flow_whisper
+    if options != flow_whisper.WORD_MODE:
+        return None
+    budget = MANAGER.plan()
+    plan = flow_whisper.candidate(model, current_cli(), budget)
+    if plan:
+        from voice_studio.vision.early_activity import CURRENT
+        # A standalone calibration has no simultaneous face detectors or diarization.
+        # Keep the original decoder if its measured alternative would oversubscribe.
+        active = CURRENT.get()
+        if active:
+            from voice_studio.flow_schedule import whisper_capacity
+
+            free = whisper_capacity(budget.threads, active)
+            if plan[1] > free:
+                shared = flow_whisper.candidate(model, current_cli(), budget, max_threads=free)
+                inference_pilot.event("flow_schedule", stage="whisper", threads=shared[1] if shared else 4,
+                                      available=free, reason="shared-video" if active.get("speech_width") else "face-reserve")
+                return shared[1] if shared else None
+        return plan[1]
+    return None
+
+
+def _hindi_attempt(args, count, command, job, deadline):
+    """Retry the original four-thread command after a recoverable local decoder failure."""
+    inference_pilot.event("whisper_selected", backend="cpu", model=MODEL.name, threads=count, language="hi")
+    try:
+        tuned = [str(current_cli()), *args, "-ng", "-t", str(count)]
+        return _whisper_attempt(tuned, job, deadline)
+    except (BrokenPipeError, ConnectionResetError, subprocess.TimeoutExpired):
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        check_cancelled()
+        if monotonic() >= deadline:
+            raise
+        inference_pilot.event("whisper_fallback", backend="cpu", model=MODEL.name, threads=4,
+                              language="hi", reason=type(error).__name__)
+        return _whisper_attempt(command, job, deadline)
+
+
 @model_provider('speech.asr', whisper_mod)
 def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_window=None):
     """Own the ASR slot for the entire batch, including any independent retry windows."""
@@ -194,7 +301,20 @@ def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_wi
     if not acquire_for_analysis(LOCK, wait):
         raise ValueError("Whisper уже обрабатывает запись. Попробуй ещё раз.")
     try:
-        command = [str(current_cli()), "-m", str(model), "-l", language, "-oj", *options, "-ng", "-t", str(threads)]
+        args = ["-m", str(model), "-l", language, "-oj", *options]
+        parallelism = ["-t", str(threads)]
+        command = [str(current_cli()), *args, "-ng", *parallelism]
+        started = monotonic()
+        tuned = _hindi_threads(jobs, language, options, model, threads, on_window, timeout)
+        if tuned is not None:
+            return _hindi_attempt(args, tuned, command, jobs[0], started + timeout)
+        binary = _metal_candidate(jobs, language, options, model, threads, on_window) if timeout is not None else None
+        if binary is not None and MANAGER.plan().gpu and MANAGER.gpu_slot.acquire(blocking=False):
+            try:
+                return _run_qualified_whisper(binary, [*args, *parallelism], command, jobs[0], model, started + timeout)
+            finally:
+                MANAGER.gpu_slot.release()
+        inference_pilot.event("whisper_selected", backend="cpu", model=model.name)
         # Only context-free recovery windows may be split. Regular clips share
         # decoder history, so they must remain in the original process.
         if on_window is not None and options[:2] == ["-mc", "0"] and recovery_workers(jobs, threads) == 2:

@@ -124,10 +124,19 @@ def _plausible_captions(lines):
 def graphic_candidate(image, lines):
     """Return the best visible tile-row length or a candidate repeated caption layout."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    return graphic_layout(graphic_tile_count(gray), lines)
+
+
+def graphic_tile_count(gray):
+    """Compute only the image-dependent term before OCR is available."""
     largest = max(gray.shape)
     if largest > 1080:
         gray = cv2.resize(gray, None, fx=1080/largest, fy=1080/largest, interpolation=cv2.INTER_AREA)
-    count = max((len(row) for row, _ in aligned_rows(filled_tiles(gray))), default=0)
+    return max((len(row) for row, _ in aligned_rows(filled_tiles(gray))), default=0)
+
+
+def graphic_layout(count, lines):
+    """Check current OCR captions even when a frame had no filled tiles."""
     captions = _plausible_captions(lines)
     for i, left in enumerate(captions):
         x, y, _, h = left["box"]

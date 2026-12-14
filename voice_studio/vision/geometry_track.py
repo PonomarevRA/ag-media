@@ -18,11 +18,11 @@ from voice_paths import temporary_directory
 from voice_studio.core.analysis_cancel import CANCELLATION, analysis_cancellation
 from voice_studio.core.analysis_stages import queued_stage_slot
 from voice_studio.mod_runtime import submit_with_context
+from voice_studio.vision.geometry_reuse import MAX_CONTINUOUS_MS, geometry_input
 from voice_studio.vision.scene_sampling import evenly_spaced, label_visible_faces
 from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, run_worker
 from voice_studio.vision.video_scene import decode_samples, merge_shot_cuts, scan_frames, scene_source_inputs
 
-MAX_CONTINUOUS_MS = 120_000
 WINDOW_MS = 8_000
 MAX_WINDOWS = 12
 MAX_GROUPS = 72
@@ -72,27 +72,60 @@ def geometry_plan(frames, cuts, budget):
 
 
 def analyze_window(source, formats, window, cuts, timeline, budget, geometry, rhythm, source_size):
-    """Use the existing clock scanner and select exactly the frames it timestamped."""
+    """Attempt whole-clip reuse once, then retry from the original on decode failure."""
+    from voice_studio.inference_pilot import event
+
+    args = formats, window, cuts, timeline, budget, geometry, rhythm, source_size
+    if window != (0, None):
+        return measure_samples(source, *args)
+    path, clock = geometry_input(source, formats)
+    if clock is None:
+        return measure_samples(source, *args)
+    try:
+        rows, boundaries = measure_samples(path, *args, clock=clock)
+        if rows:
+            event("geometry_reuse", clock=True, shared=path != Path(source).resolve(),
+                  frames=len(clock[0]), samples=len(rows))
+            return rows, boundaries
+        event("geometry_reuse_fallback", reason="empty")
+    except (BrokenPipeError, ConnectionResetError):
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        event("geometry_reuse_fallback", reason=type(exc).__name__)
+    return measure_samples(source, *args)
+
+
+def measure_samples(source, formats, window, cuts, timeline, budget, geometry, rhythm, source_size, *, clock=None):
+    """Select exact native ordinals after merging the final cuts and face evidence."""
     start, end = window
     with temporary_directory() as directory:
         folder = Path(directory)
         inputs = scene_source_inputs(source, formats, None if start == 0 and end is None else (start, end))
-        frames, native = scan_frames(inputs, folder)
-        editor_cuts = [{"startMs": stamp - start} for stamp in cuts if start < stamp < (end or float("inf"))]
-        merged = merge_shot_cuts(frames, native, editor_cuts)
-        plan = geometry_plan(frames, merged, budget)
-        if not plan:
+        frames, native = clock if clock is not None else scan_frames(inputs, folder)
+        request, native_times = build_samples(frames, native, start, end, cuts, timeline, budget,
+                                               geometry, rhythm, source_size)
+        if request is None:
             return [], []
-        for row in plan:
-            row["timeMs"] += start
-            if "previousMs" in row:
-                row["previousMs"] += start
-        if geometry and timeline.get("frames"):
-            label_visible_faces(plan, timeline)
-        request = {"samples": plan, "geometry": geometry, "rhythm": rhythm,
-                   "lossless": geometry, "sourceSize": source_size, "perspective": perspective_mode()}
-        native_times = [frames[index][1] + start for index in merged if 0 < index < len(frames)]
-        return measure_window_frames(inputs, folder, plan, request), native_times
+        return measure_window_frames(inputs, folder, request["samples"], request), native_times
+
+
+def build_samples(frames, native, start, end, cuts, timeline, budget, geometry, rhythm, source_size):
+    """Resolve the exact measurement inputs for both scheduled and serial geometry."""
+    editor_cuts = [{"startMs": stamp - start} for stamp in cuts if start < stamp < (end or float("inf"))]
+    merged = merge_shot_cuts(frames, native, editor_cuts)
+    plan = geometry_plan(frames, merged, budget)
+    if not plan:
+        return None, []
+    for row in plan:
+        row["timeMs"] += start
+        if "previousMs" in row:
+            row["previousMs"] += start
+    if geometry and timeline.get("frames"):
+        label_visible_faces(plan, timeline)
+    request = {"samples": plan, "geometry": geometry, "rhythm": rhythm,
+               "lossless": geometry, "sourceSize": source_size, "perspective": perspective_mode()}
+    native_times = [frames[index][1] + start for index in merged if 0 < index < len(frames)]
+    return request, native_times
 
 
 def measure_window_frames(inputs, folder, plan, request):
@@ -135,6 +168,12 @@ def measure_video_geometry(source, formats, duration, report, *, geometry, rhyth
     shot_starts = set()
     started = perf_counter()
     budget = MAX_GROUPS // len(windows)
+    from voice_studio.compute_schedule import completed_geometry
+    ready = completed_geometry(source, formats, cuts, timeline, budget, geometry, rhythm, source_size)
+    if ready is not None:
+        measured, starts, elapsed = ready
+        coverage = [{"startMs": 0, "endMs": duration, "status": "ok"}]
+        return report_layers(measured, coverage, elapsed, geometry, rhythm, shot_starts=sorted(set(starts)))
     with queued_stage_slot(VISUAL_SLOT, emit, "geometry" if geometry else "rhythm", already_started=True):
         for window in windows:
             start, end = window
@@ -163,7 +202,7 @@ def report_layers(rows, coverage, elapsed, geometry, rhythm, *, shot_starts=()):
         layers["frameGeometry"] = {**meta, "samples": [
             {key: row[key] for key in ("timeMs", "edges", "vanishingPoints", "perspectiveFamilies",
                                        "corners", "guideLinks", "surfaces", "landscape", "roadBoundaries",
-                                       "interfaceBlocks", "cameraMotion", "contrastGrid", "textureGrid")
+                                       "interfaceBlocks", "uiHypotheses", "cameraMotion", "contrastGrid", "textureGrid")
              if key in row} for row in rows
         ]}
     if rhythm:
@@ -221,7 +260,7 @@ def run(folder):
 
     cv2.setNumThreads(0)
     request = json.loads((folder / "geometry.json").read_text(encoding="utf-8"))
-    workers = min(len(request["samples"]), geometry_workers())
+    workers = min(len(request["samples"]), geometry_workers(), request.get("workerLimit", 3))
     if "frameCommand" in request:
         with geometry_frame_pipe(request["frameCommand"], MAX_GEOMETRY_FRAME_SIDE, slots=max(2, workers + 1)) as read:
             return measure_frames(request, read, workers=workers)
@@ -276,6 +315,8 @@ def frame_analyzer(request):
     rhythm = request["rhythm"]
     texture_grid = request.get("textureGrid", True)
     source_size = request.get("sourceSize")
+    from voice_studio import flow_ui, inference_pilot
+    ui = inference_pilot.enabled() and os.getenv("AG_MEDIA_FLOW_UI", "auto") != "off"
     scratch = local()
 
     def analyze(sample, image):
@@ -301,6 +342,8 @@ def frame_analyzer(request):
         if geometry:
             blocks = interface_blocks(image, frame_rhythms=facts.get("rhythms"))
             facts["interfaceBlocks"] = source_interface_steps(blocks, image.shape, source_size)
+            if ui:
+                facts["_ui"] = flow_ui.candidates(image, facts)
             mask = excluded_pixels(image, sample.get("faces"))
         return facts, mask
 
@@ -313,6 +356,8 @@ def measure_frames(request, read_frame, *, workers=1):
     from voice_studio.vision.perspective_tracking import corroborate_families, corroborate_surfaces
     from voice_studio.vision.road_boundary_tracking import carry_road_boundary
 
+    from voice_studio.flow_ui import stable
+    previous_ui = []
     previous = None
     rows = []
     mode = request.get("perspective", perspective_mode())
@@ -322,11 +367,16 @@ def measure_frames(request, read_frame, *, workers=1):
             previous = None
             continue
         stamp = sample["timeMs"]
+        current_ui = facts.pop("_ui", [])
         row = {"timeMs": stamp, **facts}
         if request["geometry"]:
             if (previous is not None and sample.get("previousMs") == previous[0]
                     and previous[1].shape == image.shape):
                 before, prior_image, prior_facts, prior_mask = previous
+                if current_ui and previous_ui:
+                    confirmed = stable(previous_ui, current_ui, before)
+                    if confirmed:
+                        row["uiHypotheses"] = confirmed
                 motion = estimate_camera_motion(prior_image, image, previous_geometry=prior_facts,
                                                 current_geometry=facts, previous_mask=prior_mask, current_mask=mask,
                                                 scratch=camera_scratch)
@@ -335,6 +385,7 @@ def measure_frames(request, read_frame, *, workers=1):
                     corroborate_families(prior_facts, facts, motion, image.shape, before)
                     corroborate_surfaces(prior_image, image, prior_facts, facts, prior_mask, mask, before)
                     carry_road_boundary(prior_facts, facts, motion, before, image.shape[1] / image.shape[0])
+            previous_ui = current_ui
             previous = (stamp, image, facts, mask)
         rows.append(row)
     return rows

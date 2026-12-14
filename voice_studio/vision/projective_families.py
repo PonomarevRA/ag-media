@@ -1,6 +1,7 @@
 """Fit several vanishing directions, including directions at infinity."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from heapq import heappop, heappush
 from itertools import combinations
 from math import atan2, degrees, radians
 
@@ -24,6 +25,7 @@ class Directions:
     equations: np.ndarray
     weights: np.ndarray
     lengths: np.ndarray
+    _votes: dict = field(default_factory=dict, init=False, compare=False, repr=False)
 
     @classmethod
     def measure(cls, lines, lengths, center, diagonal):
@@ -47,13 +49,20 @@ class Directions:
 
     def independent(self, indices):
         """Prevent duplicate responses on the same border from voting twice."""
+        # Refit repeatedly tests the same support set. Keep the order in the key because
+        # equal-weight edges use stable sorting. The cache dies with the current frame.
+        key = tuple(map(int, indices))
+        if key in self._votes:
+            return list(self._votes[key])
         selected = []
-        for index in sorted(indices, key=lambda i: -self.weights[i]):
+        for index in sorted(key, key=lambda i: -self.weights[i]):
             delta = self.midpoints[selected] - self.midpoints[index]
             close = np.abs(delta @ self.normals[index]) < .012
             parallel = np.abs(self.axes[selected] @ self.axes[index]) > NEAR_PARALLEL
             if not (close & parallel).any():
                 selected.append(int(index))
+        if len(self._votes) < 256:
+            self._votes[key] = tuple(selected)
         return selected
 
 
@@ -90,24 +99,32 @@ def preference_groups(agrees):
     signatures = [int.from_bytes(bits.tobytes(), "little") for bits in
                   np.packbits(agrees.T, axis=1, bitorder="little")]
     groups = {i: (signature, [i]) for i, signature in enumerate(signatures) if signature}
-    while True:
-        best_pair = None
-        best_overlap = .20
-        for a, b in combinations(groups, 2):
-            first, second = groups[a][0], groups[b][0]
-            shared = first & second
-            if not shared:
-                continue
+    # Only the surviving group changes after a merge. Unrelated scores stay valid.
+    # Group IDs retain insertion order, so equal similarities use the original tie-break.
+    heap = []
+
+    def enqueue(a, b):
+        """Keep signatures with each score so stale pairs can be discarded lazily."""
+        first, second = groups[a][0], groups[b][0]
+        shared = first & second
+        if shared:
             overlap = shared.bit_count() / (first | second).bit_count()
-            if overlap > best_overlap:
-                best_pair = a, b
-                best_overlap = overlap
-        if best_pair is None:
-            break
-        a, b = best_pair
-        first, lines_a = groups[a]
-        second, lines_b = groups.pop(b)
-        groups[a] = (first & second, lines_a + lines_b)
+            if overlap > .20:
+                heappush(heap, (-overlap, a, b, first, second))
+
+    for a, b in combinations(groups, 2):
+        enqueue(a, b)
+    while heap:
+        _, a, b, first, second = heappop(heap)
+        if a not in groups or b not in groups or groups[a][0] != first or groups[b][0] != second:
+            continue
+        _, lines_b = groups.pop(b)
+        merged = first & second
+        groups[a] = (merged, groups[a][1] + lines_b)
+        if merged != first:
+            for index in groups:
+                if index != a:
+                    enqueue(min(index, a), max(index, a))
     return [(signature, members) for signature, members in groups.values() if len(members) >= 4]
 
 

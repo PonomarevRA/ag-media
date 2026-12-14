@@ -82,6 +82,9 @@ class DepthEstimator:
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
         self.session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        if self.provider is None:
+            from voice_studio.flow_ort import attach
+            self.session = attach(path, self.session)
         self.input = self.session.get_inputs()[0]
 
     def estimate(self, image):

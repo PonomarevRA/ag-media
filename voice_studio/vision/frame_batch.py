@@ -1,0 +1,118 @@
+"""Bound the lifetime of independent vision computations to one ordered stream."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from threading import local
+from time import perf_counter
+
+import cv2
+
+from voice_studio import inference_pilot
+from voice_studio.mod_runtime import is_replacement
+
+
+def batch_width():
+    """Defer hardware selection to the manager, leaving Studio controls untouched."""
+    if not inference_pilot.enabled():
+        return 1
+    from voice_studio.model_manager import MANAGER
+    return MANAGER.plan().vision_batch
+
+
+def scene_samples(folder, request, detector, tiled_shots, track_objects):
+    """Prepare independent NanoDet views while keeping retries and tracking in source order."""
+    width = batch_width() if detector is not None else 1
+    samples = request["samples"]
+    if width > 1 and is_replacement("vision.objects", "builtin.nanodet"):
+        width = 1
+    if width == 1 or sum(bool(s.get("objects")) for s in samples) < 2:
+        for index, sample in enumerate(samples):
+            if not sample.get("supplementalOnly"):
+                path = folder / f"{index:04}.jpg"
+                image = cv2.imread(str(path)) if path.is_file() else None
+                yield index, sample, path, image, 0
+        return
+
+    from voice_studio.vision.scene_objects import TRACKING_PROPOSAL_SCORE, PROPOSAL_SCORE
+    from voice_studio.vision.nano_tensor import NanoTensor, tensor_width
+    width = min(width, len(samples))
+    plan = getattr(detector, "graph", None)
+    size = plan.width if plan and plan.width <= width else tensor_width(width)
+    state = local()
+
+    def prepare(group):
+        """Decode each frame once. Never share mutable OpenCV buffers across threads."""
+        entries = []
+        for index, sample, path in group:
+            image = cv2.imread(str(path)) if path.is_file() else None
+            if image is None or not sample["objects"]:
+                entries.append((image, False, None))
+                continue
+            sectors = sample["sectors"] or sample["shot"] in tiled_shots
+            anchor = sample["sectors"] and request["objectSampling"] == "small-detail"
+            threshold = TRACKING_PROPOSAL_SCORE if track_objects and not anchor else PROPOSAL_SCORE
+            entries.append((image, sectors, threshold))
+
+        prepared = [[] for _ in entries]
+        calls = 0
+        if any(threshold is not None for _, _, threshold in entries):
+            try:
+                if not hasattr(state, "detector"):
+                    state.detector = detector.fork()
+                    if size > 1:
+                        state.tensor = NanoTensor(state.detector, size)
+                if size > 1:
+                    before = state.tensor.calls
+                    prepared = state.tensor.prepare(entries)
+                    calls = state.tensor.calls - before
+                else:
+                    prepared[0] = state.detector.prepare_views(*entries[0])
+            except (cv2.error, ValueError, OSError):
+                # The foreground detector retries under the normal stage error policy.
+                pass
+        return [(entry[0], views) for entry, views in zip(entries, prepared)], calls
+
+    views = calls = 0
+    queue = deque()
+    with ThreadPoolExecutor(max_workers=width, thread_name_prefix="nanodet") as pool:
+        try:
+            groups = iter(frame_groups(folder, samples, size))
+            for _ in range(width):
+                group = next(groups, None)
+                if group:
+                    queue.append((group, pool.submit(prepare, group)))
+            while queue:
+                group, future = queue.popleft()
+                start = perf_counter()
+                results, count = future.result()
+                wait = perf_counter() - start
+                calls += count
+                for (index, sample, path), (image, prepared) in zip(group, results):
+                    detector.prepared = prepared
+                    # Keep logical view counts comparable to scalar runs. Physical
+                    # batched calls are reported separately in pilot telemetry.
+                    detector.model_runs += len(prepared)
+                    views += len(prepared)
+                    yield index, sample, path, image, wait
+                    wait = 0
+                group = next(groups, None)
+                if group:
+                    queue.append((group, pool.submit(prepare, group)))
+        finally:
+            detector.prepared = []
+            for _, future in queue:
+                future.cancel()
+    inference_pilot.event("nanodet_batch", workers=width, prepared_views=views,
+                          tensor_width=size, tensor_calls=calls)
+
+
+def frame_groups(folder, samples, size):
+    """Keep source indices stable across supplemental frames and partial tails."""
+    group = []
+    for index, sample in enumerate(samples):
+        if not sample.get("supplementalOnly"):
+            group.append((index, sample, folder / f"{index:04}.jpg"))
+            if len(group) == size:
+                yield group
+                group = []
+    if group:
+        yield group

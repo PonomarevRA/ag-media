@@ -25,6 +25,7 @@ class NativeEmbeddingSession:
 
     def __init__(self, factory=None, infer=None):
         """Accept kernel hooks only for direct cache tests; production uses unchanged Sherpa."""
+        self.builtin = factory is None and infer is None
         if factory is None or infer is None:
             from voice_studio.speech.speaker_review import native_embedding_extractor, infer_embeddings
             factory = factory or native_embedding_extractor
@@ -49,26 +50,30 @@ class NativeEmbeddingSession:
             # Drop the old native object before allocating its replacement.
             self.extractor = None
             self.identity = None
-            extractor = self.factory(model_path)
+            threads = identity.get('threads', 2)
+            if type(threads) is not int or threads not in (1, 2):
+                raise ValueError('Invalid native embedding thread count')
+            extractor = self.factory(model_path) if threads == 2 else self.factory(model_path, threads=threads)
             if identity['signature'] != file_signature(model_path):
                 raise ValueError('Embedding model changed while loading')
             self.extractor = extractor
             self.identity = cache_key
             self.model_loads += 1
-        vectors = self.infer(Path(request['wav']), request['spans'], extractor=self.extractor)
+        options = {"native_path": model_path} if self.builtin else {}
+        vectors = self.infer(Path(request['wav']), request['spans'], extractor=self.extractor, **options)
         if identity['signature'] != file_signature(model_path):
             raise ValueError('Embedding model changed during inference')
         return {'id': request['id'], 'vectors': vectors, 'model_loads': self.model_loads}
 
 
-def serve(stdin=None, stdout=None):
+def serve(stdin=None, stdout=None, *, session=None):
     """Serve bounded JSONL until parent EOF; errors produce one reply and end the child."""
     stdin = sys.stdin.buffer if stdin is None else stdin
     stdout = sys.stdout.buffer if stdout is None else stdout
     parent_pid = os.environ.get('VOICE_EMBEDDING_PARENT_PID')
     if parent_pid:
         Thread(target=_parent_watch, args=(int(parent_pid),), daemon=True).start()
-    session = NativeEmbeddingSession()
+    session = NativeEmbeddingSession() if session is None else session
     while True:
         line = stdin.readline(MAX_REQUEST_BYTES + 1)
         if not line:

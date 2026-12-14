@@ -27,10 +27,10 @@ NEAR_PARALLEL = np.cos(np.deg2rad(3))
 def content_bounds(frame):
     """Ignore near-black matte rows or columns when there is visible image elsewhere."""
     height, width = frame.shape[:2]
-    # This raster is already bounded, and the brightest channel preserves dark colored details.
-    gray = frame.max(axis=2)
-    rows = np.flatnonzero(np.mean(gray > 18, axis=1) >= .08)
-    columns = np.flatnonzero(np.mean(gray > 18, axis=0) >= .08)
+    # Invert the all-channel matte test once. Retain the exact 8% row and column rule.
+    dark = cv2.inRange(frame, (0, 0, 0), (18, 18, 18))
+    rows = np.flatnonzero((width - np.count_nonzero(dark, axis=1)) / width >= .08)
+    columns = np.flatnonzero((height - np.count_nonzero(dark, axis=0)) / height >= .08)
     if not len(rows) or not len(columns):
         return 0, 0, width, height
     x, y = int(columns[0]), int(rows[0])

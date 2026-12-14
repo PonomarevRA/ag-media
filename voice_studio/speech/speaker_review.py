@@ -16,6 +16,7 @@ import sys
 from time import monotonic
 import wave
 
+from voice_studio import flow_native, inference_pilot
 from voice_studio.core.worker_process import worker_command
 from voice_studio.core.optional_runtime import runtime_environment
 from voice_studio.vision.face_reid import cosine, unit_vector
@@ -54,56 +55,85 @@ def anchor_spans(cues, audio_start_ms):
 @model_provider('speech.embedding', 'builtin.sherpa-embedding')
 def extract_embeddings(wav, spans, *, timeout=None):
     """Compute references with the selected provider and bounded native worker mode."""
-    from voice_studio.speech.embedding_protocol import file_signature, validate_spans
+    from voice_studio.speech.embedding_protocol import validate_spans
     validate_spans(spans)
     mode = os.environ.get('VOICE_SPEAKER_EMBEDDING_MODE', 'resident')
     if mode not in ('oneshot', 'resident'):
         raise ValueError('VOICE_SPEAKER_EMBEDDING_MODE must be oneshot or resident')
     if timeout is not None and (not isfinite(timeout) or timeout <= 0):
         raise ValueError('Embedding timeout must be finite and positive')
-    if mode == 'resident':
-        from voice_studio.speech.embedding_worker import EmbeddingWorkerDisconnected, get_worker
-        weights = model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', MODEL_PATH / 'embedding.onnx').resolve()
-        identity = {'signature': file_signature(weights), 'threads': 2,
-                    'configuration': current_snapshot().fingerprint(['speech.embedding', 'speech.embedding-resource'])}
-        configured = float(os.environ.get('VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS', '35'))
-        if not isfinite(configured) or configured <= 0:
-            raise ValueError('Embedding timeout must be finite and positive')
-        timeout = configured if timeout is None else min(configured, timeout)
-        worker = get_worker()
-        deadline = monotonic() + timeout
-        try:
-            return worker.extract(wav, spans, weights, identity, timeout=timeout)
-        except EmbeddingWorkerDisconnected:
-            # One replacement after a lost process, within the original budget.
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                raise
-            return worker.extract(wav, spans, weights, identity, timeout=remaining)
-    command = worker_command(sys.executable, "voice_studio.speech.speaker_review", wav)
+    threads = 2
+    if inference_pilot.enabled():
+        from voice_studio.model_manager import MANAGER
+        from voice_studio.speech.embedding_worker import close_worker
+        threads = min(threads, MANAGER.plan().threads)
+        if mode == 'resident':
+            with MANAGER.lease("embedding", 250, close_worker) as resident:
+                if resident:
+                    return _resident_embeddings(wav, spans, threads, timeout)
+    elif mode == 'resident':
+        return _resident_embeddings(wav, spans, threads, timeout)
+    command = worker_command(sys.executable, "voice_studio.speech.speaker_review", wav, threads)
     proc = subprocess.run(command, input=json.dumps(spans),
                           env=runtime_environment("sherpa", worker_environment()), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           text=True, timeout=35 if timeout is None else timeout, check=True)
     return {int(number): vectors for number, vectors in json.loads(proc.stdout).items()}
 
 
-def embedding_extractor(weights):
+def _resident_embeddings(wav, spans, threads, timeout):
+    """Resolve the current model inside its lease and bound a single disconnect retry."""
+    from voice_studio.speech.embedding_protocol import file_signature
+    from voice_studio.speech.embedding_worker import EmbeddingWorkerDisconnected, get_worker
+    weights = model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', MODEL_PATH / 'embedding.onnx').resolve()
+    identity = {'signature': file_signature(weights), 'threads': threads,
+                'configuration': current_snapshot().fingerprint(['speech.embedding', 'speech.embedding-resource'])}
+    configured = float(os.environ.get('VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS', '35'))
+    if not isfinite(configured) or configured <= 0:
+        raise ValueError('Embedding timeout must be finite and positive')
+    timeout = configured if timeout is None else min(configured, timeout)
+    worker = get_worker()
+    deadline = monotonic() + timeout
+    try:
+        return worker.extract(wav, spans, weights, identity, timeout=timeout)
+    except EmbeddingWorkerDisconnected:
+        # One replacement after a lost process, within the original budget.
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise
+        return worker.extract(wav, spans, weights, identity, timeout=remaining)
+
+
+def embedding_extractor(weights, threads=2):
     """Resolve the legacy caller's frozen model resource, then open its native encoder."""
     weights = model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', weights)
-    return native_embedding_extractor(weights)
+    return native_embedding_extractor(weights, threads=threads)
 
 
-def native_embedding_extractor(weights):
-    """Open already-resolved weights on two CPU threads without consulting child mods."""
+def native_embedding_extractor(weights, threads=2):
+    """Open already-resolved weights within the caller’s CPU allowance."""
     import sherpa_onnx
 
     return sherpa_onnx.SpeakerEmbeddingExtractor(sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-        str(weights), num_threads=2))
+        str(weights), num_threads=threads))
 
 
-def infer_embeddings(wav, spans, extractor=None):
+def one_embedding(model, pcm, rate, fast):
+    """Process one window, preserving the provider's readiness and normalization rules."""
+    stream = model.create_stream()
+    samples = flow_native.pcm_floats(pcm) if fast else array("f", (sample / 32768 for sample in pcm))
+    stream.accept_waveform(rate, samples)
+    stream.input_finished()
+    if model.is_ready(stream):
+        return unit_vector([float(value) for value in model.compute(stream)])
+    return ()
+
+
+def infer_embeddings(wav, spans, extractor=None, *, native_path=None):
     """Read only requested PCM windows and reuse one 3D-Speaker extractor."""
     model = extractor if extractor is not None else embedding_extractor(MODEL_PATH / "embedding.onnx")
+    calls = None
+    if flow_native.builtin(native_path, "embedding.onnx"):
+        calls = flow_native.NativeCalls(model, "embedding.onnx", "sherpa")
     output = {}
     with wave.open(str(wav)) as audio:
         rate = audio.getframerate()
@@ -116,12 +146,15 @@ def infer_embeddings(wav, spans, extractor=None):
                 pcm = array("h", audio.readframes(right - left))
                 if sys.byteorder != "little":
                     pcm.byteswap()
-                stream = model.create_stream()
-                stream.accept_waveform(rate, array("f", (sample / 32768 for sample in pcm)))
-                stream.input_finished()
-                if model.is_ready(stream):
-                    features.append(unit_vector([float(value) for value in model.compute(stream)]))
-            output[number] = [feature for feature in features if feature]
+                if calls is None:
+                    feature = one_embedding(model, pcm, rate, False)
+                else:
+                    feature = calls.call(pcm, lambda m, data: one_embedding(m, data, rate, True))
+                if feature:
+                    features.append(feature)
+            output[number] = features
+    if calls:
+        calls.finish()
     return output
 
 
@@ -274,4 +307,8 @@ if __name__ == "__main__":
         spans = json.load(sys.stdin)
         if len(spans) > MAX_CLUSTERS or sum(map(len, spans.values())) > MAX_SAMPLES:
             raise ValueError("Too many profile references")
-        print(json.dumps(infer_embeddings(Path(sys.argv[1]), spans), allow_nan=False))
+        threads = int(sys.argv[2]) if len(sys.argv) > 2 else 2
+        weights = model_resource("speech.embedding-resource", "builtin.sherpa-embedding", MODEL_PATH / "embedding.onnx")
+        extractor = native_embedding_extractor(weights, threads)
+        vectors = infer_embeddings(Path(sys.argv[1]), spans, extractor, native_path=weights)
+        print(json.dumps(vectors, allow_nan=False))

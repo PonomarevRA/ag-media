@@ -10,7 +10,7 @@ CLOCK_FILTER = ("scale=112:112:force_original_aspect_ratio=decrease,"
 SCENE_FRAME = re.compile(r"^frame:(\d+)\s+pts:\S+\s+pts_time:(\S+)")
 
 
-def read_frame_clock(folder):
+def read_frame_clock(folder, *, include_scores=False):
     """Read the same low-resolution cut scores for either scan path."""
     frames, scores = [], []
     with (folder / "frames.log").open() as lines:
@@ -22,7 +22,10 @@ def read_frame_clock(folder):
                 scores.append(0)
             elif frames and line.startswith("lavfi.scene_score="):
                 scores[-1] = float(line.partition("=")[2])
-    return frames, scene_cuts(scores)
+    cuts = scene_cuts(scores)
+    if include_scores:
+        return frames, cuts, scores
+    return frames, cuts
 
 
 def scene_cuts(scores):

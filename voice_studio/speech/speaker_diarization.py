@@ -6,11 +6,15 @@ from voice_studio.mod_runtime import model_resource, worker_environment
 from voice_studio.mod_runtime import model_provider
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 from voice_paths import model_path
+from voice_studio import flow_native, inference_pilot
+from time import perf_counter
+from voice_studio.speech.diarization_resident import close_worker, get_worker, worker_stats
 from voice_studio.core.media_resources import stage_threads
 from voice_studio.core.optional_runtime import runtime_environment, sherpa_ready
 from voice_studio.core.worker_process import worker_command
@@ -31,10 +35,23 @@ def detect_turns(wav, speaker_count, *, merge_similar=False, timeout=180):
     """Isolate native inference in a child process and return millisecond intervals."""
     if not ready():
         raise ValueError("Локальная модель разделения говорящих недоступна.")
+    count = speaker_count or -1
+    threshold = .72 if merge_similar else .50
+    threads = stage_threads(2)
     try:
+        if inference_pilot.enabled():
+            from voice_studio.model_manager import MANAGER
+            threads = min(threads, MANAGER.plan().threads)
+            if os.getenv("VOICE_DIARIZATION_MODE", "resident") == "resident":
+                with MANAGER.lease("diarization", 900, close_worker) as resident:
+                    if resident:
+                        embedding = model_resource("speech.embedding-resource", "builtin.sherpa-embedding",
+                                                   MODEL_PATH / "embedding.onnx").resolve()
+                        segmentation = (MODEL_PATH / "segmentation.onnx").resolve()
+                        return get_worker().turns(wav, segmentation, embedding, count, threshold, threads, timeout)
         output = analysis_check_output(
-            worker_command(sys.executable, "voice_studio.speech.speaker_diarization", wav, speaker_count or -1,
-                           "0.72" if merge_similar else "0.50"),
+            worker_command(sys.executable, "voice_studio.speech.speaker_diarization", wav, count,
+                           threshold, threads),
             env=runtime_environment("sherpa", worker_environment()), stderr=subprocess.DEVNULL, timeout=timeout,
         )
         return json.loads(output)
@@ -42,33 +59,51 @@ def detect_turns(wav, speaker_count, *, merge_similar=False, timeout=180):
         raise ValueError("Не удалось разделить голоса в этой записи.") from exc
 
 
-def infer(wav, count, threshold=.50):
-    """Extract voice turns using Sherpa, with speaker IDs ordered by first appearance."""
+def native_config(segmentation, embedding, threads, count, threshold):
+    """Use exactly the same ONNX and clustering options for both execution modes."""
     import sherpa_onnx as sherpa
+    return sherpa.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa.OfflineSpeakerSegmentationModelConfig(
+            sherpa.OfflineSpeakerSegmentationPyannoteModelConfig(str(segmentation)),
+            num_threads=threads,
+        ),
+        embedding=sherpa.SpeakerEmbeddingExtractorConfig(str(embedding), num_threads=threads),
+        clustering=sherpa.FastClusteringConfig(num_clusters=count, threshold=threshold),
+    )
+
+
+def infer(wav, count, threshold=.50, threads=None):
+    """Open one fresh Sherpa pipeline for the single-use worker."""
+    import sherpa_onnx as sherpa
+    embedding = model_resource("speech.embedding-resource", "builtin.sherpa-embedding", MODEL_PATH / "embedding.onnx")
+    config = native_config(MODEL_PATH / "segmentation.onnx", embedding, threads or stage_threads(2), count, threshold)
+    return infer_turns(wav, sherpa.OfflineSpeakerDiarization(config))
+
+
+def infer_turns(wav, model):
+    """Assign speaker IDs by first appearance within one recording only."""
     from array import array
     import wave
 
-    threads = stage_threads(2)
-    config = sherpa.OfflineSpeakerDiarizationConfig(
-        segmentation=sherpa.OfflineSpeakerSegmentationModelConfig(
-            sherpa.OfflineSpeakerSegmentationPyannoteModelConfig(str(MODEL_PATH / "segmentation.onnx")),
-            num_threads=threads,
-        ),
-        embedding=sherpa.SpeakerEmbeddingExtractorConfig(str(model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', MODEL_PATH / 'embedding.onnx')), num_threads=threads),
-        clustering=sherpa.FastClusteringConfig(num_clusters=count, threshold=threshold),
-    )
+    timed = flow_native.enabled()
+    start_clock = perf_counter()
     with wave.open(str(wav)) as audio:
         pcm = array("h", audio.readframes(audio.getnframes()))
         if sys.byteorder != "little":
             pcm.byteswap()
-        samples = array("f", (sample / 32768 for sample in pcm))
+        samples = flow_native.pcm_floats(pcm) if timed else array("f", (sample / 32768 for sample in pcm))
     speaker_ids = {}
     turns = []
-    for turn in sherpa.OfflineSpeakerDiarization(config).process(samples).sort_by_start_time():
+    for turn in model.process(samples).sort_by_start_time():
         position = speaker_ids.setdefault(turn.speaker, len(speaker_ids) + 1)
         start, end = round(turn.start * 1000), round(turn.end * 1000)
         if start < end:
             turns.append({"startMs": start, "endMs": end, "speaker": position})
+    if timed:
+        # Sherpa hides the two stages in one call. Attribute the interval only once.
+        meter = flow_native.Counters("segmentation.onnx", "sherpa", "pcm+segmentation+embedding+clustering")
+        meter.add(start_clock, False)
+        meter.flush()
     return turns
 
 
@@ -153,4 +188,5 @@ def label_words(words, turns):
 
 
 if __name__ == "__main__":
-    print(json.dumps(infer(Path(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else .50)))
+    print(json.dumps(infer(Path(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else .50,
+                           int(sys.argv[4]) if len(sys.argv) > 4 else None)))

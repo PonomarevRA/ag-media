@@ -5,7 +5,9 @@ from time import perf_counter
 
 import cv2
 
-from voice_studio.vision.graphic_ui_details import graphic_candidate, graphic_ui_elements, measure_graphic_ui
+from voice_studio.vision.graphic_ui_details import (
+    graphic_candidate, graphic_layout, graphic_ui_elements, measure_graphic_ui,
+)
 from voice_studio.vision.scene_ocr import pixel_view, recognize
 from voice_studio.vision.scene_sampling import evenly_spaced
 from voice_studio.vision.screen_repeated_tiles import read_tile_labels
@@ -29,7 +31,7 @@ def _caption_job(image, path, box, stamp):
     return None
 
 
-def _choose_samples(samples, frame_paths, readings):
+def _choose_samples(samples, frame_paths, readings, counts=None):
     """Reserve slots for visible layout changes, then cover the remaining source interval."""
     candidates, changes = [], []
     prior = None
@@ -37,8 +39,14 @@ def _choose_samples(samples, frame_paths, readings):
         stamp = sample["timeMs"]
         if stamp not in frame_paths:
             continue
-        image = cv2.imread(str(frame_paths[stamp]))
-        if image is None or not (count := graphic_candidate(image, readings.get(stamp, ()))):
+        path = frame_paths[stamp]
+        lines = readings.get(stamp, ())
+        if counts is not None and path in counts:
+            count = graphic_layout(counts[path], lines)
+        else:
+            image = cv2.imread(str(path))
+            count = graphic_candidate(image, lines) if image is not None else 0
+        if not count:
             continue
         candidates.append(sample)
         signature = sample["shot"], count
@@ -52,11 +60,12 @@ def _choose_samples(samples, frame_paths, readings):
     return sorted(selection, key=lambda row: row["sourceFrame"])
 
 
-def prepare_scene_graphic_ui(folder, request, frame_paths, readings, decode):
+def prepare_scene_graphic_ui(folder, request, frame_paths, readings, decode, graphics=None):
     """Prepare lossless image regions without consuming OCR budget or mutating the scene."""
     started = perf_counter()
     inputs = request.get("scrollInputs")
-    selected = _choose_samples(request["samples"], frame_paths, readings) if inputs else []
+    counts = graphics.finish() if graphics is not None else None
+    selected = _choose_samples(request["samples"], frame_paths, readings, counts) if inputs else []
     if not selected:
         return None
     native = folder / "graphic-ui"

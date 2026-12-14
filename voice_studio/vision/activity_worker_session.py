@@ -2,6 +2,7 @@
 
 from voice_studio.core.optional_runtime import runtime_environment
 from voice_studio.mod_runtime import worker_environment
+from voice_studio.vision.activity_proxies import WindowProxies
 
 from concurrent.futures import ThreadPoolExecutor, wait
 from voice_studio.core.analysis_cancel import CANCELLATION, POLL_SECONDS, check_cancelled
@@ -24,6 +25,7 @@ class ActivityWorkerSession:
         if environment is None:
             base = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, imports))}
             environment = runtime_environment("vision", base, extra_groups=("light-asd",))
+        self.proxies = WindowProxies()
         self.env = environment
         self.process = None
         self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-window")
@@ -40,6 +42,15 @@ class ActivityWorkerSession:
 
     def close_child(self):
         """Terminate the owned worker to release blocked reads and writes before reuse."""
+        try:
+            self._stop_process()
+        finally:
+            self.proxies.close()
+            if hasattr(self, "prepared"):
+                self.prepared.clear()
+
+    def _stop_process(self):
+        """Release both pipes before touching disposable files, including on Windows."""
         if self.process is None:
             return
         process, self.process = self.process, None

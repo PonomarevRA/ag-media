@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
 import os
+from voice_studio.core import host_limits
 from voice_paths import RUNTIME_DIR, ensure_temporary_root
 from threading import Lock
 from time import monotonic, sleep
@@ -44,20 +45,12 @@ def resource_override(name, detected):
 
 def host_threads():
     """Respect process CPU affinity where the operating system exposes it."""
-    if hasattr(os, "sched_getaffinity"):
-        try:
-            return len(os.sched_getaffinity(0))
-        except OSError:
-            pass
-    return os.cpu_count() or 1
+    return host_limits.slots()
 
 
 def host_memory_mib():
-    """Read physical memory, using a conservative allocation if discovery fails."""
-    try:
-        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1024 * 1024)
-    except (AttributeError, OSError, ValueError):
-        return 4096
+    """Use physical memory bounded by the current cgroup, where applicable."""
+    return host_limits.memory()[0]
 
 
 def pilot_resources():

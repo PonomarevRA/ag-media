@@ -765,6 +765,8 @@ class Handler(LoopbackRequestHandler):
 
 def main():
     """Start a real or isolated demo workspace on the chosen loopback port."""
+    from voice_studio.inference_pilot import configure_studio
+    configure_studio()
     parser = argparse.ArgumentParser(prog="ag-media-studio", description=__doc__)
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--data", type=Path)

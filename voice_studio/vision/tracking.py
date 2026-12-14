@@ -1,13 +1,28 @@
-"""Record experiment metadata in a local MLflow SQLite store."""
+"""Persist experiment metadata in MLflow or a standalone SQLite workspace."""
 
-from mlflow import MlflowClient
-from mlflow.exceptions import MlflowException
+from importlib.util import find_spec
+import sqlite3
+
+from voice_studio import inference_pilot
 
 
 class Tracking:
     """Track timings and listener feedback without logging recordings or text."""
 
     def __init__(self, root):
+        """Preserve each workspace's original backend, including after package changes."""
+        local = root / "portable-tracking.sqlite"
+        if inference_pilot.enabled() and not (root / "mlflow.db").exists() and (
+                local.exists() or find_spec("mlflow") is None):
+            from voice_studio.vision.local_tracking import LocalTracking
+            self.client = LocalTracking(local)
+            self.experiment = "Voice Studio"
+            self.error = sqlite3.Error
+            inference_pilot.event("tracking", backend="sqlite")
+            return
+        from mlflow import MlflowClient
+        from mlflow.exceptions import MlflowException
+        self.error = MlflowException
         self.client = MlflowClient(tracking_uri=f"sqlite:///{root / 'mlflow.db'}")
         experiment = self.client.get_experiment_by_name("Voice Studio")
         self.experiment = experiment.experiment_id if experiment else self.client.create_experiment(
@@ -43,5 +58,5 @@ class Tracking:
         if run_id:
             try:
                 self.client.set_terminated(run_id, "KILLED")
-            except MlflowException as exc:
-                print(f"MLflow interruption: {exc}", flush=True)
+            except self.error as exc:
+                print(f"Tracking interruption: {exc}", flush=True)

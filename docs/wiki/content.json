@@ -1454,6 +1454,22 @@
     }
   ],
   "webModules": {
+    "external-tts.js": {
+      "ru": "Показывает параметры внешнего синтеза и изменения в дублях.",
+      "en": "Displays external synthesis settings and changes across takes."
+    },
+    "pronunciation.js": {
+      "ru": "Проверяет формат записей произношения перед отправкой на сервер.",
+      "en": "Validates pronunciation entries before submission."
+    },
+    "studio-model-catalog.js": {
+      "ru": "Управляет выбором моделей и состоянием каталога студии.",
+      "en": "Manages model selection and Studio catalog state."
+    },
+    "synthesis-setup.js": {
+      "ru": "Согласует настройки синтеза с доступными локальными голосами.",
+      "en": "Matches synthesis settings to available local voices."
+    },
     "analysis-inspector.js": {
       "ru": "Закрепляет выбранный элемент и синхронизирует кадр, расшифровку и шкалу.",
       "en": "Pins the selected item and synchronizes the monitor, transcript and timeline."

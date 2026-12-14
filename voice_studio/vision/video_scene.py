@@ -6,7 +6,7 @@ from voice_studio.mod_runtime import current_snapshot, model_provider, is_replac
 from voice_studio.mods.errors import ModError
 
 from bisect import bisect_left
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from contextvars import copy_context
 import json
@@ -37,10 +37,28 @@ PILOT_OCR_BUDGET = 256
 EARLY_SCAN_SLOT = Lock()
 
 
+class ScanCancellation(Event):
+    """Stop abandoned scans locally, while respecting the original request's cancellation."""
+
+    def __init__(self, parent):
+        """Keep the caller's signal read-only on a failed sibling stage."""
+        super().__init__()
+        self.parent = parent
+
+    def is_set(self):
+        """Allow either the parent or the local cleanup to stop the decoder."""
+        return super().is_set() or (self.parent is not None and self.parent.is_set())
+
+
 @contextmanager
 def prepare_scene_during_faces(source, formats, delay):
-    """Scan source geometry after a head start, with the same frozen model settings."""
+    """Scan source geometry at speech start or after a configured head start for faces."""
+    from voice_studio.core.analysis_cancel import CANCELLATION, analysis_cancellation
+    from voice_studio.inference_pilot import event
+
     face_done = Event()
+    parent, connection = CANCELLATION.get() or (None, None)
+    cancel = ScanCancellation(parent)
 
     def prepare():
         """Skip the extra worker if faces already finished; fall back on scan failure."""
@@ -48,10 +66,16 @@ def prepare_scene_during_faces(source, formats, delay):
             return None
         started = perf_counter()
         try:
-            with temporary_directory() as folder:
-                inputs = scene_source_inputs(Path(source).resolve(), formats)
+            event("scene_scan_started", delay_s=delay)
+            with analysis_cancellation(cancel, connection=connection), temporary_directory() as folder:
+                video = source.result() if isinstance(source, Future) else source
+                inputs = scene_source_inputs(Path(video).resolve(), formats)
                 scan = scan_scene(inputs, Path(folder), colors_only=False)
-            return scan, round((perf_counter() - started) * 1000)
+            elapsed = round((perf_counter() - started) * 1000)
+            event("scene_scan_completed", elapsed_ms=elapsed)
+            return scan, elapsed
+        except (BrokenPipeError, ConnectionResetError):
+            raise
         except (OSError, ValueError, subprocess.SubprocessError):
             logging.getLogger(__name__).warning("Early scene scan failed; the scene stage will retry.", exc_info=True)
             return None
@@ -64,6 +88,7 @@ def prepare_scene_during_faces(source, formats, delay):
             yield face_done.set, pending.result
         finally:
             face_done.set()
+            cancel.set()
 
 
 @model_provider('vision.scene-batch', 'builtin.scene-batch')
@@ -82,13 +107,24 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
             inputs = scene_source_inputs(source, formats, window)
             prepared = prepared_scan() if prepared_scan is not ignore_progress else None
             if prepared is None:
-                frames, native_cuts, changes = scan_scene(inputs, root, colors_only=colors_only)
+                scan = scan_scene(inputs, root, colors_only=colors_only)
             else:
-                (frames, native_cuts, changes), early_scan_ms = prepared
+                scan, early_scan_ms = prepared
+            frames, native_cuts, changes = scan[:3]
+            from voice_studio.vision.geometry_reuse import remember_clock
+
+            remember_clock(inputs, frames, native_cuts)
             supplied_cuts = evidence.get("editorTimeline", {}).get("shots", [])
             cuts = merge_shot_cuts(frames, native_cuts, supplied_cuts)
             shot_starts = [frames[index][1] for index in sorted(cuts) if 0 < index < len(frames)]
+            if not colors_only and not window:
+                from voice_studio.compute_schedule import scene_ready
+                scene_ready(formats, shot_starts, evidence)
             plan = sample_plan(frames, cuts, object_sampling)
+            if len(scan) == 4:
+                from voice_studio.vision.scene.peaks import augment_peaks
+
+                augment_peaks(plan, frames, cuts, scan[3])
             if changes and changes["status"] == "ok":
                 from voice_studio.vision.frame_changes import REFERENCE_SAMPLING, augment_plan, constrain_graphics, reference_cut_guard
                 cuts_by_ordinal = {frames[index][0] for index in cuts if 0 <= index < len(frames)}
@@ -220,6 +256,11 @@ def scan_scene(inputs, folder, *, colors_only):
                 return frames, cuts, changes
             except (ModError, OSError, ValueError, subprocess.SubprocessError):
                 changes = {"status": "failed", "basis": BASIS}
+    from voice_studio.vision.scene.peaks import want_peaks
+
+    if not colors_only and want_peaks():
+        frames, cuts, scores = scan_frames(inputs, folder, include_scores=True)
+        return frames, cuts, changes, scores
     frames, cuts = scan_frames(inputs, folder)
     return frames, cuts, changes
 
@@ -247,11 +288,11 @@ def read_motion_evidence(inputs, work, frames, cuts):
         return empty_motion("failed")
 
 
-def scan_frames(inputs, folder):
+def scan_frames(inputs, folder, *, include_scores=False):
     """Read native timestamps and hard cuts from a low-resolution decode of the selected input."""
     ffmpeg([*inputs, "-map", "0:V:0", "-an", "-sn", "-filter_threads", "2", "-vf", CLOCK_FILTER,
             "-f", "null", "-"], cwd=folder, timeout=900)
-    return read_frame_clock(folder)
+    return read_frame_clock(folder, include_scores=include_scores)
 
 
 def decode_samples(inputs, folder, plan, *, thumbnails=False, native=False, lossless=False,
@@ -364,13 +405,30 @@ def detail_screen_states(folder, request, screens, interfaces):
     analyzed = 0
     failures = 0
     ocr_jobs = 0
-    for index, state in enumerate(plan):
+    def read(index, state):
+        """Use a private working directory per crop and merge results in source order."""
         target = native / f"ocr-{index}"
         target.mkdir()
         path = paths[state["sourceFrame"]]
         try:
-            reading = screenshot_layout(path, region=state["box"], work_dir=target)
+            return screenshot_layout(path, region=state["box"], work_dir=target)
         except (cv2.error, OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            return None
+
+    from voice_studio.model_manager import MANAGER
+    from voice_studio.vision.scene_ocr_reuse import ACTIVE_SCENE_OCR
+    limits = MANAGER.plan()
+    scope = ACTIVE_SCENE_OCR.get()
+    # Quotas and mutable OCR reuse caches need deterministic serial admission.
+    if (limits.overlap and len(plan) > 1 and (scope is None or (scope.limit is None and not scope.reuse))
+            and not is_replacement("vision.ocr", "builtin.apple-ocr")):
+        with ThreadPoolExecutor(max_workers=min(3, limits.vision_batch)) as pool:
+            futures = [submit_with_context(pool, read, i, state) for i, state in enumerate(plan)]
+            readings = [job.result() for job in futures]
+    else:
+        readings = [read(i, state) for i, state in enumerate(plan)]
+    for state, reading in zip(plan, readings):
+        if reading is None:
             failures += 1
             continue
         ocr_jobs += reading["ocrJobs"]
@@ -412,6 +470,10 @@ def ocr_jobs(image, path, sample, history, *, scratch=None):
     from voice_studio.vision.scene_ocr import BOTTOM, CENTER, FULL, OcrSignatureScratch, pixel_view
 
     stamp = sample["timeMs"]
+    if sample.get("peak"):
+        # A burst may disappear within a normal anchor's cooldown. Keep its own full-frame read.
+        height, width = image.shape[:2]
+        return [(stamp, path, FULL, width, height)]
     faces = sample["faces"]
     close_face = any(w * h >= .035 for _, _, w, h in faces)
     phase = sample["phase"]
@@ -484,32 +546,45 @@ def analyze_frames(folder):
         return read_shot_colors(folder, request["samples"], cv2)
     from voice_studio.vision.recognition_input_policy import recognition_input_run
 
-    with recognition_input_run() as recognition:
+    from voice_studio.vision.ocr_session import scene_sessions
+
+    with recognition_input_run() as recognition, scene_sessions():
         result = analyze_scene_request(folder, request, cv2)
     return {**result, "recognitionPreprocessing": recognition.summary()}
 
 
 def analyze_scene_request(folder, request, cv2):
-    """Apply the original OCR sampling and cache policy within the measured scene."""
-    pilot = request.get("ocrPilot")
-    if not pilot:
-        return analyze_scene_frames(folder, request, cv2)
+    """Reuse exact OCR inputs within one scene while retaining explicit pilot budgets."""
     from voice_studio.vision.frame_changes import MAX_RECOGNITION_REGIONS
-    from voice_studio.vision.scene_ocr import scene_ocr_scope
+    from voice_studio.vision.scene_ocr_reuse import scene_ocr_run
 
-    reserve = min(MAX_RECOGNITION_REGIONS, pilot["limit"] // 4)
-    reuse = pilot["sampling"] in ("event-ocr-reuse", "stable-events")
-    with scene_ocr_scope(pilot["limit"], reuse=reuse, reserve=reserve) as ocr:
-        result = analyze_scene_frames(folder, request, cv2, ocr=ocr)
-    result["ocrPilot"] = {**pilot, "targetedReserve": reserve, **ocr.summary()}
+    pilot = request.get("ocrPilot")
+    reserve = min(MAX_RECOGNITION_REGIONS, pilot["limit"] // 4) if pilot else 0
+    with scene_ocr_run(pilot, reserve) as ocr:
+        result = analyze_scene_frames(folder, request, cv2, ocr=ocr if pilot else None)
+    if pilot:
+        result["ocrPilot"] = {**pilot, "targetedReserve": reserve, **ocr.summary()}
     return result
 
 
-def recognize_primary_ocr(jobs):
+def primary_jobs(jobs, samples):
+    """Fill unused primary OCR slots with change peaks without displacing regular anchors."""
+    peaks = {s["timeMs"] for s in samples if s.get("peak")}
+    if not peaks or len(jobs) <= MAX_OCR_REGIONS:
+        return evenly_spaced(jobs, MAX_OCR_REGIONS)
+    anchors = [job for job in jobs if job[0] not in peaks]
+    if len(anchors) >= MAX_OCR_REGIONS:
+        return evenly_spaced(anchors, MAX_OCR_REGIONS)
+    extra = [job for job in jobs if job[0] in peaks]
+    selected = anchors + extra[:MAX_OCR_REGIONS - len(anchors)]
+    return sorted(selected, key=lambda job: job[0])
+
+
+def recognize_primary_ocr(jobs, samples=()):
     """Apply the same crop order, cap and OCR options in either execution mode."""
     from voice_studio.vision.scene_ocr import recognize
 
-    selected = evenly_spaced(jobs, MAX_OCR_REGIONS)
+    selected = primary_jobs(jobs, samples)
     started = perf_counter()
     readings, statuses = recognize(selected)
     return readings, statuses, len(selected), round((perf_counter() - started) * 1000)
@@ -528,7 +603,7 @@ def prepare_primary_ocr(folder, samples, cv2):
         image = cv2.imread(str(path)) if path.is_file() else None
         if image is not None:
             jobs.extend(ocr_jobs(image, path, sample, history, scratch=scratch))
-    return recognize_primary_ocr(jobs)
+    return recognize_primary_ocr(jobs, samples)
 
 
 def graphic_preparation_parallel():
@@ -543,15 +618,27 @@ def graphic_preparation_parallel():
 
 def analyze_scene_frames(folder, request, cv2, *, ocr=None):
     """Optionally overlap independent OCR and object work in a single scene worker."""
-    if not (request.get("pilotFeatures") or {}).get("parallelPrimaryOcr"):
+    from voice_studio import inference_pilot
+    parallel = bool((request.get("pilotFeatures") or {}).get("parallelPrimaryOcr"))
+    if inference_pilot.enabled():
+        from voice_studio.model_manager import MANAGER
+        # Studio already defaults to parallel OCR. Never undo an explicit opt-out.
+        parallel = parallel and MANAGER.plan().overlap
+        inference_pilot.event("scene_primary_ocr", parallel=parallel)
+    if not parallel:
         return measure_scene_frames(folder, request, cv2, ocr=ocr)
     context = copy_context()
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-primary-ocr") as pool:
+    from voice_studio.vision.scene_prefetch import graphic_prefetch
+
+    allow_ui = bool(request.get("scrollInputs")) and graphic_preparation_parallel()
+    with (ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-primary-ocr") as pool,
+          graphic_prefetch(allow_ui) as graphics):
         primary = pool.submit(context.run, prepare_primary_ocr, folder, request["samples"], cv2)
-        return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary, auxiliary=pool)
+        return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary,
+                                    auxiliary=pool, graphics=graphics)
 
 
-def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxiliary=None):
+def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxiliary=None, graphics=None):
     """Run whole-frame, panel, and targeted recognition under one optional OCR policy."""
     from voice_studio.vision.camera_motion import CameraMotion
     from voice_studio.vision.depth_scene import annotate_depth
@@ -600,19 +687,21 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
     ui_activity = UIActivity()
     frame_paths = {}
     motion_seconds = 0
-    for index, sample in enumerate(request["samples"]):
-        if sample.get("supplementalOnly"):
-            continue
+    from voice_studio.vision.scene.adaptive import scene_samples
+
+    inputs = scene_samples(folder, request, detector, tiled_shots, track_objects)
+    for index, sample, path, image, wait_seconds in inputs:
+        object_seconds += wait_seconds
         shot = sample["shot"]
         checks = checks_by_shot.setdefault(shot, {"shot": shot, "planned": 0, "checked": 0})
         if sample["objects"]:
             checks["planned"] += 1
-        path = folder / f"{index:04}.jpg"
-        image = cv2.imread(str(path)) if path.is_file() else None
         if image is None:
             if sample["objects"] and detector:
                 stages["nanodet"] = "partial"
             continue
+        if graphics is not None and sample["ocr"]:
+            graphics.submit(path, image)
         if not sample.get("changeOnly"):
             add_shot_color(colors, sample, image, cv2)
             ui_activity.add(image, sample)
@@ -674,7 +763,7 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
         object_seconds += small_report["elapsedMs"] / 1000
         if small_report["status"] == "partial":
             stages["nanodet"] = "partial"
-    readings, ocr_stages, primary_crops, ocr_ms = (recognize_primary_ocr(jobs) if primary is None
+    readings, ocr_stages, primary_crops, ocr_ms = (recognize_primary_ocr(jobs, request["samples"]) if primary is None
                                                   else primary.result())
     started_interface = perf_counter()
     perspective_ocr = None
@@ -691,7 +780,7 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
     if auxiliary is not None and graphic_preparation_parallel():
         # Primary OCR has finished. Reuse its thread for the independent native crops.
         graphic_prepare = submit_with_context(auxiliary, prepare_scene_graphic_ui,
-                                              folder, request, frame_paths, readings, decode_samples)
+                                              folder, request, frame_paths, readings, decode_samples, graphics)
     scroll_started = perf_counter()
     screens.retain_recognized_screens(readings)
     supplemental = dense_scroll_samples(folder, request, screens.scroll_candidates)

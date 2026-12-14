@@ -43,23 +43,31 @@ def collect(source, model, formats, phrases):
     cv2.setNumThreads(1)
     model = str(model_resource('vision.faces', 'builtin.yunet', model))
     detector = cv2.FaceDetectorYN.create(model, "", (320, 320), .78, .30, 500)
-    result = {}
-    for start, end in phrases:
-        key = str(start)
-        at = (start + end) // 2
-        evidence = {}
+    from concurrent.futures import ThreadPoolExecutor
+    from voice_studio.model_manager import MANAGER
+
+    def decode(phrase):
+        """Seek independent phrase frames, retaining exact midpoint and codec settings."""
         try:
-            frame = frame_at(source, formats, at)
+            return frame_at(source, formats, sum(phrase) // 2)
+        except subprocess.SubprocessError:
+            return None
+
+    result = {}
+    workers = min(3, MANAGER.plan().vision_batch)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for (start, end), frame in zip(phrases, pool.map(decode, phrases)):
+            key = str(start)
+            at = (start + end) // 2
+            evidence = {}
             if frame is not None:
                 detector.setInputSize((frame.shape[1], frame.shape[0]))
                 _, boxes = detector.detect(frame)
                 if boxes is not None:
                     faces = [thumbnail(frame, box) for box in sorted(boxes, key=lambda box: box[0])[:3]]
                     evidence.update(photoTimeMs=at, photos=[photo for photo in faces if photo])
-        except subprocess.SubprocessError:
-            pass
-        if evidence:
-            result[key] = evidence
+            if evidence:
+                result[key] = evidence
     return result
 
 

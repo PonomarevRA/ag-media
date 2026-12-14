@@ -1,5 +1,6 @@
 """Classify visible facial expression using the pinned OpenCV Zoo model locally."""
 
+from voice_studio import flow_native
 from voice_studio.mod_runtime import model_resource, is_replacement
 
 from functools import lru_cache
@@ -17,6 +18,8 @@ class ExpressionClassifier:
     """Reuse one CPU network and align YuNet's five measured facial landmarks."""
 
     def __init__(self, path):
+        """Share only a network. Keep recent exact inputs local to this classifier."""
+        self.flow = None
         path = model_resource('vision.expressions', 'builtin.mobilefacenet-expression', path)
         self.samples = []
         self.last_sample = {}
@@ -27,6 +30,10 @@ class ExpressionClassifier:
         if path and Path(path).is_file():
             try:
                 self.network = load_network(str(path))
+                name = "facial_expression_recognition_mobilefacenet_2022july.onnx"
+                if (flow_native.builtin(path, name)
+                        and not is_replacement("vision.expressions", "builtin.mobilefacenet-expression")):
+                    self.flow = flow_native.NativeCalls(self.network, name, "opencv")
                 self.status = "ok"
             except (OSError, ValueError, cv2.error):
                 self.status = "failed"
@@ -62,8 +69,7 @@ class ExpressionClassifier:
                 if signature is not None:
                     row["faceCropSignature"] = signature
                 blob = aligned_blob(frame, detection)
-                self.network.setInput(blob, "data")
-                logits = self.network.forward("label").reshape(-1)
+                logits = forward(self.network, blob) if self.flow is None else self.flow.call(blob, forward)
                 if logits.size != len(LABELS) or not np.isfinite(logits).all():
                     raise ValueError("Invalid facial expression model output")
                 scores = np.exp(logits.astype(np.float64) - np.max(logits))
@@ -86,6 +92,12 @@ class ExpressionClassifier:
         return {"status": self.status, "model": MODEL_ID, "modelSha256": MODEL_SHA256,
                 "samples": [{**row, "faceId": aliases[row["track"]]} for row in self.samples
                             if row["track"] in aliases]}
+
+
+def forward(network, blob):
+    """Preserve the exact MobileFaceNet input and output contracts."""
+    network.setInput(blob, "data")
+    return network.forward("label").reshape(-1)
 
 
 @lru_cache(maxsize=1)

@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from voice_paths import ensure_temporary_root, workspace_temp
+from voice_studio.flow_timeline import profile_upload
 from voice_studio.core.analysis_stages import ignore_progress, stage
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver
@@ -11,11 +12,13 @@ from voice_studio.graph.media_graph_ingest import analyze_source, probe_source
 from voice_studio.graph.media_stage_cache import source_digest
 from voice_studio.speech.media_transcript import MAX_MEDIA_SECONDS, transcribe_media
 from voice_studio.speech.recognition import SMALL_MODEL, ready, resolve_whisper_language
+from voice_studio.vision.geometry_reuse import MAX_CONTINUOUS_MS, geometry_scope
 
 
+@profile_upload
 def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit=ignore_progress,
                                publish=None, publish_mosaic=None, geometry=False, rhythm=False, backtrack=False, **settings):
-    """Keep short/live behavior; long files use the same window engine and cache as MCP."""
+    """Keep short-clip frames available through geometry and bound long uploads by window."""
     source = Path(source)
     if allow_empty:
         return transcribe_media(root, language, source, allow_empty=True, emit=emit, publish=publish, **settings)
@@ -24,16 +27,20 @@ def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit
     is_video = metadata.get('kind') == 'video'
     with_geometry = (geometry or rhythm) and is_video
     with_backtrack = backtrack and is_video
-    if metadata['durationMs'] <= MAX_MEDIA_SECONDS * 1000 and (
-        not (with_geometry or with_backtrack) or metadata['hasAudio']
-    ):
-        report = transcribe_media(root, language, source, emit=emit, publish=publish,
-                                  publish_mosaic=publish_mosaic, **settings)
-    else:
-        report = transcribe_bounded_media(root, language, source, metadata, emit, publish, settings)
-    if with_geometry:
-        add_geometry_layers(source, metadata, report, geometry=geometry, rhythm=rhythm,
-                            emit=emit, publish=publish)
+    from voice_studio.compute_schedule import schedule_upload
+    eligible = with_geometry and metadata['durationMs'] <= MAX_CONTINUOUS_MS
+    with geometry_scope(source, eligible), schedule_upload(
+            source, metadata, eligible and settings.get("scene") and metadata.get("hasAudio"), geometry, rhythm):
+        if metadata['durationMs'] <= MAX_MEDIA_SECONDS * 1000 and (
+            not (with_geometry or with_backtrack) or metadata['hasAudio']
+        ):
+            report = transcribe_media(root, language, source, emit=emit, publish=publish,
+                                      publish_mosaic=publish_mosaic, **settings)
+        else:
+            report = transcribe_bounded_media(root, language, source, metadata, emit, publish, settings)
+        if with_geometry:
+            add_geometry_layers(source, metadata, report, geometry=geometry, rhythm=rhythm,
+                                emit=emit, publish=publish)
     if with_backtrack:
         from voice_studio.speech.media_transcript import FORMATS
         from voice_studio.vision.track_clarity import refine_video_tracks

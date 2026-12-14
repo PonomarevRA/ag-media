@@ -1,5 +1,6 @@
 """Match separate visual tracks within one upload using bounded face signatures."""
 
+from voice_studio import flow_native
 from voice_studio.mod_runtime import model_resource, is_replacement
 
 from math import isfinite, sqrt
@@ -255,6 +256,8 @@ class Signatures:
     """Collect a few aligned SFace vectors while YuNet walks the frames."""
 
     def __init__(self, weights, *, max_samples=MAX_SAMPLES):
+        """Scope any cached crops and model outputs to this exact recognizer and scan."""
+        self.flow = None
         weights = model_resource('vision.face-embedding', 'builtin.sface', weights)
         import cv2
         self.cv2 = cv2
@@ -267,6 +270,9 @@ class Signatures:
         if weights and weights.is_file():
             try:
                 self.recognizer = cv2.FaceRecognizerSF.create(str(weights), "")
+                if (flow_native.builtin(weights, "sface-int8.onnx")
+                        and not is_replacement("vision.face-embedding", "builtin.sface")):
+                    self.flow = flow_native.NativeCalls(self.recognizer, "sface-int8.onnx", "opencv")
                 self.status = "ok"
             except cv2.error:
                 self.status = "failed"
@@ -279,7 +285,11 @@ class Signatures:
         self.count += 1
         try:
             aligned = self.recognizer.alignCrop(frame, detection)
-            return unit_vector(self.recognizer.feature(aligned).reshape(-1).tolist())
+            if self.flow is None:
+                vector = self.recognizer.feature(aligned)
+            else:
+                vector = self.flow.call(aligned, lambda model, crop: model.feature(crop))
+            return unit_vector(vector.reshape(-1).tolist())
         except self.cv2.error:
             self.recognizer = None
             self.status = "failed"

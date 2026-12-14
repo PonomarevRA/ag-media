@@ -91,18 +91,35 @@ def classify(wav, duration_ms):
     """Run local inference and report an unavailable backend without blocking transcription."""
     if duration_ms < 1500:
         return [], "too-short"
+    from voice_studio import inference_pilot
+    chunk = os.environ.get("VOICE_SOUND_STREAM_CHUNK_MS", "")
+    stream = chunk.isascii() and chunk.isdecimal() and len(chunk) <= 4 and 100 <= int(chunk) <= 6000
+    options = ["--stream", str(wav), chunk] if stream else [str(wav)]
+    bundled = inference_pilot.sound_helper(Path(__file__).with_name("native") / "audio_scene.swift")
+    if bundled:
+        try:
+            rows = _classify_file(bundled, options, duration_ms)
+            inference_pilot.event("sound_selected", backend="bundled")
+            return rows, "done"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            inference_pilot.event("sound_fallback", backend="stock")
     try:
         binary = sound_binary()
         if binary is None:
             return [], "unavailable"
-        chunk = os.environ.get("VOICE_SOUND_STREAM_CHUNK_MS", "")
-        stream = chunk.isascii() and chunk.isdecimal() and len(chunk) <= 4 and 100 <= int(chunk) <= 6000
-        options = ["--stream", str(wav), chunk] if stream else [str(wav)]
-        raw = subprocess.check_output([str(binary), *options], timeout=max(15, duration_ms / 10000),
-                                      stderr=subprocess.DEVNULL)
-        return json.loads(raw), "done"
+        return _classify_file(binary, options, duration_ms), "done"
     except (OSError, ValueError, subprocess.SubprocessError):
         return [], "failed"
+
+
+def _classify_file(binary, options, duration_ms):
+    """Use the Studio subprocess contract and reject unexpected output shapes."""
+    raw = subprocess.check_output([str(binary), *options], timeout=max(15, duration_ms / 10000),
+                                  stderr=subprocess.DEVNULL)
+    rows = json.loads(raw)
+    if not isinstance(rows, list):
+        raise ValueError("Invalid sound classification")
+    return rows
 
 
 def observations(rows, duration_ms):

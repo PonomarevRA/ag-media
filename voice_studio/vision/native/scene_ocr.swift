@@ -30,10 +30,22 @@ func recognize(_ paths: [String]) throws -> [[TextLine]?] {
     }
 }
 
+// Each JSON line is an independent ordered batch from the same scene.
+func respond(_ data: Data) throws {
+    let paths = try JSONDecoder().decode([String].self, from: data)
+    var result = try JSONEncoder().encode(recognize(paths))
+    result.append(10)
+    FileHandle.standardOutput.write(result)
+}
+
 do {
-    let paths = try JSONDecoder().decode([String].self, from: FileHandle.standardInput.readDataToEndOfFile())
-    let results = try recognize(paths)
-    FileHandle.standardOutput.write(try JSONEncoder().encode(results))
+    if CommandLine.arguments.dropFirst().first == "--stream" {
+        while let line = readLine() {
+            try autoreleasepool { try respond(Data(line.utf8)) }
+        }
+    } else {
+        try respond(FileHandle.standardInput.readDataToEndOfFile())
+    }
 } catch {
     FileHandle.standardError.write(Data("Vision OCR unavailable: \(error)\n".utf8))
     exit(1)

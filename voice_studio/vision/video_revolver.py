@@ -13,6 +13,9 @@ from math import isfinite
 import subprocess
 import sys
 from threading import BoundedSemaphore
+from time import perf_counter
+from voice_studio.inference_pilot import event as pilot_event
+from voice_studio.vision.activity_proxies import signature as proxy_signature
 
 from voice_studio.core.worker_process import worker_command
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready
@@ -206,7 +209,7 @@ def probe_video(source, formats, *, timing=False):
         raw = analysis_check_output(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
              "-format_whitelist", formats, "-select_streams", "V:0", "-show_entries",
-             "stream=index,start_time,duration:format=start_time", "-of", "json", str(source)],
+             "stream=index,start_time,duration:format=start_time:format_tags=AG_SOURCE_DURATION", "-of", "json", str(source)],
             stderr=subprocess.DEVNULL, timeout=10,
         )
         metadata = json.loads(raw)
@@ -217,6 +220,8 @@ def probe_video(source, formats, *, timing=False):
             return False, None
         stream = streams[0]
         duration = float(stream.get("duration", "nan"))
+        if Path(source).name == "shared-frames.mkv" and not isfinite(duration):
+            duration = float(metadata["format"].get("tags", {}).get("AG_SOURCE_DURATION", "nan"))
         start_text = stream.get("start_time")
         origin_text = metadata.get("format", {}).get("start_time")
         offset = float(start_text) - float(origin_text) if start_text and origin_text else 0
@@ -255,17 +260,27 @@ def window_cues(phrases, start, end, scan_start):
 
 
 def raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_end, spans, photo_phrases, worker,
-                        *, people_count=None, people_origin=None):
+                        *, people_count=None, people_origin=None, prepare=False):
     """Prepare one clock-aligned proxy and cap temporary files to the local window."""
     with temporary_directory() as folder:
         proxy = Path(folder) / "video.mp4"
         aligned = Path(folder) / "audio.wav"
         seconds = str((scan_end - scan_start) / 1000)
         seek = ["-ss", str(scan_start / 1000)] if scan_start else []
-        ffmpeg(["-protocol_whitelist", "file,pipe", "-format_whitelist", formats, *seek,
-                "-i", str(source), "-map", "0:V:0", "-an",
-                "-vf", "fps=25:start_time=0,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-t", seconds, "-c:v", "libx264", "-preset", "ultrafast", str(proxy)], timeout=30)
+        window = (str(source), formats, scan_start, scan_end, people_count)
+        # Only pooled workers own prepared windows. A stateless worker always decodes.
+        prepared = getattr(worker, "prepared", None)
+        ready = not prepare and not people_origin and isinstance(prepared, set) and window in prepared
+        key = f"{scan_start}-{scan_end}"
+        source_key = proxy_signature(source) if prepare else None
+        before = perf_counter()
+        reused = ready and worker.proxies.take(window, proxy)
+        if not reused:
+            ffmpeg(["-protocol_whitelist", "file,pipe", "-format_whitelist", formats, *seek,
+                    "-i", str(source), "-map", "0:V:0", "-an",
+                    "-vf", "fps=25:start_time=0,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                    "-t", seconds, "-c:v", "libx264", "-preset", "ultrafast", str(proxy)], timeout=30)
+        pilot_event("asd_proxy", prepared=prepare, reused=reused, elapsed_ms=round((perf_counter() - before) * 1000))
         if spans:
             if scan_start > audio_start_ms:
                 audio_seek = ["-ss", str((scan_start - audio_start_ms) / 1000)]
@@ -296,6 +311,27 @@ def raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_e
                      "--yunet-sampling", sampling,
                      "--weights", ASD_WEIGHTS, "--spans-ms", json.dumps(spans), *photo_args, *pilot_args,
                      *expression_args, *changes]
+        if prepare:
+            report = worker.request([*arguments,"--prepare",key], 60)
+            if report.get("prepared") == key:
+                try:
+                    worker.proxies.save(window, proxy, source_key)
+                except (OSError, ValueError):
+                    worker.close_child()
+                    raise
+                worker.prepared.add(window)
+            return report
+        if ready:
+            worker.prepared.remove(window)
+            try:
+                worker.proxies.verify_tracks(window)
+                return worker.request([*arguments,"--consume",key], 100)
+            except (OSError,ValueError,subprocess.SubprocessError):
+                # If a prepared child exited, retry the normal stateless window once.
+                worker.prepared.clear()
+                worker.close_child()
+                return raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_end,
+                                           spans, photo_phrases, worker, people_count=people_count)
         return worker.request(arguments, 100 if photo_args or pilot_args else 60)
 
 

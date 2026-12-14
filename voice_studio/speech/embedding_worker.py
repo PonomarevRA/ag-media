@@ -9,9 +9,10 @@ from pathlib import Path
 from queue import Empty, Full, Queue
 import subprocess
 import sys
-from threading import BoundedSemaphore, Lock, Thread, Timer
+from threading import BoundedSemaphore, Lock, Thread, Timer, current_thread
 from time import monotonic
 
+from voice_studio.core.analysis_cancel import POLL_SECONDS, acquire_for_analysis, check_cancelled
 from voice_studio.core.worker_process import worker_command
 from voice_studio.core.optional_runtime import runtime_environment
 from voice_studio.speech.embedding_protocol import (
@@ -133,7 +134,7 @@ class EmbeddingWorker:
     def _idle_close(self, child):
         """Release idle native memory only if no request has claimed this child."""
         with self._state:
-            if not self._active and self._child is child:
+            if current_thread() is self._timer and not self._active and self._child is child:
                 self._retire_locked(child)
 
     def close(self):
@@ -155,12 +156,21 @@ class EmbeddingWorker:
 
     def extract(self, wav, spans, model_path, identity, *, timeout=35):
         """Compute requested references; timeout seconds includes admission and serial wait."""
-        started = monotonic()
-        if not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError('Embedding timeout must be finite and positive')
         validate_spans(spans)
         request = {'wav': str(Path(wav).resolve()), 'spans': spans,
                    'model_path': str(model_path), 'identity': identity}
+        return self._submit(request, timeout)
+
+    def _decode(self, value, request):
+        """Check the response against the original reference windows."""
+        return validate_vectors(value.get('vectors'), request['spans'])
+
+    def _submit(self, request, timeout):
+        """Share bounded serial admission across native speaker jobs."""
+        started = monotonic()
+        check_cancelled()
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError('Speaker timeout must be finite and positive')
         payload_size = len(json.dumps(request, allow_nan=False).encode('utf-8'))
         if payload_size > MAX_REQUEST_BYTES - 128:
             raise ValueError('Embedding request exceeds limit')
@@ -169,19 +179,33 @@ class EmbeddingWorker:
         acquired = False
         try:
             remaining = timeout - (monotonic() - started)
-            acquired = self._serial.acquire(timeout=max(0, remaining))
+            acquired = acquire_for_analysis(self._serial, max(0, remaining))
             if not acquired:
                 raise subprocess.TimeoutExpired(self.command, timeout)
             remaining = timeout - (monotonic() - started)
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(self.command, timeout)
-            return self._request(request, spans, started + timeout, timeout)
+            return self._request(request, started + timeout, timeout)
         finally:
             if acquired:
                 self._serial.release()
             self._admission.release()
 
-    def _request(self, request, spans, deadline, timeout):
+    def _response(self, child, deadline, timeout):
+        """Honor upload cancellation during inference, retaining the original deadline."""
+        while True:
+            check_cancelled()
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(self.command, timeout)
+            try:
+                result = child.responses.get(timeout=min(POLL_SECONDS, remaining))
+            except Empty:
+                continue
+            check_cancelled()
+            return result
+
+    def _request(self, request, deadline, timeout):
         """Exchange exactly one correlated request; never transparently replay failed work."""
         child = None
         try:
@@ -199,10 +223,7 @@ class EmbeddingWorker:
             line = json.dumps(request, allow_nan=False, separators=(',', ':')).encode('utf-8') + b'\n'
             # A stalled child must not block the caller inside a full stdin pipe.
             Thread(target=self._write, args=(child, line), daemon=True).start()
-            try:
-                response = child.responses.get(timeout=max(0, deadline - monotonic()))
-            except Empty as error:
-                raise subprocess.TimeoutExpired(self.command, timeout) from error
+            response = self._response(child, deadline, timeout)
             if isinstance(response, Exception):
                 with self._state:
                     if self._child is not child:
@@ -213,14 +234,14 @@ class EmbeddingWorker:
                 raise EmbeddingWorkerError('Uncorrelated embedding worker response')
             if 'error' in value:
                 raise EmbeddingWorkerError(str(value['error'])[:2000])
-            vectors = validate_vectors(value.get('vectors'), spans)
+            result = self._decode(value, request)
             with self._state:
                 if self._child is not child:
                     raise EmbeddingWorkerError('Embedding worker was closed during request')
                 self._requests += 1
                 self._model_loads = value.get('model_loads', 0)
                 self._identity = request['identity']
-            return vectors
+            return result
         except BaseException:
             with self._state:
                 if child:

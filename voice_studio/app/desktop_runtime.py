@@ -218,6 +218,8 @@ def run_service(options):
 
 def main():
     """Keep native app writes private and start its external, per-user workspace."""
+    from voice_studio.inference_pilot import configure_studio
+    configure_studio()
     os.umask(0o077)
     if os.name == "posix":
         try:
