@@ -14,7 +14,7 @@ from voice_studio.core.optional_runtime import runtime_environment
 from voice_studio.core.worker_process import worker_command
 from voice_studio.mod_runtime import builtin_provider, execution_scope, worker_environment
 from voice_studio.synthesis.engines import normalize
-from voice_studio.synthesis.speech_metrics import word_error_rate
+from voice_studio.synthesis.speech_metrics import speaker_cosine, speaker_encoder, word_error_rate
 from .errors import ModError
 from .schema import identifier
 
@@ -122,6 +122,7 @@ def _score(task, output, reference, language, work):
 def _measure(trial, row, source, seconds, reference, language, reference_text, repeats, root):
     """Keep individual timings and aggregate loss without ranking partial or failed runs."""
     timings, scores, factors = [], [], []
+    similarities = []
     task = row["capability"]
     for _ in range(repeats):
         with TemporaryDirectory(dir=root) as folder:
@@ -132,6 +133,12 @@ def _measure(trial, row, source, seconds, reference, language, reference_text, r
                 elapsed = perf_counter() - start
                 timings.append(round(elapsed * 1000, 3))
                 score, rendered = _score(task, output, reference, language, work)
+                if task == "synthesis.tts":
+                    # The optional speaker encoder must not affect synthesis timing or WER.
+                    try:
+                        similarities.append(speaker_cosine(source, work / "judge.wav"))
+                    except (ValueError, ModError):
+                        pass
             scores.append(score)
             duration = rendered if task == "synthesis.tts" else seconds
             if duration:
@@ -139,6 +146,9 @@ def _measure(trial, row, source, seconds, reference, language, reference_text, r
     row.update(status="ok", timesMs=timings, medianMs=median(timings), loss=round(median(scores), 6))
     if factors:
         row["realTimeFactor"] = round(median(factors), 5)
+    if task == "synthesis.tts":
+        row["speakerCosine"] = round(median(similarities), 5) if len(similarities) == repeats else None
+        row["speakerEncoder"] = speaker_encoder() if row["speakerCosine"] is not None else None
 
 
 def _validated_reference(capability, reference, language):

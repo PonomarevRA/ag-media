@@ -13,7 +13,7 @@ class CommercialVoiceTests(TestCase):
              patch('voice_studio.synthesis.engines.commercial_voice.ready', return_value=True), \
              patch('voice_studio.synthesis.engines.fish_request') as fish:
             status = availability(False, "ru")
-        self.assertEqual(set(status), {"qwen", "chatterbox"})
+        self.assertEqual(set(status), {"qwen", "chatterbox", "omnivoice"})
         self.assertTrue(all(info["ready"] and info["automatic"] for info in status.values()))
         fish.assert_not_called()
 

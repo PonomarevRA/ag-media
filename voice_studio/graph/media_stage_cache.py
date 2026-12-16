@@ -28,12 +28,13 @@ LAYER_ENV = {
     "object_review": (RECOGNITION_INPUT_ENV,),
     "voice": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
     "speaker-review": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
-    "speech": ("VOICE_ASR_PARALLEL",),
+    "speech": ("VOICE_ASR_PARALLEL", "VOICE_WHISPER_CLI", "AG_WHISPER_REUSE"),
     "audio": ("VOICE_AUDIO_CLASSIFIER", "VOICE_PITCH_BACKEND", "VOICE_SOUND_STREAM_CHUNK_MS"),
     "visual": ("VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV, SPATIAL_COLOR_ENV),
     "people": ("VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV),
     "scene": ("VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL", RECOGNITION_INPUT_ENV,
-              SPATIAL_COLOR_ENV, OCR_FRAME_SELECTION_ENV, "AG_MEDIA_ADAPTIVE_FRAMES", "AG_MEDIA_OCR_REUSE"),
+              SPATIAL_COLOR_ENV, OCR_FRAME_SELECTION_ENV, "AG_MEDIA_ADAPTIVE_FRAMES", "AG_MEDIA_OCR_REUSE",
+              "AG_MEDIA_SCENE_REUSE", "AG_MEDIA_FRAME_POOL_MIB", "AG_MEDIA_FLOW_METAL"),
 }
 
 
@@ -131,6 +132,10 @@ class IncrementalStages:
             if valid(result):
                 checkpoint.save("complete", {"result": result, "digest": result_fingerprint(result)})
         complete = valid(result)
+        # Some providers return partial evidence without emitting a terminal UI event.
+        if reused or not complete:
+            from voice_studio.runtime_policy import mark_layer
+            mark_layer(reused, complete)
         if layer == name:
             self.selection.mark(name, "reused" if reused else ("done" if complete else "failed"))
         if complete:
@@ -190,9 +195,11 @@ class IncrementalStages:
 @contextmanager
 def incremental_stages(root, source, revolver=None, selection=None):
     """Share protected external scratch storage between file/UI and MCP callers."""
+    digest = None
     if revolver is None:
         ensure_temporary_root()
-        directory = workspace_temp(root) / "analysis-checkpoints" / "short-v1" / source_digest(source)
+        digest = source_digest(source)
+        directory = workspace_temp(root) / "analysis-checkpoints" / "short-v1" / digest
         revolver = AnalysisRevolver(directory)
     # Unknown resource/environment switches are conservative shared dependencies.
     layer_keys = {key for keys in LAYER_ENV.values() for key in keys}
@@ -200,6 +207,9 @@ def incremental_stages(root, source, revolver=None, selection=None):
     common_keys = sorted(key for key in os.environ if key.startswith(("VOICE_", "AG_PRIVACY_"))
                          and key not in layer_keys and key != "VOICE_SCENE_SCAN_DELAY")
     revision = analysis_fingerprint("short-v1", {}, environment_names=common_keys)
+    if digest is not None:
+        from voice_studio.runtime_policy import bind
+        bind(digest, revision, selection is not None and selection.selective)
     if revolver.directory is None:
         yield IncrementalStages(revolver, revision, selection)
     else:

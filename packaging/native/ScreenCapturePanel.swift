@@ -24,8 +24,8 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
     private var compactHeight: CGFloat = 242
     private var stopMenuCommand: NSMenuItem?
     private var captionMode = false
-    private var panelMask: CapturePanelMask?
-    private var savedMaxSize: NSSize?
+    private let visibility = CapturePanelVisibility()
+    var showStopInToolbar: ((Bool) -> Void)?
     private var picker: CapturePicker?
     private let systemLevel = ScreenCapturePanel.meter()
     private let micLevel = ScreenCapturePanel.meter()
@@ -105,8 +105,16 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
 
     required init?(coder: NSCoder) { nil }
 
+    /// Both recorder menu entries must respect an in-progress display capture.
+    func present(onlyAudio: Bool) {
+        guard !visibility.hidden, !shuttingDown else { return }
+        selectAudioOnly(onlyAudio)
+        showWindow(nil)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
     /// Honor both menu entries when reopening the same floating panel.
-    func selectAudioOnly(_ enabled: Bool) {
+    private func selectAudioOnly(_ enabled: Bool) {
         guard phase == .idle, !handlingAudio else { return }
         audioOnly.state = enabled ? .on : .off
         changeCaptureMode()
@@ -160,7 +168,7 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
         mic.state = .on
         liveText.state = .on
         excludePanel.state = .on
-        excludePanel.toolTip = "Исключить панель и субтитры из записи всего экрана и OCR. При разовом доступе область панели в видео закрывается маской, а само окно остаётся на экране."
+        excludePanel.toolTip = "При записи всего экрана панель и субтитры не попадут в видео и OCR. Если macOS не может исключить панель, она скроется до конца записи. Для остановки в Studio нажми ⌥⌘. или кнопку «Стоп»."
         excludePanel.setAccessibilityLabel("Исключить панель из записи экрана и OCR")
         liveText.toolTip = "Распознавать текст, когда меняется содержимое экрана"
         audioOnly.target = self
@@ -394,25 +402,12 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
         updateControls()
     }
 
-    /// Resize from the top-right corner. Keep both layouts within a picker mask.
+    /// Keep the top-right corner fixed while switching between compact and full controls.
     private func resizePanel(_ panel: NSWindow, to size: NSSize, minimum: NSSize, anchor: NSRect? = nil) {
         let frame = anchor ?? panel.frame
-        var next = NSRect(x: frame.maxX - size.width, y: frame.maxY - size.height, width: size.width, height: size.height)
-        if let mask = panelMask, let maximum = savedMaxSize {
-            let bounds = mask.panel
-            next.size = NSSize(width: min(size.width, bounds.width), height: min(size.height, bounds.height))
-            next.origin = NSPoint(x: max(bounds.minX, min(next.minX, bounds.maxX - next.width)),
-                                  y: max(bounds.minY, min(next.minY, bounds.maxY - next.height)))
-            panel.maxSize = maximum
-            panel.minSize = NSSize(width: min(panel.minSize.width, next.width),
-                                   height: min(panel.minSize.height, next.height))
-            panel.setFrame(next, display: true)
-            panel.minSize = next.size
-            panel.maxSize = next.size
-        } else {
-            panel.minSize = minimum
-            panel.setFrame(panel.constrainFrameRect(next, to: panel.screen), display: true)
-        }
+        let next = NSRect(x: frame.maxX - size.width, y: frame.maxY - size.height, width: size.width, height: size.height)
+        panel.minSize = minimum
+        panel.setFrame(panel.constrainFrameRect(next, to: panel.screen), display: true)
     }
 
     /// Refresh after returning from Finder and occasionally during a long recording.
@@ -640,7 +635,7 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
         if session?.media.isFile != true { showPreview(onlyAudio: audioOnly.state == .on) }
     }
 
-    /// Keep captions on the desktop. Prefer a compositor exclusion, then mask only the selected display.
+    /// Prefer a compositor exclusion. Otherwise keep the original picker grant and hide the panel.
     private func protectPanel(_ target: ScreenCaptureRecorder.Target, onlyAudio: Bool) async throws -> ScreenCaptureRecorder.Target {
         guard case .shared(let selection) = target else { return target }
         let enabled = excludePanel.state == .on
@@ -660,70 +655,19 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
             return .shared(filter)
         }
         try Task.checkCancellation()
-        let screens = NSScreen.screens
-        let screen: NSScreen?
-        if displays.count == 1, let display = displays.first {
-            screen = screens.first {
-                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
-            }
-        } else {
-            screen = displays.isEmpty && screens.count == 1 ? screens.first : nil
+        visibility.hide(window)
+        // Let AppKit finish ordering the window out before creating the stream.
+        await Task.yield()
+        guard !window.isVisible else {
+            throw CaptureRequestError(message: "Не удалось скрыть панель. Запись не началась.")
         }
-        guard let screen,
-              abs(screen.frame.width - selection.contentRect.width) <= 1,
-              abs(screen.frame.height - selection.contentRect.height) <= 1 else {
-            throw CaptureRequestError(message: "Не удалось определить границы экрана. Выбери «Текущий экран» для записи без панели.")
-        }
-        lockPanel(window, display: screen)
         return target
     }
 
-    /// Keep a picker-only mask aligned for the whole stream, including its first and last frames.
-    private func lockPanel(_ panel: NSWindow, display: NSScreen) {
-        savedMaxSize = panel.maxSize
-        panel.isMovable = false
-        panel.maxSize = panel.frame.size
-        panel.minSize = panel.frame.size
-        // The fixed mask covers both layouts before the first captured frame.
-        let frame = panel.frame
-        let expanded = NSRect(x: frame.maxX - expandedSize.width, y: frame.maxY - expandedSize.height,
-                              width: expandedSize.width, height: expandedSize.height)
-        let bounds = compact.state == .on ? frame.union(panel.constrainFrameRect(expanded, to: display)) : frame
-        // AppKit briefly adds the titlebar above the frame when leaving captions.
-        let titlebar = panel.frame.height - (panel.contentView?.frame.height ?? panel.frame.height)
-        let protected = bounds.union(bounds.offsetBy(dx: 0, dy: max(28, titlebar)))
-        panelMask = CapturePanelMask(panel: protected, display: display.frame)
-        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
-            name: NSApplication.didChangeScreenParametersNotification, object: nil)
-    }
-
-    /// Stop using obsolete coordinates if macOS reconfigures a display or moves the window.
-    @objc private func displayChanged() {
-        guard let panelMask else { return }
-        panelMask.invalidate()
-        captureFailed(CaptureRequestError(message: "Положение панели или экрана изменилось. Запись остановлена."))
-    }
-
-    /// An external window manager can move even a pinned panel.
-    func windowDidMove(_ notification: Notification) {
-        if let panelMask, let frame = window?.frame, !panelMask.panel.contains(frame) { displayChanged() }
-    }
-
-    /// A frame change invalidates the same mask as a move.
-    func windowDidResize(_ notification: Notification) {
-        if let panelMask, let frame = window?.frame, !panelMask.panel.contains(frame) { displayChanged() }
-    }
-
-    /// Release the picker mask only after the recorder has stopped accepting frames.
+    /// Return the panel only once the recorder no longer accepts video frames.
     private func restorePanel() {
-        guard let savedMaxSize else { return }
-        NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
-        panelMask = nil
-        self.savedMaxSize = nil
-        window?.maxSize = savedMaxSize
-        window?.minSize = compact.state == .on
-            ? NSSize(width: 365, height: captionMode ? 166 : 210) : NSSize(width: 485, height: 450)
-        window?.isMovable = true
+        guard let window else { return }
+        visibility.restore(window, shuttingDown: shuttingDown)
     }
 
     /// Keep full-display capture from recursively previewing its own floating panel.
@@ -780,7 +724,7 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
             let recorder = ScreenCaptureRecorder(destination: current.media, system: sources.contains(.system),
                                                  microphone: sources.contains(.microphone), chunkFolder: current.chunkFolder,
                                                  withScreen: !onlyAudio,
-                                                 screenOCR: ocr, panelMask: panelMask,
+                                                 screenOCR: ocr,
                                                  preview: previewHandler,
                                                  meter: { [weak self] meter in self?.showMeter(meter) },
                                                  chunk: { [weak self] chunk in
@@ -851,7 +795,7 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
     }
 
     /// Stop capture immediately and let persisted audio windows finish independently.
-    private func stopRecording() {
+    @objc func stopRecording() {
         guard phase == .recording, let recorder else { return }
         phase = .stopping
         clockTimer?.invalidate()
@@ -1074,6 +1018,7 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
 
     /// Keep a second way to stop the recording even if the caption panel is covered.
     private func updateStopMenu() {
+        showStopInToolbar?(visibility.hidden && phase == .recording)
         guard phase == .recording else {
             if let command = stopMenuCommand { command.menu?.removeItem(command) }
             stopMenuCommand = nil
@@ -1081,7 +1026,8 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
         }
         guard stopMenuCommand == nil,
               let menu = NSApp.mainMenu?.items.first(where: { $0.submenu?.title == "View" })?.submenu else { return }
-        let command = NSMenuItem(title: "Остановить запись экрана", action: #selector(toggleRecording), keyEquivalent: "")
+        let command = NSMenuItem(title: "Остановить запись экрана", action: #selector(stopRecording), keyEquivalent: ".")
+        command.keyEquivalentModifierMask = [.option, .command]
         command.target = self
         menu.addItem(command)
         stopMenuCommand = command
@@ -1139,7 +1085,11 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
             status.stringValue = "Запись сохранена. Дописываю транскрипцию…"
         } else if idle {
             var readyMessage = "Готово к записи текущего экрана."
-            if route == .picker { readyMessage = "Выбери окно или экран при старте записи." }
+            if route == .picker {
+                readyMessage = audioOnly.state == .off && excludePanel.state == .on
+                    ? "При записи экрана панель может скрыться. Остановка в Studio — ⌥⌘."
+                    : "Выбери окно или экран при старте записи."
+            }
             if route == .microphone { readyMessage = "Только микрофон. Экран не захватывается." }
             if screenOCRWarming && audioOnly.state == .off { readyMessage = "Подготавливаю OCR экрана…" }
             if missingInput { readyMessage = "Включи системный звук или микрофон." }

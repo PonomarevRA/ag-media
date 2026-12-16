@@ -1,12 +1,12 @@
 """Precompute face tracks within one upload, leaving all speech decisions to the normal stage."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 from threading import Event, Lock
 import os
 import subprocess
 
-from voice_studio.core.analysis_cancel import CANCELLATION, analysis_cancellation, check_cancelled
+from voice_studio.core.analysis_cancel import CANCELLATION, POLL_SECONDS, analysis_cancellation, check_cancelled
 from voice_studio.core.worker_process import worker_command
 from voice_studio.inference_pilot import event
 from voice_studio.mod_runtime import is_replacement, submit_with_context
@@ -19,24 +19,59 @@ CURRENT = ContextVar("prepared_activity", default=None)
 SLOT = Lock()
 
 
+def warm_imports(worker):
+    """Warm the same private lane used for prepare and consume. Never retry speculative IO."""
+    from voice_studio.vision.video_revolver import ASD_WEIGHTS
+    from time import perf_counter
+
+    if os.getenv("AG_MEDIA_SCENE_WARMUP", "1") != "1" or os.getenv("AG_MEDIA_ASD_PRELOAD", "1") != "1":
+        return True
+    check_cancelled()
+    start = perf_counter()
+    try:
+        reply = worker.request(["--warm-imports", ASD_WEIGHTS], 15)
+        if not reply.get("ready"):
+            worker.close_child()
+            return False
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        # request() retires its child on every transport failure. The foreground
+        # may start one replacement later, using the ordinary unprepared route.
+        event("scene_warmup_miss", reason=type(exc).__name__)
+        return False
+    event("scene_warmup", elapsed_ms=round((perf_counter() - start) * 1000))
+    return True
+
+
 def prepare(worker, windows, source, formats, people_count, done, cancel, connection, decoded=None):
-    """Prepare at most two windows per lane and stop adding work once speech is ready."""
+    """Bound staged windows per lane and stop adding work once speech is ready."""
     from voice_studio.vision.video_revolver import raw_activity_window
     with analysis_cancellation(cancel, connection=connection):
         if decoded is not None:
+            if hasattr(worker, "scene_masks") and not done.is_set() and not decoded.done():
+                if not warm_imports(worker):
+                    return
+                while not decoded.done():
+                    check_cancelled()
+                    if done.is_set():
+                        return
+                    wait((decoded,), timeout=POLL_SECONDS)
             # Speech owns the same future and propagates any decoder failure on the main path.
             source = decoded.result()
             check_cancelled()
             if done.is_set() or not flow_schedule.can_prepare(MANAGER.plan()):
                 return
-            # At most one window per child while ASR and the scene scan share this budget.
-            windows = windows[:1]
-        for _, _, start, end in windows[:2]:
+        masks = getattr(worker, "scene_masks", None)
+        limit = 1 if decoded is not None else 2
+        if masks is not None:
+            limit = 3
+        for _, _, start, end in windows[:limit]:
             if done.is_set():
                 break
             try:
-                raw_activity_window(source, None, 0, formats, start, end, [], None, worker,
-                                    people_count=people_count, prepare=True)
+                report = raw_activity_window(source, None, 0, formats, start, end, [], None, worker,
+                                             people_count=people_count, prepare=True)
+                if masks is not None and "timeline" in report:
+                    masks[start] = report
             except (OSError, ValueError, subprocess.SubprocessError):
                 worker.close_child()
                 worker.prepared.clear()
@@ -62,7 +97,7 @@ def take_workers(plan, command, width):
 
 
 @contextmanager
-def preload(source, formats, people_count, *, decoded=None):
+def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
     """Use short-lived request-private workers only on hosts with spare capacity."""
     from voice_studio.vision.video_revolver import probe_video, PYTHON, VISION
     from voice_studio.vision.video_scene import ScanCancellation
@@ -86,6 +121,12 @@ def preload(source, formats, people_count, *, decoded=None):
             return
         command = worker_command(PYTHON, "voice_studio.workers.light_asd_worker")
         workers = make_workers(stack, command, [VISION], width)
+        # Keep at most three 11.6 s grayscale windows per lane on disk. Only
+        # compact box coordinates and timestamps are returned to the parent.
+        if scene_masks and decoded is not None and len(plan) <= width * 3 and budget.resident_mib >= 8192:
+            for worker in workers:
+                worker.scene_masks = {}
+                worker.env["AG_MEDIA_SCENE_MASKS"] = "1"
         speech_width = flow_schedule.shared_speech_width(budget, width) if decoded is not None else None
         if speech_width is not None:
             for worker in workers:

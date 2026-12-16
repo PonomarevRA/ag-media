@@ -7,6 +7,11 @@ CONTENT_SECURITY_POLICY = "default-src 'self'; media-src 'self' blob:; img-src '
 WIKI_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY.replace("frame-ancestors 'none'", "frame-ancestors 'self'") + "; script-src 'none'; form-action 'none'; frame-src 'none'"
 
 STATIC = {
+    "/vendor/header-language-switcher.js": ("vendor/header-language-switcher.js", "text/javascript; charset=utf-8"),
+    "/vendor/header-language-switcher.css": ("vendor/header-language-switcher.css", "text/css; charset=utf-8"),
+    "/vendor/language-switcher-core.js": ("vendor/language-switcher-core.js", "text/javascript; charset=utf-8"),
+    "/dub-chat.js": ("dub-chat.js", "text/javascript; charset=utf-8"),
+    "/dub-chat.css": ("dub-chat.css", "text/css; charset=utf-8"),
     "/pronunciation.js": ("pronunciation.js", "text/javascript; charset=utf-8"),
     "/external-tts.js": ("external-tts.js", "text/javascript; charset=utf-8"),
     "/synthesis-setup.js": ("synthesis-setup.js", "text/javascript; charset=utf-8"),

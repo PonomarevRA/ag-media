@@ -17,7 +17,17 @@ else:
 runtime = os.environ.get("VOICE_WORKER_RUNTIME")
 if runtime:
     sys.path[1:1] = runtime.split(os.pathsep)
-runpy.run_module(module, run_name="__main__", alter_sys=True)
+try:
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
+except Exception as error:
+    if os.environ.get("AG_MEDIA_SERVICE_ROOT") and os.environ.get("AG_MEDIA_PILOT_EVENTS"):
+        # Only code locations, never exception messages, arguments or media paths.
+        import traceback
+        from voice_studio.inference_pilot import event
+        stack = traceback.extract_tb(error.__traceback__, limit=-6)
+        event("worker_error", module=module, reason=type(error).__name__,
+              frames=[[os.path.basename(f.filename), f.lineno, f.name] for f in stack])
+    raise
 """
 
 

@@ -4,6 +4,7 @@ from voice_studio.mod_runtime import model_resource, is_replacement
 from voice_studio.vision.portable_nano import HEADS, QualifiedSession
 from voice_studio.vision.object_tracking_contract import TRACKING_PROPOSAL_SCORE
 
+from collections import deque
 from copy import deepcopy
 
 import cv2
@@ -31,32 +32,46 @@ STD = (57.375, 57.12, 58.395)
 # Keep the original double-precision normalization and float32 rounding for every channel value.
 CHANNEL_VALUES = np.arange(256, dtype=np.float32).reshape(1, 256, 1)
 PIXEL_LUT = np.asarray((CHANNEL_VALUES - MEAN) / STD, dtype=np.float32)
+CHANNEL_LUTS = tuple(np.ascontiguousarray(channel) for channel in PIXEL_LUT[0].T)
 
 
 class DetectorInputScratch:
-    """Prepare NanoDet input in buffers owned by one detector."""
+    """Share one byte letterbox between batched and scalar calls on a detector lane."""
 
     def __init__(self):
-        """Allocate the letterbox, interleaved pixels and planar input once."""
-        self.padded = np.full((SIDE, SIDE, 3), 114, dtype=np.uint8)
-        self.pixels = np.empty((SIDE, SIDE, 3), dtype=np.float32)
-        self.blob = np.empty((1, 3, SIDE, SIDE), dtype=np.float32)
-        self.planes = tuple(self.blob[0])
-        self.shape = None
+        """Keep bytes planar so normalization can write directly into the final tensor."""
+        self.padded = np.empty((3, SIDE, SIDE), dtype=np.uint8)
+        self.channels = tuple(self.padded)
+        self.region = None
+        self._blob = None
+
+    @property
+    def blob(self):
+        """Allocate scalar NCHW storage only if a caller needs a standalone result."""
+        if self._blob is None:
+            self._blob = np.empty((1, 3, SIDE, SIDE), dtype=np.float32)
+        return self._blob
 
     def prepare(self, resized, left, top, *, target=None):
-        """Reuse the padding when consecutive inputs share the same dimensions."""
-        height, width = resized.shape[:2]
-        if self.shape != (height, width):
+        """Write the exact BGR lookup values, including padding, into the selected slot."""
+        height, width, channels = resized.shape
+        if channels != 3 or width == 0 or height == 0:
+            raise ValueError("Expected a nonempty BGR view")
+        if not 0 <= left <= SIDE - width or not 0 <= top <= SIDE - height:
+            raise ValueError("Invalid NanoDet view")
+        # OpenCV can return a new array silently when dst has an incompatible layout.
+        if target is not None and (target.shape != (3, SIDE, SIDE) or target.dtype != np.float32):
+            raise ValueError("Expected a float32 CHW slot")
+        region = (height, width, left, top)
+        if self.region != region:
             self.padded.fill(114)
-            self.shape = (height, width)
-        self.padded[top:top + height, left:left + width] = resized
-        cv2.LUT(self.padded, PIXEL_LUT, dst=self.pixels)
-        if target is None:
-            cv2.split(self.pixels, self.planes)
-            return self.blob
-        cv2.split(self.pixels, tuple(target))
-        return target
+            self.tiles = tuple(self.padded[:, top:top + height, left:left + width])
+            self.region = region
+        cv2.split(resized.astype(np.uint8, copy=False), self.tiles)
+        planes = self.blob[0] if target is None else target
+        for source, table, plane in zip(self.channels, CHANNEL_LUTS, planes):
+            cv2.LUT(source, table, dst=plane)
+        return self.blob if target is None else target
 
 
 class DetectorOutputScratch:
@@ -131,6 +146,7 @@ class ObjectDetector:
         self.prepared = []
         self.reuse_views = reuse_views
         self.previous_view = None
+        self.primary_history = None
         self.cache_hits = 0
         self.model_runs = 0
         self.adaptive_runs = 0
@@ -140,13 +156,22 @@ class ObjectDetector:
         from voice_studio.graph_runtime import nano_plan
         self.graph = nano_plan.load(weights) if tuple(self.outputs) == HEADS else None
         self.portable = QualifiedSession(weights) if tuple(self.outputs) == HEADS else None
+        self.compute = None
         self._input_scratch = None
         self._output_scratch = None
+
+    def input_scratch(self):
+        """Keep batch preparation and scalar retries on the same lane-local workspace."""
+        if self._input_scratch is None:
+            from voice_studio.flow_gpu import optional_scratch
+            self._input_scratch = optional_scratch(DetectorInputScratch(), PIXEL_LUT, SIDE)
+        return self._input_scratch
 
     def fork(self):
         """Reuse only the resolved weight path, without sharing mutable OpenCV state."""
         sibling = ObjectDetector.__new__(ObjectDetector)
         sibling._initialize(self.weights, False)
+        sibling.compute = self.compute
         return sibling
 
     def prepare_views(self, image, sectors, threshold):
@@ -154,7 +179,28 @@ class ObjectDetector:
         return [(view, threshold, self.detect_resized_view(view, False, minimum_score=threshold))
                 for view in primary_views(image, sectors)]
 
+    def enable_primary_history(self):
+        """Keep at most six resized model inputs (under 3 MiB of pixels) on repetitive videos."""
+        self.primary_history = deque(maxlen=6)
+
     def primary_objects(self, resized, people, options):
+        """Reuse raw detections only. Each appearance retains its own retry policy and clock."""
+        if people or self.primary_history is None:
+            return self._compute_primary(resized, people, options)
+        threshold = options.get("minimum_score", PROPOSAL_SCORE)
+        if not self.prepared:
+            for view, score, objects in reversed(self.primary_history):
+                if threshold != score or view.shape != resized.shape or view.dtype != resized.dtype:
+                    continue
+                if cv2.norm(view, resized, cv2.NORM_INF) == 0:
+                    self.cache_hits += 1
+                    return deepcopy(objects)
+        objects = self._compute_primary(resized, people, options)
+        # resize_view owns each raster. Later projection and tracking mutate the proposals.
+        self.primary_history.append((resized, threshold, deepcopy(objects)))
+        return objects
+
+    def _compute_primary(self, resized, people, options):
         """Use a prepared result only for exactly matching pixels, class and threshold."""
         if not people and self.prepared:
             threshold = options.get("minimum_score", PROPOSAL_SCORE)
@@ -167,6 +213,8 @@ class ObjectDetector:
     def clear_view_cache(self):
         """Drop input pixels and proposals at a shot boundary while keeping run counters."""
         self.previous_view = None
+        if self.primary_history is not None:
+            self.primary_history.clear()
 
     def detect(self, image, *, sectors=None, minimum_score=None):
         """Find objects in the full view and optional overlapping sector crops."""
@@ -271,9 +319,11 @@ class ObjectDetector:
         """Letterbox a resized BGR image and decode one inference in its normalized coordinates."""
         scaled_h, scaled_w = resized.shape[:2]
         left, top = (SIDE - scaled_w) // 2, (SIDE - scaled_h) // 2
-        if self._input_scratch is None:
-            self._input_scratch = DetectorInputScratch()
-        data = self._input_scratch.prepare(resized, left, top)
+        scratch = self.input_scratch()
+        if self.compute is None:
+            data = scratch.prepare(resized, left, top)
+        else:
+            data = self.compute.run("letterbox", lambda x: scratch.prepare(x, left, top), resized)
         self.model_runs += 1
 
         def reference():
@@ -285,16 +335,20 @@ class ObjectDetector:
             outputs = self.graph.infer(data, self.reference_heads)
         if outputs is not None:
             return self.decode_view(outputs, resized, people, minimum_score, graph_input=data)
-        outputs = self.portable.infer(data, reference) if self.portable else reference()
+        if self.compute is not None and not self.graph and not getattr(self.portable, "provider", None):
+            # A provider can change after a failed audit. Cache only the stable OpenCV mapping.
+            outputs = self.compute.run("heads", self.reference_heads, data)
+        else:
+            outputs = self.portable.infer(data, reference) if self.portable else reference()
         return self.decode_view(outputs, resized, people, minimum_score)
 
-    def decode_view(self, outputs, resized, people, minimum_score, *, graph_input=None):
+    def decode_view(self, outputs, resized, people, minimum_score, *, graph_input=None, on_retry=None):
         """Decode one image independently; NMS must never suppress another batch member."""
-        scaled_h, scaled_w = resized.shape[:2]
-        left, top = (SIDE - scaled_w) // 2, (SIDE - scaled_h) // 2
         def retry():
             """Rerun the same pixels through OpenCV once, without re-entering graph inference."""
             from voice_studio.inference_pilot import event
+            if on_retry is not None:
+                on_retry()
             event("graph_boundary_retry")
             return self.decode_view(self.reference_heads(graph_input), resized, people, minimum_score)
 
@@ -306,24 +360,35 @@ class ObjectDetector:
             self._output_scratch = DetectorOutputScratch(outputs[0].dtype)
         boxes, scores, classes = decode_boxes(outputs, people=people, minimum_score=minimum_score,
                                               scratch=self._output_scratch)
+        return project_candidates(boxes, scores, classes, resized, minimum_score,
+                                  retry if graph_input is not None else None)
+
+
+def project_candidates(boxes, scores, classes, resized, minimum_score, retry, *, selected=False):
+    """Clip and round the first 20 survivors, running CPU NMS only on raw candidates."""
+    scaled_h, scaled_w = resized.shape[:2]
+    left, top = (SIDE - scaled_w) // 2, (SIDE - scaled_h) // 2
+    if selected:
+        picked = range(len(boxes))
+    else:
         picked = cv2.dnn.NMSBoxesBatched(boxes, scores, classes, minimum_score, 0.45)
-        objects = []
-        for index in np.asarray(picked).reshape(-1)[:20]:
-            x, y, w, h = boxes[index]
-            x1, x2 = np.clip([(x - left) / scaled_w, (x + w - left) / scaled_w], 0, 1)
-            y1, y2 = np.clip([(y - top) / scaled_h, (y + h - top) / scaled_h], 0, 1)
-            coordinates = (x1, y1, x2 - x1, y2 - y1)
-            area = coordinates[2] * coordinates[3]
-            if graph_input is not None and (abs(area - .002) <= 2e-6 or
-                    abs(scores[index] - PROPOSAL_SCORE) <= 3e-6 or unstable_rounding(scores[index], coordinates)):
-                return retry()
-            if area >= 0.002:
-                box = [round(float(value), 4) for value in coordinates]
-                item = {"label": LABELS[classes[index]], "box": box, "score": round(scores[index], 3)}
-                if scores[index] < PROPOSAL_SCORE:
-                    item["trackingProposalOnly"] = True
-                objects.append(item)
-        return objects
+    objects = []
+    for index in np.asarray(picked).reshape(-1)[:20]:
+        x, y, w, h = boxes[index]
+        x1, x2 = np.clip([(x - left) / scaled_w, (x + w - left) / scaled_w], 0, 1)
+        y1, y2 = np.clip([(y - top) / scaled_h, (y + h - top) / scaled_h], 0, 1)
+        coordinates = (x1, y1, x2 - x1, y2 - y1)
+        area = coordinates[2] * coordinates[3]
+        if retry is not None and (abs(area - .002) <= 2e-6 or
+                abs(scores[index] - PROPOSAL_SCORE) <= 3e-6 or unstable_rounding(scores[index], coordinates)):
+            return retry()
+        if area >= 0.002:
+            box = [round(float(value), 4) for value in coordinates]
+            item = {"label": LABELS[classes[index]], "box": box, "score": round(scores[index], 3)}
+            if scores[index] < PROPOSAL_SCORE:
+                item["trackingProposalOnly"] = True
+            objects.append(item)
+    return objects
 
 
 def primary_views(image, sectors):
@@ -385,11 +450,13 @@ def containing_fraction(outer, inner):
 
 def calibrate_tiles(detector, plan, folder):
     """Enable tiles for shots where one anchor shows a new confident small object."""
+    from voice_studio.vision.frame_pool import read_frame
+
     enabled = set()
     for index, sample in enumerate(plan):
         if not sample["sectors"]:
             continue
-        image = cv2.imread(str(folder / f"{index:04}.jpg"))
+        image = read_frame(folder / f"{index:04}.jpg")
         if image is None:
             continue
         full = detector.detect(image, sectors=False)

@@ -1750,6 +1750,10 @@
       "ru": "Палитра измеренных цветов кадра/предмета и доступные текстовые значения.",
       "en": "Measured frame/object palette with readable colour values."
     },
+    "dub-chat.js": {
+      "ru": "Парные реплики, прослушивание исходника и управление пробными дублями.",
+      "en": "Paired dialogue, source playback and single-line dub previews."
+    },
     "video-dub.js": {
       "ru": "UI перевода и сборки английского дубляжа, состояния задания и выдачи результата.",
       "en": "English translation/dubbing UI, job state and result delivery."

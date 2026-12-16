@@ -16,12 +16,21 @@ MODELS = ("ggml-base.bin", "ggml-small-q5_1.bin", "ggml-large-v3-turbo-q5_0.bin"
 _LOG = Lock()
 
 
+def accelerator_dir():
+    """Resolve bundled helpers inside Resources or use the checkout's private build directory."""
+    if ROOT.name == "Resources" and ROOT.parent.name == "Contents":
+        return ROOT / "bin"
+    return Path(__file__).resolve().parents[1] / "build" / "accelerators"
+
+
 def configure_studio():
     """Initialize the Studio process before starting threads and child workers."""
     active = os.environ.setdefault("AG_MEDIA_PILOT", "1")
     if active != "1":
         os.environ["AG_MEDIA_SHARED_DECODE"] = "0"
         return
+    from voice_studio import service_pool
+    service_pool.configure()
     os.environ.setdefault("AG_MEDIA_SHARED_DECODE", "1")
     os.environ.setdefault("AG_MEDIA_PILOT_HOME", str(application_data() / "Acceleration" / "v1"))
 

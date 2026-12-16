@@ -2,13 +2,13 @@
 
 from voice_studio.mod_runtime import model_resource, worker_environment
 
-import importlib.util
 import json
 import re
 import subprocess
 import sys
 
 from voice_paths import model_path
+from voice_studio.core.optional_runtime import runtime_environment, sherpa_ready
 from voice_studio.core.worker_process import worker_command
 from voice_studio.synthesis.engines import bounded_timeout, python_for, research_enabled
 from voice_studio.synthesis.russian_numbers import normalize_russian_numbers
@@ -32,7 +32,7 @@ def scorer_ready():
     """Verify the local scorer files and runtime for the selected operating mode."""
     if research_enabled():
         return python_for('coqui').is_file() and model_resource('speech.metric-resource', 'builtin.xtts-speaker-encoder', model_path('xtts', 'model.pth')).is_file()
-    return model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', ERES2NET).is_file() and importlib.util.find_spec('sherpa_onnx') is not None
+    return model_resource('speech.embedding-resource', 'builtin.sherpa-embedding', ERES2NET).is_file() and sherpa_ready()
 
 
 def word_error_rate(expected, actual, *, language=None):
@@ -81,15 +81,17 @@ def speaker_cosine(original, candidate, *, deadline=None):
     """Compare two PCM recordings with the local speaker encoder in a child process."""
     if not scorer_ready():
         raise ValueError("Локальный энкодер голоса недоступен.")
+    env = worker_environment()
     if research_enabled():
         command = worker_command(python_for("coqui"), "voice_studio.synthesis.speaker_metric",
                                  model_path("xtts", "model.pth"))
     else:
+        env = runtime_environment("sherpa", env)
         command = worker_command(sys.executable, "voice_studio.synthesis.speech_metrics", ERES2NET)
     try:
         output = subprocess.check_output(
             [*command, str(original), str(candidate)],
-            env=worker_environment(), text=True, timeout=bounded_timeout(deadline, 120), stderr=subprocess.PIPE,
+            env=env, text=True, timeout=bounded_timeout(deadline, 120), stderr=subprocess.PIPE,
         )
         value = float(json.loads(output)["cosine"])
         if not -1 <= value <= 1:

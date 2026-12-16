@@ -1,20 +1,23 @@
-"""Opt-in Metal preprocessing for a BGR detector with a 256 x 3 normalization LUT."""
+"""Device-qualified Metal preprocessing for a BGR detector with a 256 x 3 normalization LUT."""
 import ctypes as ct
 import os
-from pathlib import Path
+from voice_studio.inference_pilot import accelerator_dir
 import sys
+from statistics import median
+from threading import Lock
+from time import perf_counter_ns
 
 import numpy as np
 
 
-LIBRARY = Path(__file__).resolve().parents[2] / "var/metal/flow.dylib"
+LIBRARY = accelerator_dir() / "flow.dylib"
 
 
 class Metal:
     """The native library owns a shared process-wide 64 MiB pool of GPU buffers."""
 
     def __init__(self):
-        """Load the locally compiled library only when explicitly requested."""
+        """Load the locally compiled library for a GPU-capable pilot."""
         if sys.platform != "darwin" or LIBRARY.is_symlink():
             raise OSError("Metal is unavailable")
         self.lib = ct.CDLL(str(LIBRARY))
@@ -61,8 +64,16 @@ class CheckedScratch:
         """Each detector owns its output while all detectors share the Metal arena."""
         self.cpu, self.metal = cpu, metal
         self.lut = np.ascontiguousarray(lut.reshape(256, 3), dtype=np.float32)
-        self.blob = np.empty((1, 3, side, side), np.float32)
+        self.side = side
+        self._blob = None
         self.checked = False
+
+    @property
+    def blob(self):
+        """A batch lane writes to external slots and never needs a persistent scalar output."""
+        if self._blob is None:
+            self._blob = np.empty((1, 3, self.side, self.side), np.float32)
+        return self._blob
 
     def prepare(self, resized, left, top, *, target=None):
         """Verify the first output exactly. On any failure use CPU for this and future frames."""
@@ -71,8 +82,9 @@ class CheckedScratch:
                 dest = self.blob[0] if target is None else target
                 self.metal.apply(resized, dest, self.lut, left, top)
                 if not self.checked:
-                    expected = self.cpu.prepare(resized, left, top)
-                    if not np.array_equal(expected[0], dest):
+                    expected = np.empty_like(dest)
+                    self.cpu.prepare(resized, left, top, target=expected)
+                    if not np.array_equal(expected, dest):
                         raise ValueError("First Metal result diverged")
                     self.checked = True
                 return self.blob if target is None else target
@@ -81,12 +93,63 @@ class CheckedScratch:
         return self.cpu.prepare(resized, left, top, target=target)
 
 
+# One synchronous probe per shape and normalization table, even if NanoDet forks
+# four preprocessing lanes at once. Only the verdict is shared, never the blob.
+_PROBE_LOCK = Lock()
+_DECISIONS = {}
+
+
+def probe(cpu, metal, lut, side, *, clock=perf_counter_ns):
+    """Check every channel, padding and layout. Time complete transfers and synchronization."""
+    table = np.ascontiguousarray(lut.reshape(256, 3), dtype=np.float32)
+    output = np.empty((3, side, side), np.float32)
+    expected = np.empty_like(output)
+    short = max(1, side * 9 // 16)
+    cpu_times, metal_times = [], []
+    for height, width in ((side, short), (short, side), (side, side)):
+        pixels = np.arange(height * width * 3, dtype=np.uint8).reshape(height, width, 3)
+        left, top = (side - width) // 2, (side - height) // 2
+        # Warm the pipeline and allocate both workspaces before timing.
+        cpu.prepare(pixels, left, top, target=expected)
+        metal.apply(pixels, output, table, left, top)
+        if not np.array_equal(expected, output):
+            return dict(approved=False, reason="mismatch")
+        for trial in range(6):
+            for use_gpu in (trial % 2 == 0, trial % 2 != 0):
+                begin = clock()
+                if use_gpu:
+                    metal.apply(pixels, output, table, left, top)
+                    metal_times.append(clock() - begin)
+                else:
+                    cpu.prepare(pixels, left, top, target=expected)
+                    cpu_times.append(clock() - begin)
+            if not np.array_equal(expected, output):
+                return dict(approved=False, reason="unstable")
+    cpu_ns, gpu_ns = median(cpu_times), median(metal_times)
+    # Require both a margin and repeated wins, not a single lucky dispatch.
+    wins = sum(gpu < ref for ref, gpu in zip(cpu_times, metal_times))
+    approved = gpu_ns * 1.1 < cpu_ns and wins >= 14
+    return dict(approved=approved, reason="faster" if approved else "cost",
+                cpu_us=cpu_ns / 1000, metal_us=gpu_ns / 1000, wins=wins, pairs=len(cpu_times))
+
+
 def optional_scratch(cpu, lut, side):
-    """Preserve the default path unless explicitly opted in on a GPU-enabled pilot."""
-    if (os.getenv("AG_MEDIA_FLOW_METAL") != "1" or os.getenv("AG_MEDIA_PILOT") != "1"
-            or os.getenv("AG_MEDIA_PILOT_DEVICE") == "cpu"):
+    """Keep CPU unless a locally built Metal kernel passes the paired device test."""
+    if (os.getenv("AG_MEDIA_FLOW_METAL", "auto") not in ("auto", "1")
+            or os.getenv("AG_MEDIA_PILOT") != "1" or os.getenv("AG_MEDIA_PILOT_DEVICE") == "cpu"
+            or sys.platform != "darwin" or not LIBRARY.is_file()):
         return cpu
-    try:
-        return CheckedScratch(cpu, lut, side, Metal())
-    except (OSError, AttributeError):
-        return cpu
+    from voice_studio import inference_pilot
+    key = (side, lut.tobytes())
+    with _PROBE_LOCK:
+        if key not in _DECISIONS:
+            metal = None
+            try:
+                metal = Metal()
+                result = probe(cpu, metal, lut, side)
+            except (OSError, AttributeError, RuntimeError, TypeError, ValueError, ct.ArgumentError):
+                result = dict(approved=False, reason="unavailable")
+            _DECISIONS[key] = metal if result["approved"] else None
+            inference_pilot.event("flow_metal", side=side, **result)
+        selected = _DECISIONS[key]
+    return CheckedScratch(cpu, lut, side, selected) if selected is not None else cpu

@@ -6,6 +6,8 @@ import re
 DIRECTORY = "dub-comparison"
 TRACKS = ("original", "a", "b", "c")
 VERSIONS = (
+    frozenset(("omnivoice16", "omnivoice16-natural", "omnivoice16-localized")),
+    frozenset(("qwen17", "omnivoice16", "omnivoice16-stress")),
     frozenset(("baseline", "timing", "grain")),
     frozenset(("baseline", "level", "expression")),
     frozenset(("baseline", "static-eq", "dynamic-eq")),

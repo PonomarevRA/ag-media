@@ -8,7 +8,7 @@ from queue import LifoQueue, Empty
 import subprocess
 from time import monotonic
 
-from voice_studio import inference_pilot
+from voice_studio import inference_pilot, service_pool
 
 ACTIVE = ContextVar("scene_vision_sessions", default=None)
 
@@ -68,6 +68,10 @@ class Sessions:
 
     def __init__(self, executor):
         """Use one warm child for sequential batches and a second only on overlap."""
+        self.remote = None
+        if service_pool.enabled("ocr"):
+            from voice_studio.vision.ocr_batch import Remote
+            self.remote = Remote()
         self.executor = executor
         self.lanes = [Lane(), Lane()]
         self.ready = LifoQueue()
@@ -99,6 +103,8 @@ def scene_sessions():
             yield
         finally:
             ACTIVE.reset(token)
+            if sessions.remote:
+                sessions.remote.close()
             for lane in sessions.lanes:
                 lane.close()
             inference_pilot.event("ocr_pool", calls=sum(x.calls for x in sessions.lanes),

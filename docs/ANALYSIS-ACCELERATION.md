@@ -77,3 +77,104 @@ the vision dependencies. For A/B uploads use separate temporary workspaces
 and identical input bytes and query options. Check the model stage statuses,
 speech timestamps, OCR text, scene data and geometry in addition to elapsed
 time. Summed child RSS can count shared pages multiple times.
+
+## Runtime scheduling
+
+Studio can start scene analysis while speech is running on eligible short
+videos. It checks the final source, face regions and shot boundaries before
+accepting early results. Light-ASD and geometry share a CPU gate within each
+Studio process. On supported POSIX systems, geometry can read selected frames
+through a bounded, read-only mapping. Ordinary decoding remains available.
+
+The default `AG_MEDIA_RUNTIME_MODE=auto` compares complete, uncached runs of
+the same input and settings on this host. Two slow runs with the same set
+of changes trigger a local fallback when each exceeds the median of the
+last two controls by more than both 10 percent and 500 ms. For comparisons
+use `control` or `trial` without updating the history. To disable individual
+features, set `AG_MEDIA_SCENE_OVERLAP=0`, `AG_MEDIA_FRAME_SHARE=0`,
+`AG_MEDIA_GEOMETRY_EXTRA=0` or `AG_MEDIA_SCENE_WARMUP=0`.
+
+The task planner runs locally by default. The optional ag-container service
+receives only numeric task graphs. Model execution stays on the host.
+From the repository root, with the local `ag-container-lab:local` image
+and Docker available, run the following commands.
+
+```sh
+docker build --network=none --pull=false -f runtime/Dockerfile -t ag-media-graph:pilot .
+sh runtime/check.sh
+```
+
+Expect `[30,0,40]` and `[0]`. Set `AG_MEDIA_GRAPH_BACKEND=docker` before
+starting Studio. If needed set `AG_MEDIA_DOCKER_SOCKET` to the absolute
+path of the local socket. Missing resources or a failed plan fall back
+to the in-process scheduler. Rebuild the image when task_graph.py changes.
+
+## Runtime v8
+
+The default scene path keeps the existing batch scheduler. The experimental
+NanoDet modes are opt-in. Set the process environment before launching Studio.
+
+| Variable | Effect |
+|---|---|
+| `AG_MEDIA_TEMPORAL=features` | Recompute changed tiles in the first 12 operations of the qualified graph. |
+| `AG_MEDIA_TEMPORAL=windows` | Also reuse unchanged margins via one aligned crop after an exact geometry check. |
+| `AG_MEDIA_TEMPORAL=shadow` | Audit optical flow and early exits while reporting the usual detections. |
+| `AG_MEDIA_TEMPORAL_ONNX` | Absolute trusted Python package directory containing `onnx/__init__.py`. Only the scene worker uses it. |
+| `AG_WHISPER_KNOWN=1` | Try the local CPU sampler for Base word timestamps on explicit hi or ru requests with four threads. |
+
+The scene path needs compatible NumPy, OpenCV, ONNX and ONNX Runtime packages
+in the worker environment. Without the required model or packages it falls back
+to ordinary detection. Protected observations and OCR retain their original
+sampling. Tests on two videos found matching evidence but longer processing
+times with the experimental modes. Keep them disabled unless measuring a workload.
+
+A local macOS build with `AG_MEDIA_WHISPER_SOURCE` pointing to the pinned
+whisper.cpp 1.8.3 source builds both CPU helpers. To build just the known-language
+helper for a checkout, run `python3 scripts/build_whisper_reuse.py SOURCE --known`.
+A user-selected Whisper CLI takes precedence. The separate command
+`python3 scripts/known_words.py INPUT.wav ru --available 4` uses the standard
+CLI within an explicit CPU allowance. It does not increase the concurrent Studio budget.
+
+## Runtime v9
+
+On a Mac with the developer tools, build the optional NanoDet provider from the
+checkout with `make -C voice_studio/vision/metal_nano`. The library stays in the
+ignored build directory. Use the v8 ONNX environment, keep device selection on
+`auto` and set `AG_MEDIA_TEMPORAL=metal` for the Studio process. Unset the variable
+to restore normal detection.
+
+The Metal prefix keeps feature maps across frames within one ordered stream.
+It batches changed tiles, measures partial and full passes and can overlap the
+next prefix with the CPU tail. Protected frames and replacement detectors retain
+their normal paths. Unsupported configurations fall back to the usual detector.
+The measured benefit varied by recording, so the experimental mode remains opt-in.
+
+## Runtime v10
+
+The optional NanoDet service retains weights across uploads on a local POSIX host.
+Use the v9 setup, install PyTorch and point `AG_CONTAINER_SDK` to the absolute
+directory containing the Python package from ag-container SDK 0.2.0a2.
+Select `AG_MEDIA_TEMPORAL=resident-gpu` for the full graph, `resident-hybrid` for
+the v9 Metal prefix with the batched MPS suffix, or `resident-auto` to measure
+the full graph against the CPU. Optional `AG_MEDIA_GPU_PRELOAD=1` overlaps startup
+with scene preparation. Unset these variables to return to the normal detector.
+Use `AG_CONTAINER_ADAPTIVE=auto` separately to measure exact tensor reuse.
+
+The resident modes are experimental. On two recordings the warm detector improved,
+but the whole analysis did not consistently finish sooner. See the
+[replay instructions and measurements](../experiments/adaptive/README.md).
+
+### Optional shared inference services
+
+Use ag-container SDK 0.2.0a4 with `AG_CONTAINER_SDK` pointing to its
+`sdk/python` directory. The Studio pilot supports separate opt-ins for
+`AG_MEDIA_GPU_BATCH`, `AG_MEDIA_GPU_BRIDGE` and `AG_MEDIA_GPU_NMS` on
+compatible NanoDet paths. Set `AG_MEDIA_ASD_BATCH=1` to group compatible
+Light-ASD tracks or `AG_MEDIA_OCR_BATCH=1` to pool macOS Vision helpers.
+
+For the optional Whisper Base service on macOS build the adapter with
+`python3 scripts/build_whisper_batch.py SOURCE STATIC_BUILD` using
+whisper.cpp 1.8.3 and a static Metal build. Set `AG_MEDIA_WHISPER_BATCH=1`
+and `AG_MEDIA_WHISPER_DEVICE=cpu`. Each clip has its own decoder state.
+Metal only runs as a comparison and keeps the stock transcript. Full
+two-video processing regressed in the pilot, so these flags default to off.

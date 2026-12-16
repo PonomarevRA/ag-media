@@ -68,8 +68,10 @@ def objects(payload, settings):
 
     def test_tts_judge_is_constant(self):
         """Changing TTS variants must not implicitly change the ASR judge."""
-        result = compare_models(self.registry, "synthesis.tts", self.candidates, self.wav, "two words",
-                                reference_text="test")
+        with patch("voice_studio.mods.benchmark.speaker_cosine", side_effect=[.713, ValueError()]):
+            result = compare_models(self.registry, "synthesis.tts", self.candidates, self.wav, "two words",
+                                    reference_text="test")
+        self.assertEqual([row["speakerCosine"] for row in result["results"]], [.713, None])
         self.assertEqual(result["judge"], "fixture")
         self.assertEqual([row["loss"] for row in result["results"]], [.5, .5])
 

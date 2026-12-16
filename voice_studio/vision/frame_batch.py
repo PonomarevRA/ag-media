@@ -1,12 +1,15 @@
 """Bound the lifetime of independent vision computations to one ordered stream."""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+import os
 from threading import local
 from time import perf_counter
 
 import cv2
 
 from voice_studio import inference_pilot
+from voice_studio.vision.frame_pool import frame_reader
 from voice_studio.mod_runtime import is_replacement
 
 
@@ -20,6 +23,7 @@ def batch_width():
 
 def scene_samples(folder, request, detector, tiled_shots, track_objects):
     """Prepare independent NanoDet views while keeping retries and tracking in source order."""
+    read = frame_reader()
     width = batch_width() if detector is not None else 1
     samples = request["samples"]
     if width > 1 and is_replacement("vision.objects", "builtin.nanodet"):
@@ -28,7 +32,7 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
         for index, sample in enumerate(samples):
             if not sample.get("supplementalOnly"):
                 path = folder / f"{index:04}.jpg"
-                image = cv2.imread(str(path)) if path.is_file() else None
+                image = read(path, cv2) if path.is_file() else None
                 yield index, sample, path, image, 0
         return
 
@@ -38,12 +42,23 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
     plan = getattr(detector, "graph", None)
     size = plan.width if plan and plan.width <= width else tensor_width(width)
     state = local()
+    lane = None
+    workers = depth = width
+    from voice_studio.vision.nano_endpoint import MODES
+    if os.getenv("AG_MEDIA_TEMPORAL") in ("full-auto", "full-gpu", *MODES):
+        from voice_studio.vision.nano_dispatch import open_lane, finish_lane
+        count = sum(bool(s.get("objects")) and not s.get("supplementalOnly") for s in samples)
+        capacity = min(width * 2, 8)
+        lane = open_lane(detector, width, capacity, count)
+        if lane is not None:
+            # One command producer owns the reusable tensor. Decode workers are private to it.
+            workers, depth, size = 1, 2, capacity
 
     def prepare(group):
         """Decode each frame once. Never share mutable OpenCV buffers across threads."""
         entries = []
         for index, sample, path in group:
-            image = cv2.imread(str(path)) if path.is_file() else None
+            image = read(path, cv2) if path.is_file() else None
             if image is None or not sample["objects"]:
                 entries.append((image, False, None))
                 continue
@@ -56,16 +71,21 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
         calls = 0
         if any(threshold is not None for _, _, threshold in entries):
             try:
-                if not hasattr(state, "detector"):
-                    state.detector = detector.fork()
-                    if size > 1:
-                        state.tensor = NanoTensor(state.detector, size)
-                if size > 1:
-                    before = state.tensor.calls
-                    prepared = state.tensor.prepare(entries)
-                    calls = state.tensor.calls - before
+                if lane is not None:
+                    before = lane.gpu.calls
+                    prepared = lane(entries)
+                    calls = lane.gpu.calls - before
                 else:
-                    prepared[0] = state.detector.prepare_views(*entries[0])
+                    if not hasattr(state, "detector"):
+                        state.detector = detector.fork()
+                        if size > 1:
+                            state.tensor = NanoTensor(state.detector, size)
+                    if size > 1:
+                        before = state.tensor.calls
+                        prepared = state.tensor.prepare(entries)
+                        calls = state.tensor.calls - before
+                    else:
+                        prepared[0] = state.detector.prepare_views(*entries[0])
             except (cv2.error, ValueError, OSError):
                 # The foreground detector retries under the normal stage error policy.
                 pass
@@ -73,10 +93,13 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
 
     views = calls = 0
     queue = deque()
-    with ThreadPoolExecutor(max_workers=width, thread_name_prefix="nanodet") as pool:
+    with ExitStack() as stack:
+        if lane is not None:
+            stack.callback(finish_lane, lane)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=workers, thread_name_prefix="nanodet"))
         try:
             groups = iter(frame_groups(folder, samples, size))
-            for _ in range(width):
+            for _ in range(depth):
                 group = next(groups, None)
                 if group:
                     queue.append((group, pool.submit(prepare, group)))

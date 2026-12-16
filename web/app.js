@@ -31,7 +31,8 @@ const state = {data: null, language: "ru", refs: new Set(), models: new Set(),
   checkpoints: {}, assembly: [], blocks: [], profile: 0, audio: null, previewUrl: null,
   referenceBatchNumbers: new Set(), referenceBatchReview: [],
   busy: false, toolsCaptureRevision: 0};
-installInterfaceLocale(document, () => Boolean(state.audio || byId("media-preview").hasAttribute("src")));
+const headerLanguage = installInterfaceLocale(document, () =>
+  Boolean(state.audio || byId("media-preview").hasAttribute("src") || !byId("media-dub").hidden));
 installStudioDesign(document);
 const navigation = mountStudioNavigation(byId);
 mountStudioDocs(byId);
@@ -68,6 +69,7 @@ const settings = mountStudioSettings(byId, request, {
 const storage = mountStudioStorage(byId, request);
 const transcriptionLanguages = loadTranscriptionLanguages();
 const engineDescriptions = {qwen: uiText("Первая выбранная запись с текстом"),
+  omnivoice: uiText("Первая выбранная запись с текстом"),
   chatterbox: uiText("Первая выбранная запись"), f5: uiText("Первая выбранная запись"), fish: uiText("Первые пять записей с текстом"), coqui: uiText("Первые пять выбранных записей")};
 
 function element(tag, text, properties = {}) {
@@ -115,7 +117,7 @@ async function request(path, body, extra = {}) {
   const response = await fetch(`/api/${path}?${query}`, options);
   if (!response.ok) throw new Error(apiText((await response.json()).error) || uiText("Запрос не выполнен."));
   if (onProgress) return readAnalysisStream(response, onProgress);
-  return ["export", "video-preview", "video-export", "video-dub", "person-masks"].includes(path) ? response.blob() : response.json();
+  return ["export", "video-preview", "video-export", "video-dub", "video-dub-preview", "person-masks"].includes(path) ? response.blob() : response.json();
 }
 
 /** Create a player for a stored WAV with its known server duration. */
@@ -672,7 +674,7 @@ function populateTakeDetails(card, row, job, name, baseline, hasOriginal, varian
       {className: "muted"}));
   }
   const encoder = job.speaker_encoder === "eres2net" || (!job.speaker_encoder &&
-    ["qwen", "chatterbox"].includes(job.model)) ? "ERes2Net" : "XTTS";
+    ["qwen", "chatterbox", "omnivoice"].includes(job.model)) ? "ERes2Net" : "XTTS";
   if (job.comparison_id && job.status === "done" && job.variant !== "word-retry") {
     const voice = job.speaker_cosine == null ? uiText("нет оценки") : job.speaker_cosine.toFixed(3);
     const words = job.word_error_rate == null ? uiText("нет оценки") : `${(job.word_error_rate * 100).toFixed(1)}%`;
@@ -913,7 +915,7 @@ function syncButtons() {
   byId("assemble").disabled = working || state.assembly.length < 2;
   byId("assemble-blocks").disabled = working || state.blocks.length < 2;
   byId("language").disabled = working;
-  byId("interface-language").disabled = working;
+  headerLanguage.select.disabled = byId("interface-language").disabled = working;
   byId("record").disabled = state.busy || !state.data;
   byId("recognize").disabled = working || !state.audio || !state.data?.recognition;
   byId("delete-profile").disabled = working || !state.profile;

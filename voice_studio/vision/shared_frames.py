@@ -4,7 +4,7 @@ import os
 import shutil
 import subprocess
 from fractions import Fraction
-from time import monotonic
+from time import perf_counter
 
 from voice_studio.core.analysis_cancel import analysis_check_output
 from voice_studio.inference_pilot import enabled, event
@@ -66,7 +66,7 @@ def shared_frames(source, work, formats):
         return source
     from voice_studio.vision.geometry_reuse import frame_directory, remember_shared
 
-    started = monotonic()
+    started = perf_counter()
     work = frame_directory(source, work)
     target = work / "shared-frames.mkv"
     try:
@@ -85,9 +85,12 @@ def shared_frames(source, work, formats):
         if any(output.get(k) != stream.get(k) for k in FIELDS) or target.stat().st_size > limit:
             raise ValueError("frame properties changed")
         verify_clock(probe(target, formats, True), frames, rate, 0.000501)
-        remember_shared(source, target, points)
-        event("shared_decode", frames=frames, size=target.stat().st_size, seconds=monotonic()-started)
+        remember_shared(source, target, points, size=(output["width"], output["height"]))
+        event("shared_decode", frames=frames, size=target.stat().st_size, seconds=perf_counter()-started)
         return target
     except (OSError, ValueError, LookupError, TypeError, ArithmeticError, subprocess.SubprocessError) as exc:
         event("decode_fallback", reason=type(exc).__name__)
         return source
+    finally:
+        from voice_studio.runtime_policy import span
+        span("shared-decode", started, perf_counter())

@@ -24,6 +24,7 @@ import wave
 from zipfile import ZipFile
 
 from voice_studio.synthesis.auto_synthesis import AutoSynthesis
+from voice_studio.synthesis import russian_references
 from voice_studio.synthesis import external_tts
 from voice_studio.synthesis.external_quality import join_phrases, prepare_take
 from voice_studio.synthesis.pronunciation import prepare_reading
@@ -140,6 +141,7 @@ class Studio:
                                ("external_tts", "TEXT"), ("external_quality", "TEXT"), ("spoken_text", "TEXT")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+            russian_references.initialize(db)
             for row in db.execute("SELECT run_id FROM jobs WHERE status IN ('queued', 'running')"):
                 self.tracking.interrupt(row["run_id"])
             db.execute("""UPDATE jobs SET status='failed', error='Работа прервана при перезапуске.'
@@ -361,7 +363,14 @@ class Studio:
             else:
                 profiles = db.execute("SELECT * FROM profiles WHERE language=? ORDER BY version DESC", (language,)).fetchall()
                 recordings = db.execute("SELECT id,evaluation_only FROM recordings WHERE language=?", (language,)).fetchall()
-        return voice_catalog(profiles, recordings)
+            counts = dict(db.execute("""SELECT identity, COUNT(*) FROM russian_prompts
+                                        WHERE identity LIKE 'saved:%' GROUP BY identity"""))
+        catalog = voice_catalog(profiles, recordings)
+        for item in catalog:
+            count = counts.get(f"saved:{item['version']}")
+            if count:
+                item["verifiedRussianTakes"] = count
+        return catalog
 
     def accent_preview(self, version):
         """Resolve a preview from an imported reference's saved recording."""
@@ -927,14 +936,20 @@ class Studio:
                     raise ValueError(str(exc)) from exc
                 normalize(raw, path, deadline=deadline)
                 return
-            generate(model, {"output": str(raw), "text": text, "language": language,
-                             **({"verbatimText": True} if prepared else {}),
-                             "references": refs, "seed": take_seed,
-                             "checkpoint": checkpoint["path"] if checkpoint else "",
-                             "config": checkpoint["config"] if checkpoint else "",
-                             "architecture": checkpoint.get("architecture") if checkpoint else None,
-                             "deadline": deadline}, self.demo)
-            normalize(raw, path, deadline=deadline)
+            job = {"output": str(raw), "text": text, "language": language,
+                   **({"verbatimText": True} if prepared else {}),
+                   "seed": take_seed, "checkpoint": checkpoint["path"] if checkpoint else "",
+                   "config": checkpoint["config"] if checkpoint else "",
+                   "architecture": checkpoint.get("architecture") if checkpoint else None,
+                   "deadline": deadline}
+            try:
+                generate(model, {**job, "references": refs}, self.demo)
+                normalize(raw, path, deadline=deadline)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                if not refs or not refs[0].get("russianProfileReference"):
+                    raise
+                generate(model, {**job, "references": [refs[0]["fallback"]]}, self.demo)
+                normalize(raw, path, deadline=deadline)
 
         def render_candidate(text, path, index, number):
             """Assign a reproducible independent seed to each numbered take."""
@@ -950,6 +965,17 @@ class Studio:
             """Render segments, assemble with explicit rests, and validate the result."""
             with temporary_directory() as folder:
                 work = Path(folder)
+                history = prior = None
+                snapshot = current_snapshot()
+                if (model == "omnivoice" and language == "ru" and profile and refs and not self.demo
+                        and not comparison_id and not checkpoint and variant == "baseline"
+                        and snapshot.selected("synthesis.tts", default="builtin.omnivoice") == "builtin.omnivoice"
+                        and builtin_provider(snapshot, "synthesis.tts", "builtin.omnivoice")):
+                    history = russian_references.RussianReferences(self.connect)
+                    original = dict(refs[0], profileVersion=profile)
+                    prior = history.prepare([{"speaker": 1}], {1: original}, work, deadline)
+                    if prior:
+                        refs[0] = prior[1]
                 if variant == "voice-sequence":
                     output, report = render_voice_sequence(
                         phrases, Path(refs[0]["path"]), work, render_candidate, recognize_candidate, language=language)
@@ -977,6 +1003,9 @@ class Studio:
                 with wave.open(str(output)) as audio:
                     seconds = audio.getnframes() / audio.getframerate()
                 publish_file(output, self.media / f"{key}.wav")
+                if history and not prior and len(parts) == 1:
+                    history.standalone(original, work / "raw-part-0.wav", phrases[0][0], work, deadline)
+                    history.publish()
                 return seconds
 
         mode = "checkpoint" if checkpoint else "reference"

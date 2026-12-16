@@ -37,7 +37,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
     private let onMeter: (CaptureMeter) -> Void
     private let onFailure: (Error) -> Void
     private let screenOCR: ScreenOCRStream?
-    private let panelMask: CapturePanelMask?
     private let previewContext = CIContext(options: [.cacheIntermediates: false])
     private let previewSlot = DispatchSemaphore(value: 1)
     private var stream: SCStream?
@@ -59,7 +58,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
 
     init(destination: URL, system: Bool, microphone: Bool, chunkFolder: URL,
          withScreen: Bool = true,
-         screenOCR: ScreenOCRStream? = nil, panelMask: CapturePanelMask? = nil,
+         screenOCR: ScreenOCRStream? = nil,
          preview: ((CGImage, Int) -> Void)?, meter: @escaping (CaptureMeter) -> Void,
          chunk: @escaping (CaptureChunk) -> Void, failure: @escaping (Error) -> Void) {
         self.destination = destination
@@ -68,7 +67,6 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
         onMeter = meter
         onFailure = failure
         self.screenOCR = withScreen ? screenOCR : nil
-        self.panelMask = withScreen ? panelMask : nil
         super.init()
         for (source, enabled) in [(CaptureSource.system, system), (.microphone, microphone)] where enabled {
             audioWindows[source] = CaptureAudioWindows(source: source, folder: chunkFolder, deliver: chunk)
@@ -230,22 +228,11 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
         if type == .microphone { receiveAudio(sample, source: .microphone) }
     }
 
-    /// Only complete, protected samples may reach the writer, held frame, preview and OCR.
-    private func receiveVideo(_ original: CMSampleBuffer, writer: AVAssetWriter) {
-        guard let videoInput, original.imageBuffer != nil else { return }
-        if let attachments = CMSampleBufferGetSampleAttachmentsArray(original, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+    /// Panel exclusion happens before capture. Keep the same frame for the movie, preview and OCR.
+    private func receiveVideo(_ sample: CMSampleBuffer, writer: AVAssetWriter) {
+        guard let videoInput, let buffer = sample.imageBuffer else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let status = attachments.first?[.status] as? Int, status != SCFrameStatus.complete.rawValue { return }
-        let sample: CMSampleBuffer
-        if let panelMask {
-            guard let protected = panelMask.redact(original) else {
-                fail(CaptureRequestError(message: "Не удалось исключить панель из видео. Запись остановлена."))
-                return
-            }
-            sample = protected
-        } else {
-            sample = original
-        }
-        guard let buffer = sample.imageBuffer else { return }
         if epoch == nil {
             startClock(at: sample.presentationTimeStamp, writer: writer)
         }

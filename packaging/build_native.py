@@ -42,7 +42,9 @@ def copy_sources(source, destination):
     """Copy the finite application source/assets, excluding every data, engine and model directory."""
     destination.mkdir(parents=True)
     for name in ("ag_media_studio.py", "ag_media_studio_mcp.py", "server.py", "voice_mcp.py", "voice_paths.py",
-                 "voice_studio/builtin_mods/catalog.yaml"):
+                 "voice_studio/builtin_mods/catalog.yaml", "adapters/ag_media_trial.py",
+                 "adapters/ag_media_video.py", "docs/MCP-TOOLS.md", "docs/MODEL-PROVIDERS.md",
+                 "docs/VOICE-SYNTHESIS-JOURNEY.md"):
         (destination / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / name, destination / name)
     for directory in ("voice_studio", "web", "docs/wiki"):
@@ -138,6 +140,22 @@ def sign_bundle(bundle):
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle])
 
 
+def build_accelerators(source, resources, work):
+    """Bundle the Metal probe and optionally build Whisper from a local, pinned source."""
+    helpers = resources / "bin"
+    helpers.mkdir(exist_ok=True)
+    kernel = source / "voice_studio/vision/native/flow_gpu.swift"
+    run(["xcrun", "swiftc", "-O", "-emit-library", "-target", platform.machine() + "-apple-macosx13.0",
+         "-module-cache-path", work / "swift-cache", kernel, "-o", helpers / "flow.dylib"])
+    whisper_source = os.getenv("AG_MEDIA_WHISPER_SOURCE")
+    if whisper_source:
+        upstream = Path(whisper_source).resolve(strict=True)
+        command = [sys.executable, "-B", source / "scripts/build_whisper_reuse.py", upstream, "--output", helpers]
+        run(command)
+        run([*command, "--known"])
+        shutil.copy2(upstream / "LICENSE", helpers / "whisper-license.txt")
+
+
 def build_apple_translation(source, resources, work):
     """Ship the helper with the app so macOS users need no compiler."""
     target = resources / "translation" / "apple-translation"
@@ -197,6 +215,7 @@ def build(options):
     if options.audio_driver:
         shutil.copy2(options.audio_driver.resolve(strict=True), resources / "AGMediaVirtualAudio.pkg")
     build_apple_translation(source, resources, options.work)
+    build_accelerators(source, resources, options.work)
     minimum_audit = audit_macos_minimum(bundle)
     (output / "macos-minimum-os-audit.json").write_text(json.dumps(minimum_audit, indent=2) + "\n")
     # Import through a real standalone interpreter: its prefix and worker executable

@@ -444,6 +444,12 @@ def register_media_graph_tools(mcp, root, studio_root):
                           people_count: bool = True, selected_stages: list[str] | None = None,
                           force_stages: list[str] | None = None, object_reconciliation: bool = False) -> dict[str, Any]:
         """Queue local media analysis. An exact-source prior scene can be reused by snapshot ID.
+        Pass an absolute local file_path, even above 2 GiB, for recordings up to 2 hours.
+        For timed speech only, set the spoken language, visual=false, scene=false,
+        selected_stages=["speech"], progressive=true. Speech windows use the source clock.
+        In the same session poll media_graph_job(job_id=jobId) until done, then use
+        snapshot.snapshotId with media_graph_overview to check coverage.speech and speakerScope.
+        Read utterances via media_graph_timeline. For SRT and Studio JSON see media_transcribe.
         New scenes use small-detail by default. Choose basic for baseline only, every-third
         for dense checks, or shot-tiles for regional checks on selected shots.
         Set audio_classifier="zipformer" to tag music and background sounds locally with Zipformer.
@@ -497,6 +503,8 @@ def register_media_graph_tools(mcp, root, studio_root):
     def media_graph_timeline(snapshot_id: str, start_ms: int, end_ms: int, kind: str | None = None,
                              limit: int = 30, after: int = 0) -> dict[str, Any]:
         """Read nodes overlapping a window of up to five minutes on the source clock.
+        Use kind="utterance" for timed speech. Pass nextAfter as after while it is non-null.
+        Labels are capped at 240 characters. Use media_graph_node for the full utterance.
         Use kind="ui" to browse all sampled UI evidence and interface profiles in that window."""
         return store.timeline(snapshot_id, start_ms, end_ms, kind, limit, after)
 

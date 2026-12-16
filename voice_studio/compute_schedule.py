@@ -73,7 +73,20 @@ class GeometryJob:
                                             MAX_GROUPS, self.geometry, self.rhythm, self.size)
         if not request:
             return
-        width = geometry_width(MANAGER.plan(), len(request["samples"]))
+        from voice_studio.media_dispatch import geometry_limit, SCENE_MS, GEOMETRY_MS
+        from voice_studio import runtime_policy
+        plan = MANAGER.plan()
+        count = len(request["samples"])
+        normal = geometry_width(plan, count)
+        width = normal
+        # Leave short jobs alone when the scene still has time to hide geometry.
+        # After the face masks are verified, the graph can reuse released CPU slots.
+        if (normal == 2 and count >= 3 and plan.threads >= 14 and plan.resident_mib >= 8192
+                and runtime_policy.elapsed_ms("scene") > SCENE_MS - GEOMETRY_MS
+                and runtime_policy.enabled("wide")
+                and "VOICE_GEOMETRY_WORKERS" not in os.environ):
+            width = 3
+        width = geometry_limit(width)
         if not width or not _CAPACITY.acquire(blocking=False):
             inference_pilot.event("scheduler_skip", reason="budget" if not width else "busy")
             return
@@ -92,6 +105,8 @@ class GeometryJob:
         except BaseException:
             self.close()
             raise
+        if width > normal:
+            runtime_policy.used("wide")
         inference_pilot.event("scheduler_start", worker_limit=width, samples=len(request["samples"]))
 
     def measure(self, path, formats, request):
@@ -101,7 +116,8 @@ class GeometryJob:
 
         check_cancelled()
         start = perf_counter()
-        with temporary_directory() as folder:
+        from voice_studio.runtime_policy import protected
+        with protected("geometry"), temporary_directory() as folder:
             rows = measure_window_frames(scene_source_inputs(path, formats), Path(folder), request["samples"], request)
         return rows, round((perf_counter() - start) * 1000)
 

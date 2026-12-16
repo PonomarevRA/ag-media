@@ -38,7 +38,10 @@ def _local_bytes(key, manifest):
     if not paths or key == "s3tokenizer":
         return None
     try:
-        if key in {"qwen", "chatterbox"}:
+        if key == "omnivoice":
+            from voice_studio.synthesis.omnivoice import ARTIFACTS
+            files = [Path(paths[0]).parent / name for name in ARTIFACTS]
+        elif key in {"qwen", "chatterbox"}:
             directory = Path(paths[0]).parent
             files = [*directory.glob("*.safetensors"), *directory.glob("speech_tokenizer/*.safetensors")]
         else:
@@ -59,6 +62,9 @@ def _local_bytes(key, manifest):
 
 def _weight_hint(model):
     """Estimate uninstalled weights from pinned asset sizes, never from model names."""
+    if model["id"] == "omnivoice":
+        from voice_studio.synthesis.omnivoice import ARTIFACTS
+        return sum(size for size, _ in ARTIFACTS.values())
     if model["id"] == "whisper-base":
         return BASE_BYTES
     group = jobs.GROUPS.get(model.get("installGroup"))

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from voice_paths import model_path
 from voice_studio.core.optional_runtime import runtime_path, runtime_ready
@@ -104,5 +104,7 @@ class NanoTensorTests(unittest.TestCase):
                         detector.detect_with_tracking(image, sectors=False)
                     self.assertEqual(detector.prepared, [])
             self.assertEqual(seen, indices)
-            event.assert_called_once_with("nanodet_batch", workers=2, prepared_views=5,
-                                          tensor_width=2, tensor_calls=2)
+            # A device may emit a separate Metal calibration event on the first batch.
+            batches = [item for item in event.call_args_list if item.args[0] == "nanodet_batch"]
+            self.assertEqual(batches, [call("nanodet_batch", workers=2, prepared_views=5,
+                                            tensor_width=2, tensor_calls=2)])

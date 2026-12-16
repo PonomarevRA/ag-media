@@ -32,9 +32,9 @@ jobs:
         run: |
           swiftc -parse-as-library packaging/native/CapturePermissions.swift tests/native/capture_permissions.swift -o /tmp/test-capture-permissions
           /tmp/test-capture-permissions
-          swiftc -parse-as-library packaging/native/{CapturePicker,CapturePanelMask}.swift tests/native/capture_picker.swift -o /tmp/test-capture-picker
+          swiftc -parse-as-library packaging/native/CapturePicker.swift tests/native/capture_picker.swift -o /tmp/test-capture-picker
           /tmp/test-capture-picker
-          swiftc -parse-as-library packaging/native/{ScreenCaptureAudio,ScreenCaptureRecorder,ScreenCaptureSession,ScreenOCR,ScreenOCRChanges,ScreenOCRStream,CapturePicker,CaptureSpeech,CapturePermissions,CapturePanelMask}.swift tests/native/capture_speech.swift -o /tmp/test-capture-speech
+          swiftc -parse-as-library packaging/native/{ScreenCaptureAudio,ScreenCaptureRecorder,ScreenCaptureSession,ScreenOCR,ScreenOCRChanges,ScreenOCRStream,CapturePicker,CaptureSpeech,CapturePermissions}.swift tests/native/capture_speech.swift -o /tmp/test-capture-speech
           /tmp/test-capture-speech
       - name: Check out the pinned macOS audio driver dependency
         uses: actions/checkout@v4

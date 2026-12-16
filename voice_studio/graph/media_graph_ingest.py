@@ -777,6 +777,27 @@ def recognize_window(audio_file, language, speaker_count, known_silent, work, *,
     return {"local": local, "offset": offset, "audioMs": audio_ms, "status": status}
 
 
+def merge_window_language(result, local, requested, languages):
+    """Retain a consensus language for corrected files and flag mixed-language windows."""
+    language = local.get("language")
+    if language not in CLIP_LANGUAGES:
+        return
+    if result["language"] == "auto":
+        result.update(language=language, languageMode="auto")
+    if requested != "ru" or not local.get("segments"):
+        return
+    languages.add(language)
+    fallback = local.get("recognitionFallback") or {}
+    if len(languages) > 1:
+        # A per-window fallback cannot describe the entire file. Coverage keeps the details.
+        result["language"] = requested
+        result.pop("recognitionFallback", None)
+        result["recognitionWarning"] = "В разных частях записи определены разные языки. Проверь расшифровку."
+    elif fallback.get("reason") == "language-mismatch":
+        result.update(language=language, recognitionFallback=fallback,
+                      recognitionWarning=local.get("recognitionWarning"))
+
+
 @serialize_voice_windows
 def analyze_windows(studio_root, source, metadata, language, visual, scene, speaker_count, *,
                     known_silent=False, object_sampling=DEFAULT_OBJECT_SAMPLING, audio_classifier="auto", revolver=None,
@@ -818,6 +839,7 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                                    "faceSpeakers": {}, "simultaneousFaces": []}
         result["sceneEvidence"] = {"format": "sampled", "frames": []}
     window_states = []
+    speech_languages = set()
     for part, (start, end) in enumerate(parts):
         selection.states = {}
         with temporary_directory() as folder:
@@ -838,14 +860,15 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                 return recognize_window(audio_file, language, speaker_count, known_silent, work,
                                         speakers=speakers, emit=emit, quality=quality, merge_similar=merge_similar)
 
-            speech = cache.run("speech", {"language": language, "speakers": speakers, "speakerCount": speaker_count,
-                                          "quality": quality, "mergeSimilar": merge_similar}, None, measure_speech,
+            settings = {"language": language, "speakers": speakers, "speakerCount": speaker_count,
+                        "quality": quality, "mergeSimilar": merge_similar}
+            if language == "ru":
+                settings["emptyRussianFallback"] = 1
+            speech = cache.run("speech", settings, None, measure_speech,
                                lambda value: "local" in value and not value["local"].get("speakerWarning"), emit=emit,
                                fallback={"local": {"segments": []}, "offset": 0, "audioMs": 0, "status": "pending"})
             local = speech["local"]
-            if local.get('language') in CLIP_LANGUAGES and result['language'] == 'auto':
-                result['language'] = local['language']
-                result['languageMode'] = 'auto'
+            merge_window_language(result, local, language, speech_languages)
             offset, audio_ms, speech_status = speech["offset"], speech["audioMs"], speech["status"]
             speech_rows = result["coverage"]["speech"]
             audio_end = min(end, start + offset + audio_ms)

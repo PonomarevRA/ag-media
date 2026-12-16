@@ -103,6 +103,8 @@ Recognition, clip language, voice groups, short turns, identity association and 
 | `voice_studio/speech/voice_profiles.py` | Bounded, source-scoped acoustic identities with explicit speaking-video priority. |
 | `voice_studio/speech/voiced_speaker_review.py` | Reconcile one clean Sherpa turn with a confirmed talker in a wider subtitle. |
 | `voice_studio/speech/whisper_assets.py` | Resolve and provision the multilingual Whisper Base runtime assets. |
+| `voice_studio/speech/whisper_client.py` | Opt-in, deadline-aware Whisper service for independent, timed Base clips. |
+| `voice_studio/speech/whisper_service.py` | Bounded local Whisper Base requests. Only the weights persist across clips. |
 
 ## Audio analysis and processing
 
@@ -155,6 +157,7 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/character_tracking.py` | Track a user-selected visual character within one contiguous image sequence. |
 | `voice_studio/vision/clothing_match.py` | Use segmented clothing as corroboration for borderline within-video face matches. |
 | `voice_studio/vision/clothing_review.py` | Sample a small set of outfit references between the face and audio stages. |
+| `voice_studio/vision/container_compute.py` | Use the optional ag-container SDK at pure, independently measurable graph boundaries. |
 | `voice_studio/vision/depth_anything.py` | Optional local relative-depth inference with pinned Depth Anything V2 Small weights. |
 | `voice_studio/vision/depth_scene.py` | Order existing scene detections when their exclusive regions have distinct depths. |
 | `voice_studio/vision/early_activity.py` | Precompute face tracks within one upload, leaving all speech decisions to the normal stage. |
@@ -165,6 +168,8 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/face_track_comparison.py` | Measure selected face pairs on the same local video clock without merging tracks. |
 | `voice_studio/vision/facial_expression_model.py` | Classify visible facial expression using the pinned OpenCV Zoo model locally. |
 | `voice_studio/vision/facial_expressions.py` | Project measured expression samples onto source time without inferring mental states. |
+| `voice_studio/vision/feature_change.py` | Local-change veto on the shared NanoDet frontier, never a standalone skip rule. |
+| `voice_studio/vision/flow_transfer.py` | Conservative, one-hop propagation of NanoDet boxes in a single shot. |
 | `voice_studio/vision/frame_batch.py` | Bound the lifetime of independent vision computations to one ordered stream. |
 | `voice_studio/vision/frame_change_events.py` | Group shot-local pixel changes and retain useful source-frame witnesses. |
 | `voice_studio/vision/frame_change_motion.py` | Optional exposure and camera-motion compensation for the frame-change raster. |
@@ -181,8 +186,10 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/frame_landscape_grid.py` | Use bounded Lab cells to measure outdoor structure in the visible raster. |
 | `voice_studio/vision/frame_lane_paint.py` | Measure painted lane boundaries on a forward-facing camera image. |
 | `voice_studio/vision/frame_masonry_contours.py` | Trace the visible stone surface on both sides of a measured rural road. |
+| `voice_studio/vision/frame_pool.py` | Reuse original BGR samples inside one scene worker without mixing video requests. |
 | `voice_studio/vision/frame_rhythm.py` | Find visually matching motifs that also form a measured row. |
 | `voice_studio/vision/frame_road.py` | Find candidate road surfaces with widening sides and a different shoulder material. |
+| `voice_studio/vision/frame_share.py` | Exchange selected BGR frames via request-private file-backed shared pages. |
 | `voice_studio/vision/frame_surfaces.py` | Propose structural surfaces from measured edges and local material evidence. |
 | `voice_studio/vision/frame_texture.py` | Measure local ground and boundary directions inside visible structural regions. |
 | `voice_studio/vision/frame_texture_grid.py` | Measure one dominant texture axis per cell of a bounded luminance preview. |
@@ -190,6 +197,7 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/gaze_targets.py` | Estimate candidate gaze targets from measured directions and same-shot observations. |
 | `voice_studio/vision/gaze_tracking.py` | Estimate screen-relative gaze and stabilize exact visible-track samples. |
 | `voice_studio/vision/geometry_frame_pipe.py` | Stream lossless geometry samples through one fixed-size RGB/BGR buffer pool. |
+| `voice_studio/vision/geometry_resident.py` | Keep the trusted geometry interpreter warm between uploads on POSIX hosts. |
 | `voice_studio/vision/geometry_reuse.py` | Keep verified video frames and the scene clock private to a short upload. |
 | `voice_studio/vision/geometry_track.py` | Measure optional scene geometry on bounded samples of the native video clock. |
 | `voice_studio/vision/graphic_ui_details.py` | Measure repeated graphic UI marks and captioned avatars in an original frame. |
@@ -204,7 +212,23 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/motion_regions.py` | Group consecutive local motion measurements on the source-video clock. |
 | `voice_studio/vision/motion_registration.py` | Register small grayscale video frames and verify shared scene structure. |
 | `voice_studio/vision/motion_residual.py` | Measure changes in an aligned raster after global exposure correction. |
+| `voice_studio/vision/nano_batch.py` | Coalesce compatible NanoDet views across sessions with one GPU owner. |
+| `voice_studio/vision/nano_bridge.py` | Keep NanoDet's first shuffle on the same MPS stream as its batched suffix. |
+| `voice_studio/vision/nano_cooldown.py` | Short-lived CPU decisions only. A cached value can never authorize GPU execution. |
+| `voice_studio/vision/nano_dispatch.py` | Choose an ordered NanoDet lane from measured input-to-detections latency. |
+| `voice_studio/vision/nano_endpoint.py` | Share one short private socket path between isolated workers of a Studio server. |
+| `voice_studio/vision/nano_features.py` | Offline reuse of NanoDet's first 12 ONNX operations for exact local edits. |
+| `voice_studio/vision/nano_gpu.py` | Whole-graph FP32 NanoDet provider for the pinned 416 px ShuffleNet export. |
+| `voice_studio/vision/nano_hybrid.py` | Bridge ordered v9 Metal updates at ONNX tensor 439 to a batched MPS suffix. |
+| `voice_studio/vision/nano_metal.py` | FP32 NanoDet prefix for one ordered Metal stream, with a portable ORT tail. |
+| `voice_studio/vision/nano_nms.py` | Run ordered NanoDet suppression on the same MPS queue as proposal generation. |
+| `voice_studio/vision/nano_outputs.py` | Bounded readback of NanoDet proposals with optional per-image Metal NMS. |
+| `voice_studio/vision/nano_queue.py` | Keep bounded work in flight across Metal, CPU heads and ordered scene processing. |
+| `voice_studio/vision/nano_remote.py` | Studio client for a private local NanoDet device queue. |
+| `voice_studio/vision/nano_replay.py` | Isolated pilot benchmark: retain only v9-eligible JPEGs in private, ignored storage. |
+| `voice_studio/vision/nano_service.py` | Resident NanoDet inference. One binary request holds up to eight resized BGR views. |
 | `voice_studio/vision/nano_tensor.py` | Fixed-width OpenCV NanoDet forwards for the verified Studio export. |
+| `voice_studio/vision/nano_timing.py` | Choose the NanoDet prefix from observed device costs for one ordered stream. |
 | `voice_studio/vision/object_appearance.py` | Measure object appearance on the scene worker's decoded frames. |
 | `voice_studio/vision/object_edge_profile.py` | Compare local object texture axes after projecting an already verified crop match. |
 | `voice_studio/vision/object_foreground.py` | Optional foreground-only diagnostics from the unmodified source crop. |
@@ -213,6 +237,7 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/object_track_continuation.py` | Continue confirmed tracks with a single nearby weak detector measurement. |
 | `voice_studio/vision/object_tracking_camera.py` | Measure camera displacement outside object boxes for a disputed track continuation. |
 | `voice_studio/vision/object_tracking_contract.py` | Wire contract for detector proposals retained only as existing track evidence. |
+| `voice_studio/vision/ocr_batch.py` | Group private Vision crop requests across uploads, preserving each caller's order. |
 | `voice_studio/vision/ocr_frame_quality.py` | Bounded local stroke measurements for ranking already verified OCR crops. |
 | `voice_studio/vision/ocr_session.py` | Share at most two native Vision processes during one scene analysis. |
 | `voice_studio/vision/ocr_texture_retry.py` | Prepare texture-assisted OCR retries for an already tracked line. |
@@ -231,6 +256,7 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/scene_objects.py` | Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime. |
 | `voice_studio/vision/scene_ocr.py` | Run local bilingual OCR and project sector coordinates back onto the video. |
 | `voice_studio/vision/scene_ocr_reuse.py` | Meter OCR within one scene and reuse successful exact crop inputs. |
+| `voice_studio/vision/scene_overlap.py` | Start scene inference from prepared face geometry, validating every input before use. |
 | `voice_studio/vision/scene_prefetch.py` | Reuse decoded scene pixels for the graphics pass, without caching OCR decisions. |
 | `voice_studio/vision/scene_sampling.py` | Allocate native object and OCR samples on the source playback clock. |
 | `voice_studio/vision/scene_screen_pilots.py` | Attach optional video UI evidence to exact source-frame observations. |
@@ -263,6 +289,7 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/spatial_color.py` | Measure small spatial colour grids for routing optional visual checks. |
 | `voice_studio/vision/speaker_face_recheck.py` | Confirm a short, isolated speaking-face change from original frames. |
 | `voice_studio/vision/static_face_evidence.py` | Conservative static/frozen face-crop veto for unverified visual inferences. |
+| `voice_studio/vision/temporal_nano.py` | Optional, scene-local NanoDet prefix and one-hop proposal audit. |
 | `voice_studio/vision/track_clarity.py` | Decode short native windows for optional late-to-early track refinement. |
 | `voice_studio/vision/track_clarity_plan.py` | Select bounded, shot-local anchors from existing detector and OCR observations. |
 | `voice_studio/vision/track_clarity_worker.py` | Extend a visual observation backwards only while its local image evidence holds. |
@@ -348,8 +375,10 @@ TTS adapters, corpora, attempts, metrics, block assembly, dubbing timing and bac
 | `voice_studio/synthesis/dub_pace.py` | Set a conservative articulation rate from text units and measured pauses. |
 | `voice_studio/synthesis/dub_phoneme_tempo.py` | Estimate Russian vowel boundaries and soften excessive length in a dry dub. |
 | `voice_studio/synthesis/dub_phrase_prosody.py` | Transfer slow reference contours to synthesized speech on its existing sample clock. |
+| `voice_studio/synthesis/dub_preview.py` | Render a single dry dubbed utterance from a bounded local audio or video excerpt. |
 | `voice_studio/synthesis/dub_pronunciation.py` | Prepare a narrow technical pronunciation variant for the dub engine. |
 | `voice_studio/synthesis/dub_register.py` | Measure and gently match the register and pitch span of voiced phrase regions. |
+| `voice_studio/synthesis/dub_take_selection.py` | Select complete OmniVoice takes before any background mix or prosody transfer. |
 | `voice_studio/synthesis/dub_tempo_stage.py` | Integrate optional Russian vowel timing into the dry dialogue export. |
 | `voice_studio/synthesis/dub_text_translation.py` | Route transcript text to the selected translation mod and preserve cue order. |
 | `voice_studio/synthesis/dub_timing.py` | Measure conservative speech edges in 16-bit mono PCM. |
@@ -360,6 +389,8 @@ TTS adapters, corpora, attempts, metrics, block assembly, dubbing timing and bac
 | `voice_studio/synthesis/external_tts.py` | Opt-in VoiceStudio speech over loopback HTTP. Only text and saved voice IDs leave Studio. |
 | `voice_studio/synthesis/fragment_similarity.py` | Compare the voice in matching, timed word windows from an original and a take. |
 | `voice_studio/synthesis/generated_media.py` | Publish local prompt-based audio or video from a selected, explicitly trusted mod. |
+| `voice_studio/synthesis/omni_dub.py` | Reuse a verified longer Russian take for short lines by the same speaker. |
+| `voice_studio/synthesis/omnivoice.py` | Local OmniVoice cloning with one transcribed reference per take. |
 | `voice_studio/synthesis/pronunciation.py` | Literal, opt-in respellings shared by preview, synthesis and video dubbing. |
 | `voice_studio/synthesis/prosody_alignment.py` | Acoustic phrase placement and conservative F0 transfer, independent of any TTS model. |
 | `voice_studio/synthesis/prosody_evaluation.py` | Conservative experiment-only promotion rules; scores are proxies, never perceptual truth. |
@@ -367,6 +398,7 @@ TTS adapters, corpora, attempts, metrics, block assembly, dubbing timing and bac
 | `voice_studio/synthesis/reference_selection.py` | Rank TTS references by signal quality within independently matched voices. |
 | `voice_studio/synthesis/russian_numbers.py` | Convert numeric expressions in Russian speech without modifying display text. |
 | `voice_studio/synthesis/russian_numeric_words.py` | Russian cardinal and ordinal word forms for deterministic speech preparation. |
+| `voice_studio/synthesis/russian_references.py` | Keep a bounded set of synthetic Russian prompts separate from human recordings. |
 | `voice_studio/synthesis/setup_commercial_voices.py` | Install exact checkpoint revisions after creating the MLX audio environment. |
 | `voice_studio/synthesis/setup_dub_background.py` | Install the fixed TorchAudio accompaniment checkpoint for local dubbing. |
 | `voice_studio/synthesis/speaker_metric.py` | Measure the cosine of normalized speaker embeddings using the fixed base XTTS encoder. |
@@ -424,13 +456,17 @@ Model processes in isolated environments with bounded input/output contracts.
 
 | Source | Module responsibility |
 | --- | --- |
+| `voice_studio/workers/asd_batch.py` | Bounded Light-ASD track transport and private resident FP32 device service. |
 | `voice_studio/workers/asd_compute.py` | Light-ASD inference with shared visual features and bounded device buffers. |
 | `voice_studio/workers/asd_edges.py` | Share Light-ASD visual activations without leaking evidence across vote boundaries. |
+| `voice_studio/workers/asd_routing.py` | Admit one synchronous Light-ASD call per adapter across workers sharing a profile. |
 | `voice_studio/workers/asd_startup.py` | Overlap cold Light-ASD imports with the first face scan in a private worker. |
+| `voice_studio/workers/asd_tensor.py` | Execute independent Light-ASD tracks in shared temporal batches without padding. |
 | `voice_studio/workers/capture_isolation_worker.py` | Bound the lifetime of optional ML runtimes independently of the desktop server. |
 | `voice_studio/workers/clothing_sample_worker.py` | Extract small clothing descriptors in the existing MediaPipe CPU environment. |
 | `voice_studio/workers/commercial_voice_worker.py` | Render one speech segment with the pinned MLX runtime. |
 | `voice_studio/workers/dub_background_worker.py` | Extract the accompaniment of a stereo WAV using the installed HDemucs weights. |
+| `voice_studio/workers/dub_take_worker.py` | Evaluate short dry Russian takes in an isolated GigaAM and Sherpa runtime. |
 | `voice_studio/workers/light_asd_worker.py` | Score time-aligned local audio and tracked faces with the pinned Light-ASD model. |
 | `voice_studio/workers/live_face_worker.py` | Track sampled tab faces in one bounded, warm local OpenCV process. |
 | `voice_studio/workers/model_benchmark_vision.py` | Use the optional vision runtime to measure a single provider on one common image. |
@@ -459,6 +495,7 @@ Forms, navigation, capture, players, timelines, inspectors, overlays and WebMCP.
 | `web/capture-worklet.js` | AudioWorklet sample transfer from the realtime audio graph to capture. |
 | `web/deck.js` | Multitrack TrackDeck with shared audition position, track control and deck indicators. |
 | `web/dialogue-audit.js` | Independent dialogue boundary review, source-clock candidate navigation and non-destructive ASR drafts. |
+| `web/dub-chat.js` | Paired dialogue, source playback and single-line dub previews. |
 | `web/dub-comparison.js` | Blind playback of dubbing tracks and original speech on one timeline. |
 | `web/editor-monitor-actions.js` | Compact monitor actions: reuse export/overlay controls, mirror clothing disclosure state and restore owned nodes on dispose. |
 | `web/editor-monitor-fullscreen.js` | Keeps the monitor and its inspector together in fullscreen. |

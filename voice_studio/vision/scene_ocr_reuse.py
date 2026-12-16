@@ -49,12 +49,19 @@ def scene_ocr_run(pilot, reserve):
         return
     limit = pilot["limit"] if pilot else None
     scope = SceneOCRWork(limit, reuse, reserve)
+    if enabled and reuse and os.getenv("AG_MEDIA_SCENE_REUSE", "1") == "1":
+        # retry_empty_ocr already charges each original request. Only coalesce the
+        # corrected backend calls, with separate keys and no second quota.
+        scope.corrected = SceneOCRWork(None, True, 0)
     context = ACTIVE_SCENE_OCR if pilot else _UNMETERED
     token = context.set(scope)
     try:
         yield scope
     finally:
         context.reset(token)
+        if scope.corrected is not None:
+            inference_pilot.event("scene_ocr_corrected", dispatched=scope.corrected.dispatched,
+                                  reused=scope.corrected.reused)
         inference_pilot.event("scene_ocr_reuse", enabled=reuse, sameBatch=scope.batch_hits,
                               priorBatch=scope.cache_hits, concurrent=scope.joined, **scope.summary())
 
@@ -93,6 +100,7 @@ class SceneOCRWork:
         self.adaptive_crops = 0
         self.normal_adaptive_crops = 0
         self.ocr_seconds = 0.0
+        self.corrected = None
         self.cache = OrderedDict()
         self.inflight = {}
         self.batch_hits = self.cache_hits = self.joined = 0

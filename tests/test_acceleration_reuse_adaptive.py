@@ -65,7 +65,7 @@ class AdaptiveSceneTests(unittest.TestCase):
     def detector_stub():
         """Use a minimal detector contract for scalar tests without model calls."""
         from types import SimpleNamespace
-        return SimpleNamespace(reuse_views=True)
+        return SimpleNamespace(reuse_views=True, enable_primary_history=lambda: None)
 
     def test_quiet_minimum_and_timeline(self):
         """Preserve both ends, all OCR times and ten checks even in a long flat shot."""
@@ -136,10 +136,10 @@ class AdaptiveSceneTests(unittest.TestCase):
         selected, _ = self.adaptive._candidates(self.folder, self.samples, False)
         self.assertTrue({0, 5, 6, 7, 8, 15}.isdisjoint(selected))
         results = []
-        for mode in ("0", "exact"):
+        for mode, reuse in (("0", "0"), ("exact", "0"), ("exact", "1")):
             detector = self.detector(weights, reuse_views=True)
             frames = []
-            with patch.dict(os.environ, AG_MEDIA_ADAPTIVE_FRAMES=mode), \
+            with patch.dict(os.environ, AG_MEDIA_ADAPTIVE_FRAMES=mode, AG_MEDIA_SCENE_REUSE=reuse), \
                     patch.object(self.adaptive.frame_batch, "batch_width", return_value=2):
                 for index, row, _, image, _ in self.adaptive.scene_samples(
                         self.folder, self.request, detector, set(), False):
@@ -147,7 +147,9 @@ class AdaptiveSceneTests(unittest.TestCase):
                         detector.clear_view_cache()
                     frames.append((row, detector.detect(image, sectors=False)))
             results.append((frames, detector.model_runs, detector.cache_hits))
-        baseline, optimized = results
+        baseline, optimized, history = results
+        self.assertEqual(baseline[0], history[0])
+        self.assertEqual(history[1:], (3, 13))
         self.assertEqual(baseline[0], optimized[0])
         self.assertEqual(baseline[2], optimized[2])
         self.assertEqual(baseline[1], 16)

@@ -7,6 +7,89 @@ multiple models, for example Base and Small for one Whisper executable. The Stud
 settings panel and MCP share one local mod registry. Existing single-model providers
 keep their v1 manifests and default routing.
 
+## Clone a recorded voice with OmniVoice
+
+On Apple Silicon, install **OmniVoice BF16 MLX** under **Моды и модели**.
+Choose a Russian or English recording with an accurate transcript. The first
+selected clip supplies the voice and speaking pace for the whole take.
+The audio stays local. The model and its audio tokenizer require about 2.04 GB
+of downloads. See [third-party notices](../THIRD-PARTY.md).
+
+Use the **Синтез** page to compare OmniVoice and Qwen with the same sample.
+Leave global provider selection unset during a comparison. A global selection
+overrides the engine requested by a job, including video dubbing.
+
+OmniVoice video dubbing preserves the generated tempo unless a cue specifies
+`tempo`. Studio can use the full cue interval. Shorten the translation or
+set an explicit tempo if no complete take fits. Automatic vowel and phrase
+acceleration are disabled for this provider.
+
+When a Japanese reference transcript contains kana, Russian dubbing allows
+extra generation time. For lines of up to six Russian words, Studio tries a
+longer Russian take by the same speaker from the current export. It checks
+the words and speaker similarity locally before reuse. The report records
+the one-based `russianReferenceCue` only when this succeeds. Without a verified
+take Studio keeps the source reference. Check the result by ear for timbre.
+
+### Automatic Russian dub selection
+
+OmniVoice compares up to three complete takes per cue when local GigaAM v4,
+ERes2Net and a separated source track are available. The comparison requires
+at least 800 ms of source speech window and a cue of at most 16 seconds.
+Setting a cue's `tempo` skips the comparison. Set `omniTakeSelection` to
+`false` in the video dub metadata to use the first fitting take throughout.
+Trying more takes costs extra synthesis time.
+
+The selector minimizes GigaAM word error against the spoken text. Local
+Whisper can help break ties. For one or two words, a take that both recognizers
+read exactly wins over a disputed reading. At equal GigaAM word accuracy the score is speaker
+cosine minus 0.02 per dB of mean spectral deviation (capped at 12 dB) and
+0.10 times the Whisper word error rate (capped at 1). Nine bands
+cover 90–7000 Hz on active frames. The score ranks candidates within one
+cue and does not measure a probability. It does not apply EQ to the audio.
+
+### Russian character references
+
+For Russian OmniVoice exports, select the same reviewed profile for the character
+across episodes. The picker shows the number of retained samples as `RU × N`.
+Automatic matches use an unambiguous source voice ID or the exact audio fingerprint
+when no ID exists. A changed excerpt requires a fresh speaker check. Speaker numbers
+and display names never link characters across videos.
+
+Studio stores up to six distinct dry WAVs per identity in the local workspace
+database, separate from the human recording corpus. A ranked winner needs
+4–24 Russian words, 2–12 seconds of audio, matching GigaAM and Whisper readings,
+speaker cosine of at least 0.50 against both the scene and the original prompt,
+and at most 4 dB mean band error. These are conservative defaults. Manual tempo,
+pitch changes and the pitch-shifted anime style are excluded from learning.
+Deleting a saved profile removes its samples.
+
+After a successful export the next job can reuse the best checked voice, with
+the original available for the final attempt. Look for `russianProfileReference`
+in the cue report. Generated descendants never enter the library. Set
+`omniRussianHistory` to `false` in the video dub request to bypass saved samples
+and learning for that export. Ordinary single-phrase Russian OmniVoice synthesis
+with a saved profile also checks the dry baseline against the recorded sample.
+Comparison jobs keep their original reference.
+
+Check `cues[].takeSelection` in `dub-report.json`. The one-based `selected`
+index refers to fitting candidates. The report lists each candidate's seed,
+word errors and acoustic measurements when available. `needsReview` flags
+observed text mismatches or an incomplete comparison. Even exact ASR
+matches can miss a foreign accent or a mispronounced name.
+
+```python
+media_models_packages(installGroup="omnivoice")
+# Once installed, use the version of an existing Russian profile.
+speech_generate(engine="omnivoice", language="ru", profile_version=1,
+                text="Уже утро? А я думал, у нас ещё есть время.")
+```
+
+The default mode uses 32 steps. For a faster preview select
+`media_mods_select(capability="synthesis.tts", id="builtin.omnivoice", modelId="preview")`
+(16 steps). Use `modelId="quality"` for 32 steps. Restore per-job routing with
+`media_mods_select(capability="synthesis.tts", id=None)`.
+
 ## Find and install a model
 
 Open **Моды и модели → Модели по задачам**. Built-in IDs and capabilities come from
@@ -77,7 +160,7 @@ The winner does not change settings.
 | Task | Reference and loss |
 | --- | --- |
 | `speech.asr`, `vision.ocr` | Expected text and word error rate (WER). |
-| `synthesis.tts` | Supply voice audio in `source`, its transcript in `referenceText` and the script in `reference`. A fixed ASR measures intelligibility by WER. Naturalness requires listening. |
+| `synthesis.tts` | Supply voice audio in `source`, its transcript in `referenceText` and the script in `reference`. A fixed ASR measures intelligibility by WER. Optional `speakerCosine` measures voice similarity against the source with `speakerEncoder`. Higher is closer. This value does not affect the WER ranking. Naturalness requires listening. |
 | `audio.denoise` | Expected transcript and WER after cleanup using the same ASR. |
 | `vision.objects` | Comma-separated labels including repeats, or `[]` for none. Loss is one minus count-aware F1. Box location is unscored. |
 | `vision.depth` | Absolute path to a matching grayscale PNG with nearer pixels brighter. Loss is relative depth mean absolute error. |

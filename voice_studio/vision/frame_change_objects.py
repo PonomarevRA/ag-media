@@ -5,6 +5,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from time import perf_counter
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.frame_changes import BASIS
 from voice_studio.vision.object_appearance import ObjectAppearance, retain_confirmed_matches
 from voice_studio.vision.scene_objects import STRONG_SCORE, containing_fraction, iou, unique_proposals
@@ -81,7 +82,7 @@ def attach_anchor_matches(frames, locations, changed, folder, cv2):
         stamp = frame["timeMs"]
         if not frame["objects"] or bisect_left(stamps, stamp - 160) == bisect_right(stamps, stamp + 160):
             continue
-        image = cv2.imread(str(folder / f"{locations[frame['sourceFrame']]:04}.jpg"))
+        image = read_frame(folder / f"{locations[frame['sourceFrame']]:04}.jpg", cv2)
         if image is None:
             continue
         originals = frame["objects"][:12]
@@ -115,7 +116,7 @@ def review_transient_pairs(detector, pairs, frames, folder, panels, appearance, 
         if any(not physical_regions([{"box": region}], panels.get(frame["shot"], ()), frame["timeMs"])
                for frame in targets):
             continue
-        images = [cv2.imread(str(folder / f"{index:04}.jpg")) for index, _, _ in pair]
+        images = [read_frame(folder / f"{index:04}.jpg", cv2) for index, _, _ in pair]
         if any(image is None for image in images):
             incomplete = True
             continue
@@ -179,7 +180,7 @@ def review_change_objects(detector, samples, frames, folder, *, interfaces=None)
             skipped += 1
             continue
         frame = frames_by_number.get(sample["sourceFrame"])
-        image = cv2.imread(str(folder / f"{index:04}.jpg")) if frame is not None else None
+        image = read_frame(folder / f"{index:04}.jpg", cv2) if frame is not None else None
         if image is None:
             status = "partial"
             continue

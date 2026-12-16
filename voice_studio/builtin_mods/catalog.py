@@ -84,6 +84,9 @@ def manifests():
             ready = adapter_available()
         if key == 'fish':
             ready = False  # Discovery must never contact the local server.
+        if key == 'omnivoice':
+            from voice_studio.synthesis.omnivoice import weights_ready
+            ready = ready and weights_ready(path.parent)
         if 'builtin.' + key == GIGAAM_ID:
             ready = gigaam_ready()
         adapter_file = PROJECT_ROOT / 'voice_studio' / entry.split(':', 1)[0]
@@ -160,6 +163,13 @@ def manifests():
             item['capabilities'].append({'id': 'speech.embedding-resource', 'kind': 'provider', 'default': True})
         if key == 'builtin.chatterbox':
             item['requires'] = ['builtin.s3tokenizer']
+        if key == 'builtin.omnivoice':
+            from voice_studio.synthesis.omnivoice import STEPS
+            item['capabilities'][0]['modelSetting'] = 'quality'
+            item['settings']['quality'] = 'quality'
+            item['settingsSchema']['properties']['quality'] = {
+                'type': 'string', 'title': 'Режим синтеза', 'enum': list(STEPS),
+                'enumLabels': ['Качество · 32 шага', 'Проба · 16 шагов']}
         if key == 'builtin.f5':
             item['provenance']['optionalSubmodels'] = ['builtin.f5-accent', 'builtin.vocos']
         if key == 'builtin.pyannote-segmentation':

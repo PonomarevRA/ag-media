@@ -28,6 +28,9 @@ def register_dialogue_tools(mcp, studio_root):
                              max_audio_ms: int = 30000, timeout_seconds: int = 180) -> dict:
         """Queue a separate source-bound audit of speaker boundaries, mixed phrases and missing text.
 
+        The source must fit 2 GiB. For larger media, extract audio within the limit and run
+        media_transcribe with speakers=true on that audio. Audit the same audio and its own JSON.
+        Audio-only review cannot verify lip movements.
         analysis_path is a saved complete or speech-ready report with speechTurns. For an older
         report supply a measured turns_path JSON, or repeat only speech analysis first.
         rerun=True re-recognizes only bounded clean candidate clips, preserving raw ASR.

@@ -70,7 +70,10 @@ def prepare_scene_during_faces(source, formats, delay):
             with analysis_cancellation(cancel, connection=connection), temporary_directory() as folder:
                 video = source.result() if isinstance(source, Future) else source
                 inputs = scene_source_inputs(Path(video).resolve(), formats)
+                scan_start = perf_counter()
                 scan = scan_scene(inputs, Path(folder), colors_only=False)
+                from voice_studio.runtime_policy import span
+                span("scene-scan", scan_start, perf_counter())
             elapsed = round((perf_counter() - started) * 1000)
             event("scene_scan_completed", elapsed_ms=elapsed)
             return scan, elapsed
@@ -100,7 +103,15 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
     if probe_video(source, formats) is False:
         return {"status": "no-video"}
     try:
-        with queued_stage_slot(VISUAL_SLOT, emit, "scene", already_started=True), temporary_directory() as folder:
+        from voice_studio.vision.scene_overlap import SPECULATIVE
+        if not colors_only:
+            from voice_studio.vision.video_revolver import preload_gpu
+            preload_gpu()
+        job = SPECULATIVE.get()
+        # The speculative lane has its own single global permit. Never hold
+        # VISUAL_SLOT while the same upload still needs it for Light-ASD.
+        slot = nullcontext() if job else queued_stage_slot(VISUAL_SLOT, emit, "scene", already_started=True)
+        with slot, temporary_directory() as folder:
             started = perf_counter()
             root = Path(folder)
             evidence = evidence or {}
@@ -119,7 +130,10 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
             shot_starts = [frames[index][1] for index in sorted(cuts) if 0 < index < len(frames)]
             if not colors_only and not window:
                 from voice_studio.compute_schedule import scene_ready
-                scene_ready(formats, shot_starts, evidence)
+                if job:
+                    job.starts = shot_starts
+                else:
+                    scene_ready(formats, shot_starts, evidence)
             plan = sample_plan(frames, cuts, object_sampling)
             if len(scan) == 4:
                 from voice_studio.vision.scene.peaks import augment_peaks
@@ -464,38 +478,50 @@ def detail_screen_states(folder, request, screens, interfaces):
             "analyzed": analyzed, "ocrJobs": ocr_jobs, "elapsedMs": round(1000 * (perf_counter() - started))}
 
 
-def ocr_jobs(image, path, sample, history, *, scratch=None):
-    """Schedule OCR on changed sectors and reserve full-frame reads for shot anchors."""
-    import cv2
-    from voice_studio.vision.scene_ocr import BOTTOM, CENTER, FULL, OcrSignatureScratch, pixel_view
+def pending_ocr_regions(sample, history):
+    """Apply phase and cooldown gates before decoding, without advancing the accepted history."""
+    from voice_studio.vision.scene_ocr import BOTTOM, CENTER, FULL
 
-    stamp = sample["timeMs"]
     if sample.get("peak"):
-        # A burst may disappear within a normal anchor's cooldown. Keep its own full-frame read.
-        height, width = image.shape[:2]
-        return [(stamp, path, FULL, width, height)]
-    faces = sample["faces"]
-    close_face = any(w * h >= .035 for _, _, w, h in faces)
-    phase = sample["phase"]
+        # The peak always bypasses signature suppression and the cooldown of regular anchors.
+        return [(0, FULL, None)]
+    close_face = any(w * h >= .035 for _, _, w, h in sample["faces"])
     if close_face:
         regions = (FULL, BOTTOM) if sample["anchor"] else (BOTTOM,)
-    elif phase == "middle":
+    elif sample["phase"] == "middle":
         regions = (FULL, CENTER)
-    elif phase:
+    elif sample["phase"]:
         regions = (FULL,)
     else:
         return []
-    jobs = []
+
+    pending = []
     for number, region in enumerate(regions):
-        key = sample["shot"], region
-        previous = history.get(key)
+        previous = history.get((sample["shot"], region))
         prior = None
         if previous is not None:
             prior_stamp, prior = previous
             cooldown = 1700 if close_face and region == BOTTOM else 350
-            # Frames inside the cooldown cannot schedule OCR, so skip pixel work entirely.
-            if stamp - prior_stamp < cooldown:
+            if sample["timeMs"] - prior_stamp < cooldown:
                 continue
+        pending.append((number, region, prior))
+    return pending
+
+
+def ocr_jobs(image, path, sample, history, *, scratch=None, pending=None):
+    """Submit eligible regions, committing their signatures only after successful preparation."""
+    import cv2
+    from voice_studio.vision.scene_ocr import FULL, OcrSignatureScratch, pixel_view
+
+    stamp = sample["timeMs"]
+    if sample.get("peak"):
+        height, width = image.shape[:2]
+        return [(stamp, path, FULL, width, height)]
+    if pending is None:
+        pending = pending_ocr_regions(sample, history)
+    jobs = []
+    for number, region, prior in pending:
+        key = sample["shot"], region
         crop, bounds = pixel_view(image, region)
         if scratch is None:
             scratch = OcrSignatureScratch()
@@ -548,7 +574,9 @@ def analyze_frames(folder):
 
     from voice_studio.vision.ocr_session import scene_sessions
 
-    with recognition_input_run() as recognition, scene_sessions():
+    from voice_studio.vision.frame_pool import scene_frame_scope
+
+    with recognition_input_run() as recognition, scene_sessions(), scene_frame_scope(folder):
         result = analyze_scene_request(folder, request, cv2)
     return {**result, "recognitionPreprocessing": recognition.summary()}
 
@@ -592,17 +620,28 @@ def recognize_primary_ocr(jobs, samples=()):
 
 def prepare_primary_ocr(folder, samples, cv2):
     """Prepare only the independent transcript-free full-frame OCR work."""
+    from voice_studio import inference_pilot
+    from voice_studio.vision.frame_pool import read_frame
+    from voice_studio.vision.scene.adaptive import scene_reuse_enabled
     from voice_studio.vision.scene_ocr import OcrSignatureScratch
 
     jobs, history = [], {}
     scratch = OcrSignatureScratch()
+    early = scene_reuse_enabled()
+    avoided = 0
     for index, sample in enumerate(samples):
         if not sample["ocr"] or sample.get("supplementalOnly"):
             continue
+        pending = pending_ocr_regions(sample, history) if early else None
+        if early and not pending:
+            avoided += 1
+            continue
         path = folder / f"{index:04}.jpg"
-        image = cv2.imread(str(path)) if path.is_file() else None
+        image = read_frame(path, cv2) if path.is_file() else None
         if image is not None:
-            jobs.extend(ocr_jobs(image, path, sample, history, scratch=scratch))
+            jobs.extend(ocr_jobs(image, path, sample, history, scratch=scratch, pending=pending))
+    if early:
+        inference_pilot.event("scene_primary_reads", avoided=avoided)
     return recognize_primary_ocr(jobs, samples)
 
 
@@ -660,6 +699,9 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
         detector = ObjectDetector(weights, reuse_views=True) if weights.is_file() or is_replacement('vision.objects', 'builtin.nanodet') else None
     except cv2.error:
         detector = None
+    from voice_studio.vision import container_compute
+    if detector is not None and not is_replacement("vision.objects", "builtin.nanodet"):
+        container_compute.attach(detector)
     stages = {"nanodet": "ok" if detector else "unavailable"}
     features = request.get("pilotFeatures") or {}
     display_candidates = []
@@ -871,6 +913,7 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
     )
     depth_assist = annotate_depth(frames, request["samples"], folder, cv2)
     cpu_ms, peak_mib = process_usage()
+    container_compute.report(detector)
     return {"status": "ok", "depthAssist": depth_assist, "stages": {**stages, **ocr_stages}, "sampling": request["sampling"], **pilot_results,
             **({"objectTiledShots": sorted(tiled_shots)} if request["objectSampling"] == "shot-tiles" else {}),
             **({"screenPerspectiveOcr": perspective_ocr} if perspective_ocr is not None else {}),

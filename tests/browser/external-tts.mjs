@@ -56,7 +56,7 @@ try {
     await page.goto(origin + "/?ui=" + locale + "#compare-title");
     const summary = page.locator("summary:has(#external-tts-active)");
     await summary.click();
-    assert.equal((await summary.innerText()).trim(), locale === "ru" ? "Внешний синтез" : "External speech synthesis");
+    assert.equal((await summary.innerText()).trim(), locale === "ru" ? "VoiceStudio и другие сервисы" : "VoiceStudio and other services");
     assert.equal(await page.inputValue("#external-tts-mode"), "local");
     assert(await page.isDisabled("#synthesize"));
     assert(!calls.includes("external-tts-catalog"));

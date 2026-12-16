@@ -13,7 +13,7 @@ from math import isfinite
 import subprocess
 import sys
 from threading import BoundedSemaphore
-from time import perf_counter
+from time import monotonic, perf_counter
 from voice_studio.inference_pilot import event as pilot_event
 from voice_studio.vision.activity_proxies import signature as proxy_signature
 
@@ -59,7 +59,8 @@ def review_video(source, wav, phrases, audio_start_ms, formats, *, emit=ignore_p
         result["stages"]["yunet"] = "unavailable"
         return result
 
-    with queued_stage_slot(VISUAL_SLOT, emit, "light-asd"):
+    from voice_studio.runtime_policy import protect_asd
+    with queued_stage_slot(VISUAL_SLOT, emit, "light-asd"), protect_asd():
         return collect_evidence(source, wav, phrases, audio_start_ms, formats, result, emit,
                                 duration_ms=duration_ms, video_end_ms=video_end_ms, publish=publish,
                                 people_count=people_count, people_origin=people_origin)
@@ -231,8 +232,8 @@ def probe_video(source, formats, *, timing=False):
         return (None, None) if timing else None
 
 
-def run_worker(module, arguments, imports, timeout):
-    """Keep native dependencies in their own interpreter and parse a single JSON response."""
+def vision_environment(module, imports):
+    """Build isolated dependency paths identically for cold and prefetched workers."""
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, imports))}
     extra_groups = ()
     if module in {"voice_studio.vision.video_scene", "voice_studio.vision.background_scene"}:
@@ -240,7 +241,75 @@ def run_worker(module, arguments, imports, timeout):
 
         if model_stamp() is not None:
             extra_groups = (RUNTIME,)
-    worker_env = runtime_environment("vision", worker_environment(environment), extra_groups=extra_groups)
+    from voice_studio.vision.nano_endpoint import MODES, server_directory
+    resident = (os.name == "posix" and module == "voice_studio.vision.video_scene" and environment.get("AG_MEDIA_PILOT") == "1"
+                and environment.get("AG_MEDIA_TEMPORAL") in MODES)
+    if resident:
+        environment["AG_MEDIA_GPU_SOCKET_DIR"] = server_directory()
+    # Scene workers deliberately replace PYTHONPATH. Add only the requested local
+    # ONNX wheel directory, without affecting the audio and geometry processes.
+    if resident or (module == "voice_studio.vision.video_scene" and environment.get("AG_MEDIA_PILOT") == "1"
+            and environment.get("AG_MEDIA_TEMPORAL") in ("features", "windows", "shadow", "metal", "full-auto", "full-gpu")):
+        deps = Path(environment.get("AG_MEDIA_TEMPORAL_ONNX", ""))
+        if deps.is_absolute() and (deps / "onnx" / "__init__.py").is_file():
+            environment["PYTHONPATH"] = os.pathsep.join([*map(str, imports), str(deps)])
+        if "gigaam" not in extra_groups:
+            extra_groups += ("gigaam",)
+        if resident or environment["AG_MEDIA_TEMPORAL"] in ("full-auto", "full-gpu"):
+            environment["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+            extra_groups += ("light-asd",)
+    if resident or (module == "voice_studio.vision.video_scene" and environment.get("AG_MEDIA_PILOT") == "1"
+            and environment.get("AG_CONTAINER_ADAPTIVE") in ("auto", "on", "off")):
+        # Only a local SDK path from the operator environment may extend this isolated worker.
+        sdk = Path(environment.get("AG_CONTAINER_SDK", ""))
+        if sdk.is_absolute() and (sdk / "ag_container/adaptive.py").is_file():
+            environment["PYTHONPATH"] += os.pathsep + str(sdk)
+    if module in {"voice_studio.vision.video_scene", "voice_studio.vision.background_scene"}:
+        from voice_studio import service_pool
+        if service_pool.enabled("ocr"):
+            service_pool.prepare(environment)
+    return runtime_environment("vision", worker_environment(environment), extra_groups=extra_groups)
+
+
+def preload_gpu():
+    """Overlap cold device initialization with scene preparation, never wait on it here."""
+    from voice_studio.vision.nano_endpoint import MODES, server_directory
+    if (os.name != "posix" or os.getenv("AG_MEDIA_GPU_PRELOAD") != "1"
+            or os.getenv("AG_MEDIA_PILOT") != "1" or os.getenv("AG_MEDIA_TEMPORAL") not in MODES):
+        return
+    from voice_studio.model_manager import MANAGER
+    from threading import Thread
+    plan = MANAGER.plan()
+    if not plan.gpu or plan.vision_batch < 2 or is_replacement("vision.objects", "builtin.nanodet"):
+        return
+    try:
+        folder = Path(server_directory())
+        if (folder/"gpu.sock").exists():
+            return
+        env = vision_environment("voice_studio.vision.video_scene", [VISION])
+        command = worker_command(PYTHON, "voice_studio.vision.nano_service",
+                                 folder, model_path("vision", "nanodet.onnx"), "preload")
+        child = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        Thread(target=child.wait, daemon=True).start()
+    except (OSError, ValueError, RuntimeError) as exc:
+        pilot_event("nano_preload_unavailable", reason=type(exc).__name__)
+
+
+def run_worker(module, arguments, imports, timeout):
+    """Try a leased geometry worker, keeping the original deadline for one-shot recovery."""
+    worker_env = vision_environment(module, imports)
+    if module == "voice_studio.vision.geometry_track" and len(arguments) == 1 and imports == [VISION]:
+        from voice_studio.vision.geometry_resident import try_geometry
+
+        deadline = monotonic() + timeout
+        rows = try_geometry(PYTHON, arguments[0], worker_env, deadline)
+        if rows is not None:
+            return rows
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(module, timeout)
+        timeout = remaining
     raw = analysis_check_output(
         worker_command(PYTHON, module, *arguments),
         env=worker_env, stderr=subprocess.DEVNULL, timeout=timeout,

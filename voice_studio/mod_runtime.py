@@ -77,6 +77,8 @@ def _builtin(mod_id, capability, payload, settings):
     elif capability == 'synthesis.tts':
         bound = inspect.signature(function).bind(*args, **kwargs)
         bound.arguments['model'] = key
+        if key == 'omnivoice':
+            bound.arguments['job'] = {**bound.arguments['job'], 'omniQuality': settings['quality']}
         args, kwargs = bound.args, bound.kwargs
     return function(*args, **kwargs)
 

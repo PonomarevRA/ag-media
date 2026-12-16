@@ -1,3 +1,4 @@
+import {createHeaderLanguageSwitcher} from "./vendor/header-language-switcher.js";
 import english from "./messages-en.js";
 
 const STORAGE_KEY = "voice-studio:interface-language";
@@ -47,6 +48,8 @@ export function uiText(message, ...values) {
 /** Translate studio diagnostics and preserve the original when it has no catalog entry. */
 export function apiText(message) {
   if (!message || uiLocale !== "en") return message;
+  const unavailable = /^Локальная модель (.+) недоступна\.$/.exec(message);
+  if (unavailable) return textFor(uiLocale, "Локальная модель {0} недоступна.", unavailable[1]);
   const speechServer = /^Локальный сервер синтеза вернул HTTP (\d{3})\.$/.exec(message);
   if (speechServer) return textFor(uiLocale, "Локальный сервер синтеза вернул HTTP {0}.", speechServer[1]);
   const count = /^Размечено говорящих: (\d+) из (\d+)\. Проверь метки\.$/.exec(message);
@@ -84,14 +87,25 @@ export function installInterfaceLocale(document, hasUnsavedWork = () => false) {
   const select = document.getElementById("interface-language");
   select.value = uiLocale;
   try { window.localStorage.setItem(STORAGE_KEY, uiLocale); } catch {}
-  select.addEventListener("change", () => {
-    const locale = select.value === "en" ? "en" : "ru";
+  const header = createHeaderLanguageSwitcher({value: uiLocale, languages: ["ru", "en"], onChange: change});
+  document.getElementById("header-language").append(header.element);
+  select.addEventListener("change", () => change(select.value));
+
+  /** Both selectors share one route and one guard for uncommitted work. */
+  function change(locale) {
+    if (select.disabled || locale === uiLocale) {
+      header.setValue(uiLocale);
+      select.value = uiLocale;
+      return;
+    }
     if (hasUnsavedWork() && !window.confirm(uiText("Смена языка перезагрузит страницу. Несохранённая работа будет потеряна. Продолжить?"))) {
       select.value = uiLocale;
+      header.setValue(uiLocale);
       return;
     }
     const url = new URL(window.location.href);
     url.searchParams.set("ui", locale);
     window.location.replace(url.href);
-  });
+  }
+  return header;
 }

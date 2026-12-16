@@ -516,7 +516,8 @@ def run(args, *, include_identity=False, clothing_worker=None, pending=None, sta
     if startup is not None:
         startup.begin(args)
     if args.prepare and pending is not None:
-        if len(pending) >= 2 or args.prepare in pending:
+        masks = os.environ.get("AG_MEDIA_SCENE_MASKS") == "1"
+        if len(pending) >= (3 if masks else 2) or args.prepare in pending:
             raise ValueError("Too many staged windows")
         storage = TemporaryFile()
         try:
@@ -524,7 +525,14 @@ def run(args, *, include_identity=False, clothing_worker=None, pending=None, sta
         except BaseException:
             storage.close()
             raise
-        return {"prepared":args.prepare}
+        report = {"prepared": args.prepare}
+        if masks:
+            # The scene consumes only rectangles and cut times, never identities or scores.
+            scan = pending[args.prepare][2]
+            labels = {i: i for i in range(1, len(scan.tracks) + 1)}
+            report["timeline"] = pack_timeline(scan.tracks, {}, labels, len(scan.frames), scan.width, scan.height)
+            report["editorTimeline"] = {"shots": [{"startMs": shot["startMs"]} for shot in scan.shots]}
+        return report
     if args.consume and pending is not None:
         storage, signatures, scan = pending.pop(args.consume)
     else:
@@ -559,10 +567,15 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     if sample_rate != 16000 or samples.ndim != 1 or samples.dtype != np.int16:
         raise ValueError('Audio must be 16 kHz mono 16-bit PCM WAV')
     from voice_studio.workers import asd_compute
+    from voice_studio.workers.asd_routing import WindowRoute
 
     weights = model_resource('vision.active-speaker', 'builtin.light-asd', args.weights)
     network, classifier = load_model(weights)
-    scorer = asd_compute.select(network, classifier, weights)
+    route = WindowRoute(asd_compute, network, classifier, weights)
+    batch = None
+    if os.getenv("AG_MEDIA_ASD_BATCH") == "1" and not is_replacement("vision.active-speaker", "builtin.light-asd"):
+        from voice_studio.workers import asd_batch
+        batch = asd_batch.select(asd_compute, weights)
     activity = {}
     threshold = getattr(args, "activity_change_threshold", None)
     remaining = MAX_RECHECKS if threshold or (color and color.mouth) else 0
@@ -573,11 +586,14 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     feature_time = score_time = 0.0
     model_calls = scored_frames = 0
 
-    def infer(video, audio):
+    def infer(video, audio, ranges=()):
         """Use the resident Light-ASD model for a baseline or clipped follow-up."""
         nonlocal score_time, model_calls, scored_frames
         before = perf_counter()
-        scores = asd_compute.attempt(scorer, video, audio)
+        scores = batch.attempt(video, audio, ranges) if batch is not None else None
+        # An uncertain result or a lost connection must not retry on the same GPU.
+        if scores is None and (batch is None or route.device is None):
+            scores = route.attempt(video, audio)
         if scores is None:
             scores = audio_visual_scores(network, classifier, video, audio, scratch=inputs,
                                          audio_worker=audio_worker)
@@ -592,7 +608,8 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     cores = stage_threads(host_threads())
     can_overlap = cores >= 14 and 2 * torch.get_num_threads() + 2 <= cores
     audio_scope = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-audio") if can_overlap else nullcontext()
-    with torch.inference_mode(), audio_scope as audio_worker:
+    batch_scope = closing(batch) if batch is not None else nullcontext()
+    with batch_scope, torch.inference_mode(), audio_scope as audio_worker:
         for number, track in enumerate(tracks, 1):
             if len(track) < 12:
                 continue
@@ -610,7 +627,11 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
             feature_time += perf_counter() - before
             if len(video) < 2:
                 continue
-            scores = infer(video, audio)
+            ranges = ()
+            if batch is not None:
+                ranges = [(ceil_frame(span["start_ms"]) - first_frame,
+                           ceil_frame(span["end_ms"]) - first_frame) for span in overlapping]
+            scores = infer(video, audio, ranges)
             activity[number] = scores
             color_changes = [stamp - first_frame for stamp in color.mouth.get(number, ())] if color else ()
             for span in overlapping:
@@ -779,6 +800,19 @@ def parse_arguments(arguments=None):
     parser.add_argument("--consume")
     return parser.parse_args(arguments)
 
+def handle_window(arguments, pending, clothing, startup):
+    """Accept one import hint or a normal media request on the same private worker."""
+    if (isinstance(arguments, list) and len(arguments) == 2 and arguments[0] == "--warm-imports"
+            and os.getenv("AG_MEDIA_SCENE_MASKS") == "1"):
+        from types import SimpleNamespace
+        # One import task per worker. Only an opted-in external service may
+        # load its checkpoint before the first audio-bearing window.
+        startup.begin(SimpleNamespace(prepare=True, consume=None, weights=Path(arguments[1])))
+        return {"ready": True}
+    return run(parse_arguments(arguments), include_identity=True, clothing_worker=clothing,
+               pending=pending, startup=startup)
+
+
 def serve_windows():
     """Accept one internal request at a time and keep model weights between windows."""
     from contextlib import redirect_stdout
@@ -790,8 +824,7 @@ def serve_windows():
         for line in sys.stdin:
             try:
                 with redirect_stdout(sys.stderr):
-                    result = run(parse_arguments(json.loads(line)), include_identity=True, clothing_worker=clothing,
-                                 pending=pending, startup=startup)
+                    result = handle_window(json.loads(line), pending, clothing, startup)
                 reply = json.dumps({"result": result}, separators=(",", ":"), allow_nan=False)
             except (Exception, SystemExit):
                 reply = '{"error":"window-failed"}'

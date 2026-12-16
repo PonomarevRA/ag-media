@@ -41,6 +41,7 @@ GROUPS = {
     "dub-background": ModelGroup(DUB_BACKGROUND, "dub-background"),
     "qwen": ModelGroup(runtime="mlx", voice=True),
     "chatterbox": ModelGroup(runtime="mlx", voice=True),
+    "omnivoice": ModelGroup(runtime="mlx", voice=True),
 }
 
 
@@ -117,7 +118,7 @@ def install_group(key, group, progress):
         env.update(HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HF_HUB_DISABLE_TELEMETRY="1")
         env.pop("HF_TOKEN", None)
         subprocess.run(worker_command(sys.executable, "voice_studio.synthesis.setup_commercial_voices", key),
-                       env=env, check=True, timeout=1800)
+                       env=env, check=True, timeout=3600 if key == "omnivoice" else 1800)
         if key == "qwen":
             install_initial_background(progress)
     else:

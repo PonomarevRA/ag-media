@@ -63,13 +63,15 @@ Neither capture mode requires the virtual mixer or a change to the Mac's audio d
 video it keeps the floating recorder and its captions out of both the movie
 and live OCR. Other Studio windows stay in the picture. With direct display
 access, ScreenCaptureKit excludes the recorder while it stays visible locally.
-With picker-only access, Studio keeps the selected stream, locks the visible
-panel in place and blacks out its rectangle before writing frames or running OCR.
-If Studio cannot locate the selected display it stops before recording.
+If macOS cannot exclude the window, Studio keeps the selected stream and hides
+the recording panel before capture starts. The content underneath remains
+visible in the movie and OCR. To finish, use the stop button in the main
+Studio toolbar, **View → Остановить запись экрана** (⌥⌘. in Studio), or the
+system sharing control. The panel returns when recording ends.
 Turn the checkbox off before recording to include the recorder.
 Single-window, application and audio-only captures retain their original scope.
 
-Compact mode hides the title and transport during recording. The last three
+When the panel remains visible, compact mode hides the title and transport during recording. The last three
 utterances show speaker labels when available. The transparency slider and
 red stop icon stay at the bottom. Select **Остановить** or the icon to finish.
 

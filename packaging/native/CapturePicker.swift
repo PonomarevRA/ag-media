@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import ScreenCaptureKit
 
 /// Resolve the two independent audio controls before asking macOS to share anything.
@@ -25,13 +25,13 @@ enum CaptureRoute {
 /// Protect only full-display video. Never turn a window or application grant into a display grant.
 @available(macOS 15, *)
 enum CapturePanelPolicy: Equatable {
-    case unchanged, excludeWindow, maskPanel
+    case unchanged, excludeWindow, hidePanel
 
     /// A one-time picker grant must retain its original filter when direct access is unavailable.
     static func forPicker(enabled: Bool, video: Bool, style: SCShareableContentStyle,
                           directAccess: Bool, displays: Int) -> Self {
         guard enabled, video, style == .display else { return .unchanged }
-        return directAccess && displays == 1 ? .excludeWindow : .maskPanel
+        return directAccess && displays == 1 ? .excludeWindow : .hidePanel
     }
 
     /// Build a window-specific exclusion, leaving all other Studio windows visible.
@@ -39,6 +39,34 @@ enum CapturePanelPolicy: Equatable {
         guard panelID > 0, let id = CGWindowID(exactly: panelID),
               let panel = windows.first(where: { $0.windowID == id }) else { return nil }
         return SCContentFilter(display: display, excludingWindows: [panel])
+    }
+}
+
+/// Hide the recorder itself when the picker grant cannot exclude a specific window.
+/// The stream and OCR then receive the original, unobscured display pixels.
+@available(macOS 15, *)
+@MainActor
+final class CapturePanelVisibility {
+    private(set) var hidden = false
+    private var wasVisible = false
+
+    /// Remove the panel without closing it or animating it over the first video frames.
+    func hide(_ panel: NSWindow) {
+        guard !hidden else { return }
+        hidden = true
+        wasVisible = panel.isVisible
+        let animation = panel.animationBehavior
+        panel.animationBehavior = .none
+        panel.orderOut(nil)
+        panel.animationBehavior = animation
+    }
+
+    /// Both startup recovery and normal finalization can reach this path.
+    func restore(_ panel: NSWindow, shuttingDown: Bool) {
+        guard hidden else { return }
+        hidden = false
+        guard wasVisible, !shuttingDown else { return }
+        panel.orderFront(nil)
     }
 }
 

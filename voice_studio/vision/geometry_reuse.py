@@ -22,6 +22,7 @@ class UploadFrames:
     scope: ExitStack
     shared: Path | None = None
     signature: tuple | None = None
+    shared_size: tuple | None = None
     stamps: tuple | None = None
     inputs: tuple | None = None
     clock: tuple | None = None
@@ -67,7 +68,7 @@ def frame_directory(source, work):
     return Path(directory)
 
 
-def remember_shared(source, target, points):
+def remember_shared(source, target, points, *, size=None):
     """Use only a validated CFR store whose millisecond clock is unambiguous."""
     state = _UPLOAD.get()
     if state is None or Path(source).resolve() != state.source:
@@ -82,6 +83,7 @@ def remember_shared(source, target, points):
         stamps.append(round(millis))
     state.shared = target.resolve()
     state.signature = identity(target)
+    state.shared_size = size
     state.stamps = tuple(stamps)
 
 
@@ -116,3 +118,11 @@ def geometry_input(source, formats):
     if state.inputs == tuple(scene_source_inputs(path, formats)):
         return path, state.clock
     return source, None
+
+
+def verified_frame_store(inputs, size):
+    """Allow a headerless transport only for the verified whole-clip raw CFR source."""
+    state = _UPLOAD.get()
+    return (state is not None and state.shared is not None and state.inputs == tuple(inputs)
+            and state.shared_size == tuple(size) and state.signature is not None
+            and identity(state.shared) == state.signature)

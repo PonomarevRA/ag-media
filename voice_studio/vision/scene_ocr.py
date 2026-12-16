@@ -182,13 +182,24 @@ def stream_crops(sessions, binary, paths, deadline):
 def vision_batches(binary, jobs, workers, *, timeout=40):
     """Run up to two native batches while preserving crop order and fallback alignment."""
     from voice_studio import inference_pilot
-    from voice_studio.vision.ocr_session import ACTIVE
+    from voice_studio.vision.ocr_session import ACTIVE, Sessions
 
     paths = [str(job[1]) for job in jobs]
     scope = current_scope()
     sessions = ACTIVE.get()
     if sessions and Path(binary) != inference_pilot.ROOT / "bin/scene-ocr":
         sessions = None
+
+    prefix_rows = []
+    if isinstance(sessions, Sessions) and sessions.remote is not None and paths:
+        deadline = monotonic() + timeout
+        if scope is not None:
+            scope.engine_started()
+        prefix_rows = sessions.remote.prefix(binary, paths, workers, deadline)
+        paths = paths[len(prefix_rows):]
+        if not paths:
+            return prefix_rows
+        timeout = max(0, deadline - monotonic())
 
     def read(items):
         """Preserve alignment and allow a failed batch to fall back independently."""
@@ -223,11 +234,11 @@ def vision_batches(binary, jobs, workers, *, timeout=40):
         return [None] * len(items)
 
     if workers == 1 or len(paths) < 12:
-        return read(paths)
+        return prefix_rows + read(paths)
     middle = len(paths) // 2
     with ThreadPoolExecutor(max_workers=2) as pool:
         first, second = pool.map(read, (paths[:middle], paths[middle:]))
-    return first + second
+    return prefix_rows + first + second
 
 
 def native_batch_complete(rows):
@@ -380,10 +391,17 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
         """Use the existing engine settings on either original or corrected inputs."""
         return read_batches(selected, page_mode=page_mode, compile_vision=compile_vision, backend=backend, **options)
 
-    def corrected(selected):
+    def retry_batch(selected):
         """Give the optional pass a shorter engine deadline than the primary read."""
         return read_batches(selected, page_mode=page_mode, compile_vision=False, backend=backend, adaptive_retry=True,
                             **options)
+
+    def corrected(selected):
+        """Share only successful, byte-identical corrections across timestamps and crops."""
+        if scope is None or scope.corrected is None:
+            return retry_batch(selected)
+        key = (page_mode, backend, os.getenv("VOICE_SCENE_OCR"), tess_language, tess_min_score)
+        return scope.corrected.read_native(selected, retry_batch, key)
 
     use_adaptive = adaptive_inputs_enabled() and backend is None
 

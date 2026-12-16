@@ -42,7 +42,9 @@ def register_model_tools(mcp, studio):
 
         Reference is expected text. TTS uses source voice, referenceText transcript of that voice
         and reference as script. A fixed ASR scores generated or cleaned speech. Reports WER
-        and median time. For objects use comma-separated expected labels for count-aware F1
+        and median time. TTS also reports speakerCosine and speakerEncoder when available.
+        Higher cosine indicates closer embeddings. It does not affect the WER ranking.
+        For objects use comma-separated expected labels for count-aware F1
         or [] for no objects. For depth, reference is a matching grayscale PNG (white is near).
         For Russian ASR a candidate may specify capability="speech.asr.ru". Repeats 1–3.
         """

@@ -15,8 +15,8 @@ def can_start(budget, lanes):
             and budget.resident_mib >= max(4096, lanes * 2048))
 
 
-def warm_modules(stop):
-    """Import CPU dependencies only. Keep model thread limits and GPU setup on the main thread."""
+def warm_modules(stop, weights):
+    """Warm imports and optionally start a separate model owner during the face scan."""
     started = perf_counter()
     for module in ("torch", "scipy.io.wavfile", "scipy.ndimage", "voice_studio.vendor.speech_features.base",
                    "voice_studio.workers.asd_compute", "voice_studio.vendor.light_asd.Model",
@@ -25,6 +25,12 @@ def warm_modules(stop):
             return
         import_module(module)
     inference_pilot.event("asd_preload", elapsed_ms=round((perf_counter() - started) * 1000))
+    if (not stop.is_set() and os.getenv("AG_MEDIA_ASD_BATCH") == "1"
+            and os.getenv("AG_MEDIA_ASD_BATCH_PRELOAD") == "1"):
+        from voice_studio.mod_runtime import is_replacement
+        if not is_replacement("vision.active-speaker", "builtin.light-asd"):
+            from voice_studio.workers import asd_batch, asd_compute
+            asd_batch.preload(asd_compute, weights)
 
 
 class WorkerStartup:
@@ -48,7 +54,7 @@ class WorkerStartup:
             return
         try:
             self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asd-import")
-            self.future = self.pool.submit(warm_modules, self.stop)
+            self.future = self.pool.submit(warm_modules, self.stop, args.weights)
         except (RuntimeError, OSError, MemoryError) as error:
             inference_pilot.event("asd_preload_miss", reason=type(error).__name__)
 

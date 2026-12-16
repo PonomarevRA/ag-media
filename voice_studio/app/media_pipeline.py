@@ -29,7 +29,9 @@ def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit
     with_backtrack = backtrack and is_video
     from voice_studio.compute_schedule import schedule_upload
     eligible = with_geometry and metadata['durationMs'] <= MAX_CONTINUOUS_MS
-    with geometry_scope(source, eligible), schedule_upload(
+    from voice_studio.media_dispatch import dispatch_upload
+    active = is_video and metadata.get("hasAudio") and metadata["durationMs"] <= MAX_CONTINUOUS_MS
+    with dispatch_upload(active), geometry_scope(source, eligible), schedule_upload(
             source, metadata, eligible and settings.get("scene") and metadata.get("hasAudio"), geometry, rhythm):
         if metadata['durationMs'] <= MAX_MEDIA_SECONDS * 1000 and (
             not (with_geometry or with_backtrack) or metadata['hasAudio']

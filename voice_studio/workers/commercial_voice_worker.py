@@ -9,6 +9,9 @@ from voice_studio.synthesis.voice_controls import generation_options
 
 def render(model_name, job):
     """Load a pinned model and write mono PCM from the selected reference."""
+    if model_name == "omnivoice":
+        from voice_studio.synthesis.omnivoice import render as render_omnivoice
+        return render_omnivoice(job)
     controls = generation_options(model_name, job)
     import mlx.core as mx
     from mlx_audio.tts.utils import load_model

@@ -13,6 +13,8 @@
   <link rel="stylesheet" href="/editor-workspace.css">
   <link rel="stylesheet" href="/video-statistics.css">
   <link rel="stylesheet" href="/image-analysis.css">
+  <link rel="stylesheet" href="/vendor/header-language-switcher.css">
+  <link rel="stylesheet" href="/dub-chat.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -42,6 +44,7 @@
               aria-label="Открыть меню" aria-controls="mobile-navigation" aria-expanded="false"></button>
       <span id="studio-current-page"></span>
     </div>
+    <div class="studio-header-tools">
       <button id="mcp-open" class="mcp-open" type="button" aria-label="Инструменты MCP" title="Инструменты MCP"
               aria-haspopup="dialog" aria-controls="mcp-dialog">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
@@ -49,6 +52,8 @@
         </svg>
         <span>MCP</span>
       </button>
+      <span id="header-language" data-ag-width="content" data-ag-width-min-em="1"></span>
+    </div>
   </header>
   <dialog id="mobile-navigation" class="studio-drawer" aria-label="Страницы студии">
     <button id="nav-close" type="button" class="studio-icon" data-icon="close" data-hint aria-label="Закрыть меню"></button>
@@ -262,6 +267,7 @@
     <section class="panel media-transcript" id="media-panel" aria-labelledby="media-title" data-ag-width="fill" hidden>
       <header class="media-workspace-heading" data-ag-width="fill">
         <h2 id="media-title" class="studio-panel-title" tabindex="-1">Анализ видео, аудио и изображений</h2>
+        <button id="dub-jump" type="button" aria-controls="media-dub" hidden>К дубляжу</button>
       </header>
       <section id="media-preparation" class="media-preparation" aria-label="Подготовка материала" data-ag-width="fill">
         <div class="media-import-row" data-ag-width="fill">
@@ -652,8 +658,7 @@
         </section>
       </div>
       <details id="media-dub" class="capture-options media-dub" data-ag-width="fill" hidden>
-        <summary>Дубляж видео</summary>
-        <p>Введи реплики дубляжа. Студия разместит их по таймкодам и использует образцы голосов участников из видео.</p>
+        <summary>Дубляж и переозвучка</summary>
         <p class="muted">Используй голоса с разрешения участников и проверь права на запись и синтез перед публикацией.</p>
         <div class="actions media-dub-options">
           <label class="select-field">Язык дубляжа
@@ -669,33 +674,45 @@
               <option value="whisper">Whisper · перевод на английский</option>
             </select>
           </label>
-          <label class="inline-check">
-            <input id="media-dub-pronunciation" type="checkbox" aria-describedby="media-dub-pronunciation-help">
-            Уменьшить акцент
-          </label>
-          <label class="inline-check">
-            <input id="media-dub-expand-initialisms" type="checkbox">
-            Раскрывать технические сокращения
-          </label>
-          <label class="inline-check" id="media-dub-dictionary-field" hidden>
-            <input id="media-dub-dictionary" type="checkbox" autocomplete="off" aria-describedby="media-dub-dictionary-help">
-            Словарь языка дубляжа
-          </label>
-          <label class="inline-check">
-            <input id="media-dub-local-prosody" type="checkbox">
-            Перенос акцентов по словам
-          </label>
         </div>
-        <p id="media-dub-pronunciation-help" class="muted">Экспериментальный режим уменьшает влияние исходного произношения. Выбранные профили акцента сохраняют режим произношения образца.</p>
-        <p id="media-dub-dictionary-help" class="muted" hidden>Текст в поле «Как произнести» имеет приоритет над словарём.</p>
+        <details class="dub-options-extra">
+          <summary>Настройки произношения</summary>
+          <div class="actions media-dub-options">
+            <label class="inline-check">
+              <input id="media-dub-pronunciation" type="checkbox" aria-describedby="media-dub-pronunciation-help">
+              Уменьшить акцент
+            </label>
+            <label class="inline-check">
+              <input id="media-dub-expand-initialisms" type="checkbox">
+              Раскрывать технические сокращения
+            </label>
+            <label class="inline-check" id="media-dub-dictionary-field" hidden>
+              <input id="media-dub-dictionary" type="checkbox" autocomplete="off" aria-describedby="media-dub-dictionary-help">
+              Словарь языка дубляжа
+            </label>
+            <label class="inline-check">
+              <input id="media-dub-local-prosody" type="checkbox">
+              Перенос акцентов по словам
+            </label>
+          </div>
+          <p id="media-dub-pronunciation-help" class="muted">Экспериментальный режим уменьшает влияние исходного произношения. Выбранные профили акцента сохраняют режим произношения образца.</p>
+          <p id="media-dub-dictionary-help" class="muted" hidden>Текст в поле «Как произнести» имеет приоритет над словарём.</p>
+        </details>
         <p id="media-dub-translation-status" class="muted" aria-live="polite" hidden></p>
         <div id="media-dub-profiles" class="actions" aria-label="Голоса для дубляжа" data-ag-width="fill" hidden></div>
-        <ol id="media-dub-cues" class="media-dub-cues"></ol>
-        <div class="actions">
+        <div class="dub-tools" data-ag-width="fill">
           <button id="media-dub-translate" type="button">Заполнить перевод</button>
-          <button id="media-dub-submit" type="button">Собрать WAV и MP4</button>
+          <span id="dub-progress" class="muted"></span>
         </div>
         <p id="media-dub-status" class="muted" role="status"></p>
+        <div class="dub-dialogue" data-ag-width="fill">
+          <div class="dub-head" data-ag-width="fill"><strong id="dub-source-title"></strong><strong id="dub-target-title"></strong></div>
+          <ol id="media-dub-cues" class="media-dub-cues" aria-label="Диалог для дубляжа"></ol>
+        </div>
+        <div class="actions">
+          <button id="media-dub-submit" type="button">Собрать WAV и MP4</button>
+          <span class="muted" id="dub-audio-only" hidden>Для сборки WAV и MP4 открой видео. Прослушивание отдельных реплик доступно и для аудио.</span>
+        </div>
       </details>
       <details id="media-music" class="media-music" hidden>
         <summary>Фоновая музыка</summary>

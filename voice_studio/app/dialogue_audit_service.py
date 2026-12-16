@@ -144,7 +144,11 @@ def identify_source(path, check):
     path = path.resolve()
     before = signature(path)
     if before[2] > MAX_UPLOAD_BYTES:
-        raise ValueError('Размер исходника должен быть не больше 2 ГиБ.')
+        raise ValueError(
+            'Размер исходника должен быть не больше 2 ГиБ. Для проверки по звуку извлеки аудио '
+            'в пределах лимита, вызови media_transcribe с speakers=true и передай в dialogue_audit '
+            'этот же аудиофайл с его собственным analysisPath.'
+        )
     digest = file_hash(path, check)
     if signature(path) != before:
         raise ValueError('Исходник изменился во время чтения.')

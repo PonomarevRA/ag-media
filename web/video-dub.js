@@ -1,4 +1,5 @@
-import {apiText, uiText} from "./i18n.js";
+import {dubPlayer, pairMessages} from "./dub-chat.js";
+import {apiText, uiText, whisperLanguageName} from "./i18n.js";
 import {packMedia} from "./person-layer.js";
 import {effectiveSpeaker} from "./speaker-label.js";
 import {accentStyleLabel, voiceProfileLabel, voiceProfileSummary} from "./voice-catalog.js";
@@ -7,6 +8,12 @@ import {accentStyleLabel, voiceProfileLabel, voiceProfileSummary} from "./voice-
 export function mountVideoDub(find, request, dictionary) {
   const root = find("media-dub");
   const list = find("media-dub-cues");
+  const jump = find("dub-jump");
+  if (jump) jump.onclick = () => {
+    root.open = true;
+    root.querySelector("summary").focus({preventScroll: true});
+    root.scrollIntoView({block: "start"});
+  };
   const status = find("media-dub-status");
   const submit = find("media-dub-submit");
   const translate = find("media-dub-translate");
@@ -21,6 +28,8 @@ export function mountVideoDub(find, request, dictionary) {
   const useDictionary = find("media-dub-dictionary");
   const localProsody = find("media-dub-local-prosody");
   const profilePanel = find("media-dub-profiles");
+  const player = dubPlayer(find("media-preview"));
+  let preview;
   let source;
   let language;
   let target = dubLanguage.value;
@@ -39,6 +48,7 @@ export function mountVideoDub(find, request, dictionary) {
 
   /** A file, language or dictionary change requires a fresh dubbing opt-in. */
   function resetDictionary() {
+    if (useDictionary.checked) invalidateTakes();
     savedRules = dictionary?.savedFor(target) || [];
     useDictionary.checked = false;
     find("media-dub-dictionary-field").hidden = !savedRules.length;
@@ -55,6 +65,7 @@ export function mountVideoDub(find, request, dictionary) {
     const unavailableProfile = [...profileSelects.values()].some(select => select.selectedOptions[0]?.disabled);
     submit.disabled = !source || !rows.length || active === source || profileLoading || profileLoadFailed || unavailableProfile;
     const working = Boolean(active && active === source);
+    for (const row of rows) row.create.disabled = submit.disabled;
     const crossLanguage = Boolean(source && language !== target);
     translate.hidden = !crossLanguage || method.value === "manual";
     translate.disabled = working || !rows.length || (method.value === "model" && translationInfo?.status !== "ready");
@@ -116,7 +127,8 @@ export function mountVideoDub(find, request, dictionary) {
       for (const profile of profiles) {
         const accent = accentStyleLabel(profile.accentStyle);
         const label = accent ? `${voiceProfileLabel(profile)} · ${accent}` : voiceProfileLabel(profile);
-        select.add(new Option(label, String(profile.version)));
+        const count = target === "ru" && profile.verifiedRussianTakes;
+        select.add(new Option(count ? `${label} · RU × ${count}` : label, String(profile.version)));
       }
       const previous = drafts.get(speaker);
       if (previous && !versions.has(previous)) {
@@ -136,6 +148,7 @@ export function mountVideoDub(find, request, dictionary) {
       };
       select.onchange = () => {
         drafts.set(speaker, select.value);
+        for (const row of rows) if (row.cue.speaker === speaker) invalidate(row);
         updateEvidence();
         syncButton();
       };
@@ -181,13 +194,18 @@ export function mountVideoDub(find, request, dictionary) {
     syncButton();
   };
   root.ontoggle = () => {
-    if (!root.open) return;
+    if (!root.open) {
+      player.stop();
+      return;
+    }
     void loadProfiles();
     void loadTranslator();
   };
 
   /** Keep each language draft when switching dubbing language. */
   dubLanguage.onchange = () => {
+    player.stop();
+    invalidateTakes();
     for (const {cue, input, drafts, speaking, spokenDrafts, pitchDrafts} of rows) {
       drafts[target] = input.value;
       input.value = drafts[dubLanguage.value] ?? (dubLanguage.value === language ? cue.sourceText : "");
@@ -198,6 +216,7 @@ export function mountVideoDub(find, request, dictionary) {
       speaking.updateSummary();
     }
     target = dubLanguage.value;
+    updateHeadings();
     resetDictionary();
     setPronunciationDefault();
     status.textContent = "";
@@ -207,6 +226,98 @@ export function mountVideoDub(find, request, dictionary) {
   };
 
   reduceAccent.onchange = () => pronunciationDrafts.set(target, reduceAccent.checked);
+  for (const control of [reduceAccent, expandInitialisms, useDictionary]) {
+    control.addEventListener("change", invalidateTakes);
+  }
+
+  /** Show direction even with a same-language revoice. Never change the UI locale here. */
+  function updateHeadings() {
+    if (!rows.length) return;
+    find("dub-source-title").textContent = uiText("Оригинал") + " · " + whisperLanguageName(language);
+    const title = language === target ? uiText("Переозвучка") : uiText("Перевод");
+    find("dub-target-title").textContent = title + " · " + whisperLanguageName(target);
+    for (const row of rows) row.input.lang = target;
+    progress();
+  }
+
+  /** Count actual filled translations, including partially completed manual batches. */
+  function progress() {
+    const count = rows.filter(row => row.input.value.trim()).length;
+    find("dub-progress").textContent = uiText`Заполнено · ${count} из ${rows.length}`;
+  }
+
+  /** Keep a pending response from overwriting a newer edit, even if text changes back. */
+  function invalidate(row) {
+    if (preview?.row === row) preview.stale = true;
+    player.discard(row);
+  }
+
+  /** Shared pronunciation settings affect every preview, regardless of speaker. */
+  function invalidateTakes() {
+    for (const row of rows) invalidate(row);
+  }
+
+  /** Use the export schema so pitch, tempo and explicit pronunciation match the final track. */
+  function editedCue({cue, input, pace, speaking}) {
+    const textKey = target === "en" ? "englishText" : "targetText";
+    return {...cue, [textKey]: input.value.trim(), tempo: pace.value ? pace.valueAsNumber : undefined,
+      spokenText: speaking.input.value.trim() || undefined,
+      pitchSemitones: speaking.pitch.value ? speaking.pitch.valueAsNumber : undefined};
+  }
+
+  /** Short lines can borrow only a clean prompt from the same identified speaker. */
+  function previewPayload(row) {
+    const cue = editedCue(row);
+    const profile = profileSelects.get(cue.speaker)?.value;
+    const suitable = c => !c.overlap && c.endMs - c.startMs >= 800 && c.endMs - c.startMs <= 16000;
+    let referenceCue;
+    if (!profile && cue.speaker && !suitable(cue)) {
+      referenceCue = rows.find(other => other.cue.speaker === cue.speaker && suitable(other.cue))?.cue;
+    }
+    return packMedia(source, {
+      sourceLanguage: language, dubLanguage: target, cues: [cue], referenceCue,
+      speakerProfiles: profile ? {[cue.speaker]: Number(profile)} : {},
+      pronunciationMode: reduceAccent.checked ? "neutral" : "source",
+      pronunciation: useDictionary.checked && savedRules.length ? savedRules : undefined,
+      expandInitialisms: expandInitialisms.checked,
+    });
+  }
+
+  /** Generate on explicit request only. A changed source, text or voice invalidates the take. */
+  async function generate(row) {
+    if (row.create.disabled || !rows.includes(row)) return;
+    if (!row.input.value.trim()) {
+      row.feedback.textContent = uiText("Сначала впишите текст дубляжа.");
+      row.input.focus();
+      return;
+    }
+    const invalid = [row.pace, row.speaking.pitch].find(field => !field.checkValidity());
+    if (invalid) {
+      row.speaking.details.open = true;
+      invalid.reportValidity();
+      return;
+    }
+    const task = {row, controller: new AbortController()};
+    preview = task;
+    active = source;
+    syncButton();
+    row.feedback.textContent = uiText("Создаём дубль…");
+    try {
+      const wav = await request("video-dub-preview", previewPayload(row), {signal: task.controller.signal});
+      if (preview !== task || task.stale) return;
+      if (!wav.size || wav.type !== "audio/wav") throw new Error(uiText("Не удалось воспроизвести звук."));
+      player.store(row, wav);
+    } catch (error) {
+      if (preview === task && !task.stale) row.feedback.textContent = error.message;
+    } finally {
+      if (preview === task) {
+        preview = undefined;
+        active = undefined;
+        syncButton();
+        if (task.stale) row.feedback.textContent = uiText("Текст изменён. Создайте дубль заново.");
+      }
+    }
+  }
 
   /** Apply the ordered translation batch only to the exact still-empty text fields. */
   async function fillTranslation(file, outputLanguage, selectedMethod) {
@@ -225,6 +336,7 @@ export function mountVideoDub(find, request, dictionary) {
     for (const [index, {input}] of needed.entries()) {
       if (!input.value.trim()) input.value = result.translations[index] ?? "";
     }
+    progress();
     return true;
   }
 
@@ -283,11 +395,7 @@ export function mountVideoDub(find, request, dictionary) {
         if (!await fillTranslation(file, outputLanguage, selectedMethod)) return;
       }
       const textKey = outputLanguage === "en" ? "englishText" : "targetText";
-      const cues = rows.map(({cue, input, pace, speaking}) => ({
-        ...cue, [textKey]: input.value.trim(), tempo: pace.value ? pace.valueAsNumber : undefined,
-        spokenText: speaking.input.value.trim() || undefined,
-        pitchSemitones: speaking.pitch.value ? speaking.pitch.valueAsNumber : undefined,
-      }));
+      const cues = rows.map(editedCue);
       const missing = cues.findIndex(cue => !cue[textKey]);
       if (missing >= 0) {
         status.textContent = uiText("Заполни текст дубляжа для каждой реплики.");
@@ -313,11 +421,19 @@ export function mountVideoDub(find, request, dictionary) {
     }
   };
 
-  return {setData(file, data) {
+  return {setData(file, data, video = true) {
+    if (preview) {
+      preview.controller.abort();
+      preview = undefined;
+      active = undefined;
+    }
+    player.reset(file);
+    submit.hidden = !video;
+    find("dub-audio-only").hidden = video;
     const previous = new Map();
     if (source === file) {
       for (const {cue, input, pace, drafts, speaking, spokenDrafts, pitchDrafts} of rows) {
-        previous.set(cue.startMs, {drafts: {...drafts, [target]: input.value}, tempo: pace.value,
+        previous.set(cue.startMs + "/" + cue.endMs + "/" + cue.speaker, {drafts: {...drafts, [target]: input.value}, tempo: pace.value,
           sourceText: cue.sourceText, spokenDrafts: {...spokenDrafts, [target]: speaking.input.value},
           pitchDrafts: {...pitchDrafts, [target]: speaking.pitch.value},
           speakingOpen: speaking.details.open});
@@ -333,26 +449,26 @@ export function mountVideoDub(find, request, dictionary) {
     source = file;
     language = data?.language;
     setPronunciationDefault();
-    const canDub = file && data?.segments?.length && ["ru", "en", "zh"].includes(language);
+    const canDub = file && data?.segments?.length && ["ru", "en", "zh", "ja"].includes(language);
     root.hidden = !canDub;
+    if (jump) jump.hidden = !canDub;
     list.replaceChildren();
     rows = [];
     for (const segment of canDub ? data.segments : []) {
       const {startMs, endMs, text} = segment;
       const speaker = effectiveSpeaker(segment);
       const row = document.createElement("li");
-      const sourceLine = document.createElement("p");
-      const seconds = (startMs / 1000).toFixed(2);
       const name = speaker ? uiText`Спикер ${speaker}` : uiText("Спикер не определён");
-      sourceLine.textContent = `${seconds} · ${name} · ${text}`;
+      const alias = data.speakerNames?.[speaker];
+      const displayName = typeof alias === "string" && alias.trim() ? alias : name;
       const label = document.createElement("label");
       label.className = "select-field";
-      label.textContent = uiText("Текст дубляжа");
+      label.classList.add("dub-edit");
       const input = document.createElement("textarea");
       input.rows = 2;
       input.maxLength = 1000;
       input.setAttribute("aria-label", uiText`Текст дубляжа реплики ${rows.length + 1}`);
-      const saved = previous.get(startMs);
+      const saved = previous.get(startMs + "/" + endMs + "/" + speaker);
       const drafts = saved?.drafts ?? {};
       input.value = drafts[target] ?? (language === target ? text : "");
       label.append(input);
@@ -372,11 +488,19 @@ export function mountVideoDub(find, request, dictionary) {
       pace.setAttribute("aria-label", uiText`Темп реплики ${rows.length + 1} (×, пустое поле — авто)`);
       pace.value = saved?.tempo ?? "";
       paceLabel.append(pace);
-      row.append(sourceLine, label, speaking.details, paceLabel);
+      const voiceProfileId = speaker === segment.profileSpeakerNumber ? segment.voiceProfileId : undefined;
+      const view = {item: row, label, paceLabel, cue: {startMs, endMs, speaker, voiceProfileId, sourceText: text, overlap: Boolean(segment.overlap)},
+        input, pace, drafts, speaking, spokenDrafts, pitchDrafts};
+      rows.push(view);
+      pairMessages(view, displayName, rows.length, player, generate);
+      row.querySelector(".dub-text").lang = language;
+      row.addEventListener("input", event => {
+        invalidate(view);
+        if (event.target === input) progress();
+      });
       list.append(row);
-      rows.push({cue: {startMs, endMs, speaker, sourceText: text, overlap: Boolean(segment.overlap)},
-        input, pace, drafts, speaking, spokenDrafts, pitchDrafts});
     }
+    updateHeadings();
     syncButton();
     void loadProfiles();
     void loadTranslator();

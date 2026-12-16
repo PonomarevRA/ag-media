@@ -3,6 +3,11 @@ import {mountPlayer} from "./player.js";
 
 const tracks = [["original", "Оригинал · речь"], ["a", "A"], ["b", "B"], ["c", "C"]];
 const versionNames = {
+  qwen17: "Qwen3-TTS 1.7B",
+  omnivoice16: "OmniVoice · 16 шагов",
+  "omnivoice16-natural": "OmniVoice · 16 шагов · больше времени на произношение",
+  "omnivoice16-localized": "OmniVoice · 16 шагов · русская опора для коротких фраз",
+  "omnivoice16-stress": "OmniVoice · 16 шагов · ударения и паузы",
   baseline: "Текущий синтез",
   timing: "Выравнивание пауз и темпа",
   grain: "Локальная коррекция хрипоты",

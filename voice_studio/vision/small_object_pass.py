@@ -5,6 +5,7 @@ from time import perf_counter
 
 import cv2
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.object_appearance import ObjectAppearance
 from voice_studio.vision.scene_objects import STRONG_SCORE, containing_fraction, iou, object_sectors, unique_proposals
 from voice_studio.vision.scene_sampling import SMALL_OBJECT_DETAIL
@@ -99,7 +100,7 @@ class SmallObjectPass:
                 detector.clear_view_cache()
                 active_shot = shot
             try:
-                image = cv2.imread(str(path))
+                image = read_frame(path, cv2)
                 if image is None:
                     status = "partial"
                     continue

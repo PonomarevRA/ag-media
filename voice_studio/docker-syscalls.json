@@ -1,0 +1,29 @@
+{
+  "defaultAction": "SCMP_ACT_ERRNO",
+  "defaultErrnoRet": 1,
+  "syscalls": [
+    {
+      "names": [
+        "access","arch_prctl","brk","capget","capset","chdir","clock_gettime",
+        "clock_nanosleep","clone","close","close_range","dup","dup2","dup3","execve",
+        "exit","exit_group","faccessat","faccessat2","fchdir","fchmod","fchmodat",
+        "fcntl","fdatasync","fork","fstat","fstatfs","fsync","ftruncate","futex",
+        "getcwd","getdents64","getegid","geteuid","getgid","getgroups","getpid",
+        "getpgid","getpgrp","getppid","getrandom","getrlimit","getrusage","gettid","gettimeofday",
+        "getuid","ioctl","kill","linkat","lseek","lstat","madvise","mkdir","mkdirat","mmap",
+        "mprotect","mremap","munmap","nanosleep","newfstatat","open","openat",
+        "pipe","pipe2","poll","ppoll","prctl","pread64","prlimit64","pselect6","pwrite64",
+        "read","readlink","readlinkat","readv","rename","renameat","renameat2",
+        "restart_syscall","rseq","rt_sigaction","rt_sigprocmask","rt_sigreturn",
+        "rt_sigsuspend","sched_getaffinity","sched_yield","select","set_robust_list",
+        "set_tid_address","setgroups","setpgid","setrlimit","sigaltstack","stat","statfs",
+        "statx","sysinfo","tgkill","times","umask","uname","unlink","unlinkat","vfork",
+        "wait4","waitid","write","writev","epoll_create1","epoll_ctl","epoll_wait","epoll_pwait",
+        "unshare","mount","mount_setattr","pivot_root","umount2","sethostname","pidfd_open",
+        "pidfd_send_signal","seccomp","socket","socketpair","connect","getpeername","getsockname"
+      ],
+      "action": "SCMP_ACT_ALLOW"
+    },
+    {"names":["clone3"],"action":"SCMP_ACT_ERRNO","errnoRet":38}
+  ]
+}

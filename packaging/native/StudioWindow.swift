@@ -28,6 +28,7 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
     private let data: URL
     private let captureToken: String
     private var capturePanel: NSWindowController?
+    private var showsCaptureStop = false
     private var mixerPanel: VirtualMixerPanel?
     private var preferences: WindowPreferences
     private var backgroundActivity: NSObjectProtocol?
@@ -118,9 +119,33 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
         if capturePanel == nil { capturePanel = ScreenCapturePanel(origin: origin, data: data, token: captureToken) }
         guard let panel = capturePanel as? ScreenCapturePanel else { return }
         panel.openMixer = { [weak self] in self?.openVirtualMixer() }
-        panel.selectAudioOnly(onlyAudio)
-        panel.showWindow(nil)
-        panel.window?.makeKeyAndOrderFront(nil)
+        panel.showStopInToolbar = { [weak self] showStop in
+            guard let self, self.showsCaptureStop != showStop else { return }
+            self.showsCaptureStop = showStop
+            if let item = self.window.toolbar?.items.first(where: { $0.itemIdentifier == self.captureID }) {
+                self.configureRecorderItem(item, stop: showStop)
+            }
+        }
+        panel.present(onlyAudio: onlyAudio)
+    }
+
+    /// The hidden recorder still has a single-click stop target in Studio.
+    @available(macOS 15, *)
+    @MainActor @objc private func stopScreenCapture() {
+        (capturePanel as? ScreenCapturePanel)?.stopRecording()
+    }
+
+    /// Update the action and accessible label together so opening the panel never starts a recording.
+    private func configureRecorderItem(_ item: NSToolbarItem, stop: Bool) {
+        item.label = stop ? "Остановить запись экрана" : "Запись экрана"
+        item.toolTip = stop ? "Остановить запись экрана (⌥⌘.)" : "Открыть окно записи экрана"
+        item.image = NSImage(systemSymbolName: stop ? "stop.circle.fill" : "record.circle", accessibilityDescription: item.label)
+        item.target = self
+        if #available(macOS 15, *), stop {
+            item.action = #selector(stopScreenCapture)
+        } else {
+            item.action = #selector(openScreenCapture)
+        }
     }
 
     @MainActor func finishScreenCapture() async {
@@ -194,11 +219,7 @@ final class StudioWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNavig
             item.target = self
             item.action = #selector(toggleSidebar)
         } else if identifier == captureID {
-            item.label = "Запись экрана"
-            item.toolTip = "Открыть окно записи экрана"
-            item.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: item.label)
-            item.target = self
-            item.action = #selector(openScreenCapture)
+            configureRecorderItem(item, stop: showsCaptureStop)
         } else if identifier == browserID {
             item.label = "Open in Browser"
             item.toolTip = "Open this Studio in your browser"

@@ -151,7 +151,7 @@ def generate(model, job, demo):
     output = Path(job["output"])
     deadline = job.pop("deadline", None)
     if demo:
-        frequency = {"f5": 392, "fish": 494, "coqui": 587, "qwen": 440, "chatterbox": 523}[model]
+        frequency = {"f5": 392, "fish": 494, "coqui": 587, "qwen": 440, "chatterbox": 523, "omnivoice": 659}[model]
         ffmpeg(["-f", "lavfi", "-i", f"sine=frequency={frequency}:duration=1.5", str(output)],
                timeout=bounded_timeout(deadline, 90))
         return

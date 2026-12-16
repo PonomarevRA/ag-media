@@ -183,6 +183,15 @@
       "sha256InExistingRecord": null
     },
     {
+      "resource": "OmniVoice BF16 MLX / Higgs Audio 2 tokenizer",
+      "status": "artifact-not-bundled",
+      "officialSource": "https://huggingface.co/mlx-community/OmniVoice-bfloat16/tree/6119f7072580cc30c3cbdf496269216b03ad9742",
+      "bundled": false,
+      "exactRedistributionVerifiedByThisExport": false,
+      "revisionInExistingRecord": "6119f7072580cc30c3cbdf496269216b03ad9742",
+      "sha256InExistingRecord": null
+    },
+    {
       "resource": "Chatterbox Multilingual V3 MLX / S3TokenizerV2",
       "status": "tokenizer-provenance-review-in-existing-record",
       "officialSource": "https://huggingface.co/mlx-community/S3TokenizerV2",

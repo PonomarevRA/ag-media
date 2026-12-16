@@ -1,6 +1,4 @@
 import AppKit
-import CoreMedia
-import CoreVideo
 import ScreenCaptureKit
 
 /// Check routing, dimensions and late platform callbacks without sharing any content.
@@ -28,7 +26,7 @@ struct CapturePickerCheck {
         precondition(CaptureRoute.dimensions(points: .zero, scale: 2) == nil)
         precondition(CaptureRoute.dimensions(points: CGSize(width: 640, height: 480), scale: .nan) == nil)
         checkPanelPolicy()
-        checkMaskedFrame()
+        checkPanelVisibility()
         await checkCallbacks()
         print("Passed 8 capture routes, 5 canvas cases and picker cancellation/error handling")
     }
@@ -48,7 +46,7 @@ struct CapturePickerCheck {
                             } else if access && count == 1 {
                                 precondition(policy == .excludeWindow)
                             } else {
-                                precondition(policy == .maskPanel)
+                                precondition(policy == .hidePanel)
                             }
                         }
                     }
@@ -58,45 +56,41 @@ struct CapturePickerCheck {
         print("Passed 72 whole-display exclusion combinations")
     }
 
-    /// Verify top-left conversion on a secondary display, clipping, pixels and sample ownership.
+    /// Use a tiny nonactivating panel to check real AppKit ordering without recording the desktop.
     @available(macOS 15, *)
-    static func checkMaskedFrame() {
-        let display = CGRect(x: -200, y: 30, width: 200, height: 100)
-        let mask = CapturePanelMask(panel: CGRect(x: -160, y: 90, width: 40, height: 20), display: display)
-        precondition(mask.region(width: 400, height: 200) == CGRect(x: 60, y: 20, width: 120, height: 80))
-        let clipped = CapturePanelMask(panel: CGRect(x: -20, y: 20, width: 40, height: 35), display: display)
-        precondition(clipped.region(width: 200, height: 100) == CGRect(x: 170, y: 65, width: 30, height: 35))
-        var image: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 200, 100, kCVPixelFormatType_32BGRA, nil, &image)
-        let pixels = image!
-        CVPixelBufferLockBaseAddress(pixels, [])
-        memset(CVPixelBufferGetBaseAddress(pixels)!, 255, CVPixelBufferGetBytesPerRow(pixels) * 100)
-        CVPixelBufferUnlockBaseAddress(pixels, [])
-        var format: CMVideoFormatDescription?
-        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: pixels, formatDescriptionOut: &format)
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 15),
-                                        presentationTimeStamp: CMTime(value: 6, timescale: 15), decodeTimeStamp: .invalid)
-        var sample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pixels, formatDescription: format!,
-                                                sampleTiming: &timing, sampleBufferOut: &sample)
-        let original = sample!
-        let result = mask.redact(original)!
-        precondition(result.presentationTimeStamp == original.presentationTimeStamp && result.duration == original.duration)
-        for buffer in [pixels, result.imageBuffer!] {
-            CVPixelBufferLockBaseAddress(buffer, .readOnly)
-            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
-            let bytes = CVPixelBufferGetBaseAddress(buffer)!
-            for y in 0..<100 {
-                for x in 0..<200 {
-                    let offset = y * CVPixelBufferGetBytesPerRow(buffer) + x * 4
-                    let hidden = buffer !== pixels && (30..<90).contains(x) && (10..<50).contains(y)
-                    precondition(bytes.load(fromByteOffset: offset, as: UInt32.self) == (hidden ? 0xff000000 : 0xffffffff))
-                }
-            }
-        }
-        mask.invalidate()
-        precondition(mask.redact(original) == nil)
-        print("Passed picker redaction geometry, source integrity, pixels, timing and invalidation")
+    @MainActor static func checkPanelVisibility() {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect: NSRect(x: 40, y: 40, width: 32, height: 24),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        defer { panel.close() }
+
+        let visibility = CapturePanelVisibility()
+        panel.orderFront(nil)
+        let frame = panel.frame
+        precondition(panel.isVisible && !visibility.hidden)
+        visibility.hide(panel)
+        precondition(!panel.isVisible && visibility.hidden)
+        visibility.hide(panel)
+        precondition(!panel.isVisible && visibility.hidden)
+        visibility.restore(panel, shuttingDown: false)
+        precondition(panel.isVisible && !visibility.hidden && panel.frame == frame)
+
+        // A late cleanup must respect a window the user has since dismissed.
+        panel.orderOut(nil)
+        visibility.restore(panel, shuttingDown: false)
+        precondition(!panel.isVisible && !visibility.hidden)
+
+        panel.orderFront(nil)
+        visibility.hide(panel)
+        precondition(!panel.isVisible && visibility.hidden)
+        visibility.restore(panel, shuttingDown: true)
+        precondition(!panel.isVisible && !visibility.hidden && panel.frame == frame)
+        visibility.restore(panel, shuttingDown: false)
+        precondition(!panel.isVisible && !visibility.hidden)
+        print("Passed panel hiding, frame preservation, single restoration and shutdown")
     }
 
     /// The observer must deliver exactly one outcome, and none after explicit cancellation.

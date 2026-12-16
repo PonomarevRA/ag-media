@@ -5,6 +5,7 @@ from time import perf_counter
 
 import cv2
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.graphic_ui_details import (
     graphic_candidate, graphic_layout, graphic_ui_elements, measure_graphic_ui,
 )
@@ -44,7 +45,7 @@ def _choose_samples(samples, frame_paths, readings, counts=None):
         if counts is not None and path in counts:
             count = graphic_layout(counts[path], lines)
         else:
-            image = cv2.imread(str(path))
+            image = read_frame(path, cv2)
             count = graphic_candidate(image, lines) if image is not None else 0
         if not count:
             continue

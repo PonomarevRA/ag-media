@@ -2,6 +2,7 @@
 
 from voice_studio.mod_runtime import analysis_run, current_snapshot, execution_scope, is_replacement, submit_with_context
 from voice_studio.mods import ModError
+from voice_studio.media_dispatch import admit_group, graph_active
 
 from array import array
 from contextlib import ExitStack
@@ -14,13 +15,14 @@ import os
 from pathlib import Path
 from struct import unpack
 from threading import Lock
+from time import perf_counter
 import subprocess
 import sys
 import wave
 from voice_paths import temporary_directory
 from urllib.parse import urlsplit
 
-from voice_studio.core.analysis_cancel import AnalysisCancelled
+from voice_studio.core.analysis_cancel import AnalysisCancelled, check_cancelled
 from voice_studio.core.analysis_stages import ignore_progress, serialized_progress, stage
 from voice_studio.speech.asr_context_graph import VERSION, corrections
 from voice_studio.speech.asr_recovery import recover_clip
@@ -184,6 +186,7 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
             from voice_studio.model_manager import MANAGER
             overlap = MANAGER.plan().overlap
         decode = None
+        early_overlap = overlap
         if (os.getenv("AG_MEDIA_SHARED_DECODE") == "1" and not allow_empty
                 and scene and faces_requested and not selection.selective
                 and not is_replacement("vision.faces", "builtin.yunet")
@@ -193,33 +196,59 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                 and not is_replacement("vision.scene-batch", "builtin.scene-batch")
                 and not is_replacement("vision.person-batch", "builtin.person-batch")):
             from voice_studio.vision.shared_frames import shared_frames
-            if overlap:
+            early_overlap = overlap and admit_group("decode-speech", [([2, 512, 0], 2500), ([6, 1536, 0], 10000)])
+            if early_overlap:
                 pool = background.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="video-decode"))
                 decode = submit_with_context(pool, shared_frames, original, work, FORMATS)
             else:
                 source = shared_frames(original, work, FORMATS)
-        if (overlap and faces_requested and selection.runs("visual") and selection.runs("speech")
+        from voice_studio.runtime_policy import enabled as optimization_enabled
+        # Start only on a clean, admitted upload with the ordinary built-in scan.
+        overlap_scene = (early_overlap and scene and graph_active() and optimization_enabled("scene")
+                         and not selection.selective and selection.runs("speech")
+                         and not ({"speech", "visual", "scene"} & cache.manifest["layers"].keys())
+                         and "VOICE_SCENE_SCAN_DELAY" not in os.environ
+                         and scene_scan_delay(cache)
+                         and not is_replacement("vision.ocr", "builtin.apple-ocr")
+                         and not is_replacement("vision.objects", "builtin.nanodet")
+                         and admit_group("speech-scene", [([6, 3072, 0], 10000), ([6, 5120, 0], 16000)]))
+        if (early_overlap and faces_requested and selection.runs("visual") and selection.runs("speech")
                 and not ({"visual","speech"} & cache.manifest["layers"].keys())):
             from voice_studio.vision.early_activity import preload
             from voice_studio.vision.activity_startup import prime_fonts
 
             if scene and not selection.selective and not is_replacement("vision.active-speaker", "builtin.light-asd"):
                 background.enter_context(prime_fonts())
-            # A second ASR pass after detection or an empty GigaAM result competes with
-            # speculative face workers. Keep those routes on demand unless explicitly requested.
+            # Avoid competing with a second Russian ASR pass unless the admitted
+            # full scene needs masks or the operator explicitly requests preload.
             preload_override = os.getenv("AG_MEDIA_PRELOAD_FACES")
             concurrent_asr = language in ("ru", "auto") and russian_provider(current_snapshot())
-            if decode is None or preload_override == "1" or not concurrent_asr:
+            if overlap_scene and decode is not None:
+                background.enter_context(preload(source, FORMATS, people_count, decoded=decode, scene_masks=True))
+            elif decode is None or preload_override == "1" or not concurrent_asr:
                 background.enter_context(preload(source, FORMATS, people_count, decoded=decode))
-        delay, prepared_scan = schedule_scene_scan(cache, background, decode or source, scene, overlap)
-        result = cache.run("speech", {"language": language, "allowEmpty": allow_empty, "speakers": speakers, "speakerCount": speaker_count,
-                                      "quality": quality, "mergeSimilar": merge_similar, "clipLanguages": clip_languages},
+        delay, prepared_scan = schedule_scene_scan(cache, background, decode or source, scene, early_overlap)
+        scene_job = None
+        if overlap_scene:
+            from voice_studio.vision.scene_overlap import start_scene
+            scene_job = start_scene(background, decode or source, work, FORMATS, object_sampling, faces_requested,
+                                    prepared_scan, publish_mosaic is not None, publish is not None)
+        if scene_job:
+            scene_job.speech_start = perf_counter()
+        speech_settings = {"language": language, "allowEmpty": allow_empty, "speakers": speakers,
+                           "speakerCount": speaker_count, "quality": quality, "mergeSimilar": merge_similar,
+                           "clipLanguages": clip_languages}
+        if clip_languages and language in (None, "ru") and not allow_empty:
+            speech_settings["emptyRussianFallback"] = 1
+        result = cache.run("speech", speech_settings,
                            None, lambda: transcribe_wav(prepared_audio(), work, language, audio_start_ms, allow_empty,
                                 speakers=speakers, speaker_count=speaker_count, quality=quality,
                                 merge_similar=merge_similar, emit=emit, audio_layers=not allow_empty,
                                 audio_classifier=audio_classifier, clip_languages=clip_languages, publish=publish, defer_audio=True),
                            usable_speech,
                            publish=(lambda report: publish("base", report)) if publish else None, emit=emit, fallback=empty)
+        if scene_job:
+            scene_job.speech_end = perf_counter()
         if decode is not None:
             source = decode.result()
         if publish is not None and scene and selection.selective:
@@ -251,7 +280,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
         parallel_audio = (overlap and faces_requested and wav.is_file()
                           and selection.runs("audio") and selection.runs("visual")
                           and not is_replacement("vision.visual-batch", "builtin.visual-batch")
-                          and not is_replacement("audio.classification", "builtin.apple-sound"))
+                          and not is_replacement("audio.classification", "builtin.apple-sound")
+                          and admit_group("audio-visual", [([2, 512, 0], 700), ([6, 2048, 0], 8000)]))
         if parallel_audio:
             emit = serialized_progress(emit)
         elif not allow_empty:
@@ -277,6 +307,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                 try:
                     run_batch_stage(analyze_visual_track, source, prepared_audio(), audio_start_ms, visual_result,
                                     emit=visual_progress if delay else emit, publish=send, people_count=people_count)
+                    if scene_job:
+                        scene_job.confirm(source, visual_result.get("videoEvidence") or {})
                 finally:
                     if stop_scan_timer is not None:
                         stop_scan_timer()
@@ -313,7 +345,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                     publish("visual", {key: result[key] for key in fields if key in result})
         scene_data = run_batch_stage(analyze_detail_layers, source, work, result.get("videoEvidence"), body=body, gaze=gaze,
                                            scene=scene, object_sampling=object_sampling, emit=emit, publish=publish,
-                                           publish_mosaic=publish_mosaic, cache=cache, prepared_scan=prepared_scan)
+                                           publish_mosaic=publish_mosaic, cache=cache, prepared_scan=prepared_scan,
+                                           scene_job=scene_job)
         if scene_data is not None:
             if scene_data.get("status") == "ok":
                 evidence = result.get("videoEvidence") or {}
@@ -504,7 +537,7 @@ def can_overlap_detail_layers(*, gaze=False):
 
 
 def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_sampling, emit, publish=None,
-                          publish_mosaic=None, cache=None, prepared_scan=ignore_progress):
+                          publish_mosaic=None, cache=None, prepared_scan=ignore_progress, scene_job=None):
     """Run figure/gaze and progressive scene analysis from the computed face timeline."""
     people = body or gaze
     evidence = evidence or {}
@@ -537,6 +570,10 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
 
         def operation(mosaic):
             """Forward independent preview and scan callbacks only when available."""
+            if scene_job:
+                prediction = scene_job.consume(source, view, notify, mosaic, preview if publish_report else None)
+                if prediction is not None:
+                    return prediction
             options = {}
             if publish_report is not None:
                 options["publish_preview"] = preview
@@ -548,7 +585,13 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
             return operation(publish_mosaic)
         return cache.scene(view, object_sampling, work, operation, publish_mosaic, notify)
 
-    if scene and people and has_tracks and can_overlap_detail_layers(gaze=gaze):
+    parallel = scene and people and has_tracks and can_overlap_detail_layers(gaze=gaze)
+    budget = None
+    if parallel and graph_active():
+        from voice_studio.model_manager import MANAGER
+        budget = MANAGER.plan()
+        parallel = budget.overlap and budget.resident_mib >= 3072 and budget.threads >= 8
+    if parallel:
         delivery = Lock()
 
         def notify(event):
@@ -562,6 +605,9 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
                 with delivery:
                     publish(phase, report)
 
+        if budget is not None:
+            from voice_studio.graph_runner import run_details
+            return run_details(measure_scene, measure_people, dict(evidence), notify, budget)
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-analysis") as worker:
             pending = submit_with_context(worker, measure_scene, dict(evidence), notify)
             measure_people(notify)
@@ -636,6 +682,40 @@ def diarize_audio(wav, speaker_count, merge_similar, emit):
     return turns, warning
 
 
+class EmptyRussianSpeech(ValueError):
+    """A valid empty result, distinct from a broken provider or malformed timestamps."""
+
+
+def confirmed_clip_language(wav, model_options):
+    """Verify a mismatch only after empty GigaAM output, using disjoint ends of a clip."""
+    try:
+        with wave.open(str(wav), "rb") as source, temporary_directory() as folder:
+            rate = source.getframerate()
+            frames = source.getnframes()
+            size = min(28 * rate, frames // 2)
+            if size < 5 * rate:
+                return None
+            first = None
+            for offset in (0, frames - size):
+                check_cancelled()
+                source.setpos(offset)
+                path = Path(folder) / f"probe-{offset}.wav"
+                with wave.open(str(path), "wb") as sample:
+                    sample.setparams(source.getparams())
+                    sample.writeframes(source.readframes(size))
+                language = detect_whisper_language(path, path.with_suffix(""), require_confidence=True,
+                                                   **model_options)
+                if language not in CLIP_LANGUAGES or language == "ru":
+                    return None
+                if first is not None and first != language:
+                    return None
+                first = language
+            return first
+    except (OSError, EOFError, wave.Error):
+        # Optional probes must never take down the ordinary Russian Whisper fallback.
+        return None
+
+
 def decode_russian(snapshot, provider, wav, output, words, threads):
     """Invoke one Russian batch and require at least one usable source-clock cue."""
     options = ["-sow", "-ml", "1"] if words else []
@@ -645,12 +725,14 @@ def decode_russian(snapshot, provider, wav, output, words, threads):
     raw = result["transcription"]
     with wave.open(str(wav)) as audio:
         duration = audio.getnframes() * 1000 // audio.getframerate()
+    if raw == []:
+        raise EmptyRussianSpeech("No Russian cues")
     if not segments_from_whisper(raw, duration):
         raise ValueError("No timed Russian speech")
     return raw
 
 
-def decode_speech(wav, output, language, small, words, emit, threads=None, *, routing=None):
+def decode_speech(wav, output, language, small, words, emit, threads=None, *, routing=None, clip_languages=False):
     """Give an explicit ASR replacement priority over automatic Russian and Whisper routing."""
     model_options = {"model": SMALL_MODEL} if small else {}
     if threads is not None:
@@ -680,9 +762,23 @@ def decode_speech(wav, output, language, small, words, emit, threads=None, *, ro
                 routing["recognitionModel"] = GIGAAM_MODEL if provider == GIGAAM_ID else provider
                 progress["detail"] = detail
                 return raw, "ru"
-            except (ModError, OSError, ValueError, TypeError, KeyError, wave.Error):
-                logging.getLogger(__name__).warning("Russian ASR provider %s failed; using Whisper.", provider)
-                routing["recognitionFallback"] = {"from": provider, "to": "whisper", "reason": "recognition-failed"}
+            except (ModError, OSError, ValueError, TypeError, KeyError, wave.Error) as exc:
+                empty = isinstance(exc, EmptyRussianSpeech)
+                reason = "empty-transcription" if empty else "recognition-failed"
+                fallback = {"from": provider, "to": "whisper", "reason": reason}
+                if empty and provider == GIGAAM_ID and language == "ru" and clip_languages:
+                    alternative = confirmed_clip_language(wav, model_options)
+                    if alternative:
+                        detected = alternative
+                        fallback.update(reason="language-mismatch", requestedLanguage="ru", detectedLanguage=detected)
+                        routing["recognitionWarning"] = (
+                            f"GigaAM не нашла русскую речь. На двух участках Whisper определил язык {detected}. "
+                            "Для этой записи использован обнаруженный язык."
+                        )
+                routing["recognitionFallback"] = fallback
+                routing["recognitionModel"] = "whisper-small" if small else "whisper-base"
+                logging.getLogger(__name__).warning("Russian ASR %s fallback to Whisper (%s).", provider,
+                                                    fallback["reason"])
         if not replacement:
             progress["detail"] = "Whisper Small" if small else "Whisper Base"
         # The offline Small pass leaves four cores for diarization and other
@@ -712,17 +808,18 @@ def can_overlap_word_asr(language):
     return True
 
 
-def overlap_word_asr(wav, output, language, speaker_count, merge_similar, emit, routing):
+def overlap_word_asr(wav, output, language, speaker_count, merge_similar, emit, routing, *, clip_languages=False):
     """Use the original word call when turns exist, otherwise discard it and decode phrases."""
     from voice_studio.inference_pilot import event
     notify = serialized_progress(emit)
     trial = dict(routing)
+    options = {"clip_languages": True} if clip_languages else {}
     event("word_asr_overlap")
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="speaker-diarization") as worker:
         pending = submit_with_context(worker, diarize_audio, wav, speaker_count, merge_similar, notify)
         try:
             raw, detected = decode_speech(wav, output.with_name("trial-words"), language, False,
-                                          True, notify, routing=trial)
+                                          True, notify, routing=trial, **options)
         except (BrokenPipeError, ConnectionResetError, AnalysisCancelled, subprocess.TimeoutExpired):
             raise
         except (OSError, ValueError, ModError, subprocess.SubprocessError):
@@ -737,11 +834,12 @@ def overlap_word_asr(wav, output, language, speaker_count, merge_similar, emit, 
     # Without speaker turns Studio needs phrase segmentation. Word output and routing
     # belong to the abandoned attempt and must never leak into this result.
     event("word_asr_discard")
-    raw, detected = decode_speech(wav, output, language, False, False, notify, routing=routing)
+    raw, detected = decode_speech(wav, output, language, False, False, notify, routing=routing, **options)
     return raw, detected, turns, warning
 
 
-def recognize_and_diarize(wav, output, language, small, speakers, speaker_count, merge_similar, emit, *, routing=None):
+def recognize_and_diarize(wav, output, language, small, speakers, speaker_count, merge_similar, emit, *, routing=None,
+                           clip_languages=False):
     """Overlap independent phrase ASR and diarization where the host has enough CPU."""
     parallel = small and speakers and (os.cpu_count() or 1) >= 6 and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
     resources = pilot_resources()
@@ -752,16 +850,19 @@ def recognize_and_diarize(wav, output, language, small, speakers, speaker_count,
         notify = serialized_progress(emit)
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="speaker-diarization") as worker:
             pending = submit_with_context(worker, diarize_audio, wav, speaker_count, merge_similar, notify)
-            raw, detected = decode_speech(wav, output, language, small, False, notify, threads, routing=routing)
+            raw, detected = decode_speech(wav, output, language, small, False, notify, threads, routing=routing,
+                                          clip_languages=clip_languages)
             turns, warning = pending.result()
         return raw, detected, turns, warning
 
     # The throughput profile chooses different thread counts when work overlaps.
     # Preserve its original budget and keep interactive capture on its existing path.
     if not small and speakers and routing is not None and resources is None and can_overlap_word_asr(language):
-        return overlap_word_asr(wav, output, language, speaker_count, merge_similar, emit, routing)
+        return overlap_word_asr(wav, output, language, speaker_count, merge_similar, emit, routing,
+                                clip_languages=clip_languages)
     turns, warning = diarize_audio(wav, speaker_count, merge_similar, emit) if speakers else ([], None)
-    raw, detected = decode_speech(wav, output, language, small, bool(turns) and not small, emit, threads, routing=routing)
+    raw, detected = decode_speech(wav, output, language, small, bool(turns) and not small, emit, threads,
+                                  routing=routing, clip_languages=clip_languages)
     return raw, detected, turns, warning
 
 
@@ -815,10 +916,14 @@ def transcribe_wav(wav, work, language, audio_start_ms=0, allow_empty=False, *,
     routing = {}
     raw, detected, turns, warning = run_batch_stage(
         recognize_and_diarize, wav, work / "transcript", language, small, speakers, speaker_count,
-        merge_similar, emit, allow_empty=allow_empty, routing=None if allow_empty else routing)
+        merge_similar, emit, allow_empty=allow_empty, routing=None if allow_empty else routing,
+        clip_languages=clip_languages)
     segments = segments_from_whisper(raw, duration_ms)
     if not segments and not (allow_empty or audio_layers):
         raise ValueError("В файле не найдено разборчивой речи.")
+    if routing.get("recognitionFallback", {}).get("reason") == "language-mismatch":
+        # Downstream repair, subtitles and previews must use the actual decoder language.
+        language = detected
     if automatic and segments:
         if detected not in supported:
             if clip_languages:
@@ -877,7 +982,8 @@ def transcribe_wav(wav, work, language, audio_start_ms=0, allow_empty=False, *,
             window["endMs"] += audio_start_ms
         result["recognitionRecovery"] = recovery
         if recovery["unresolved"]:
-            result["recognitionWarning"] = "Некоторые фрагменты речи требуют ручной проверки."
+            review_note = "Некоторые фрагменты речи требуют ручной проверки."
+            result["recognitionWarning"] = (result.get("recognitionWarning", "") + " " + review_note).strip()
     if speakers:
         result["speakerCount"] = len({row["speaker"] for row in segments if row.get("speaker") is not None})
         if not warning and speaker_count is not None and result["speakerCount"] != speaker_count:

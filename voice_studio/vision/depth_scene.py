@@ -4,6 +4,7 @@ from itertools import combinations
 
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.depth_anything import DepthPass
 from voice_studio.vision.scene_sampling import evenly_spaced
 
@@ -86,7 +87,7 @@ def annotate_depth(frames, samples, folder, cv2, *, pilot=None):
     for index, frame, pairs in evenly_spaced(shortlist, MAX_DEPTH_FRAMES):
         if not pilot.available:
             break
-        image = cv2.imread(str(folder / f"{index:04}.jpg"))
+        image = read_frame(folder / f"{index:04}.jpg", cv2)
         if image is None or (depth := pilot.estimate(image)) is None:
             continue
         frame["depthMeasured"] = True

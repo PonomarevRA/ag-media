@@ -9,7 +9,7 @@ import numpy as np
 
 from voice_studio import inference_pilot
 from voice_studio.vision.portable_nano import MODEL_SHA
-from voice_studio.vision.scene_objects import DetectorInputScratch, SIDE, primary_views
+from voice_studio.vision.scene_objects import SIDE, primary_views
 
 
 # Offsets in this exact ONNX serialization only. The first seven are the first
@@ -60,7 +60,7 @@ class NanoTensor:
         self.calls = 0
         self.failed = False
         self.net = None
-        self.scratch = DetectorInputScratch()
+        self.scratch = detector.input_scratch()
         self.input = np.empty((size, 3, SIDE, SIDE), dtype=np.float32)
 
     def forward(self, views):

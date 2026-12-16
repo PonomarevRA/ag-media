@@ -11,6 +11,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_ocr import FULL, TESSDATA, pixel_view, recognize
 from voice_studio.vision.frame_change_panels import SplitPanelProbe
 from voice_studio.vision.scene_objects import iou
@@ -95,7 +96,7 @@ def read_control_labels(candidates, limit=MAX_CONTROL_CROPS):
     previous_path, image = None, None
     for index, (stamp, path, bounds) in enumerate(evenly_spaced(candidates, limit)):
         if path != previous_path:
-            previous_path, image = path, cv2.imread(str(path))
+            previous_path, image = path, read_frame(path, cv2)
         if image is not None and (job := control_job(image, path.with_name(f"control-{index}.png"), bounds, stamp)):
             jobs.append(job)
     readings, statuses = recognize(jobs, line_limit=48, keep_numbers=True, page_mode=7)
@@ -237,7 +238,7 @@ class ScreenAnalysis:
         dense_stamps = {stamp for _, stamp, _, _, _ in supplemental}
         selected.extend((stamp, path, region) for _, stamp, path, region, _ in supplemental)
         for index, (stamp, path, region) in enumerate(selected):
-            image = cv2.imread(str(path))
+            image = read_frame(path, cv2)
             if image is None:
                 continue
             stitched = next((box for box in covered[stamp] if iou(box, region["box"]) >= .4), None)
@@ -263,7 +264,7 @@ class ScreenAnalysis:
                 regions = (FRAME_LAYOUT,)
             else:
                 continue
-            image = cv2.imread(str(path))
+            image = read_frame(path, cv2)
             if image is not None:
                 lines = merge_readings(label_readings.get(stamp, ()), screen_readings.get(stamp, ()), base)
                 layouts = [layout for region in regions if (layout := analyze_interface(image, region, lines))]

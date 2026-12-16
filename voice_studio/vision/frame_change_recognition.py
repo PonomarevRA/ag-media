@@ -7,6 +7,8 @@ from math import ceil, floor
 import subprocess
 from time import perf_counter
 
+from voice_studio.vision.frame_pool import read_frame
+
 
 def recognition_bounds(box, width, height):
     """Add a small context margin without leaving the decoded source frame."""
@@ -103,7 +105,7 @@ def recognize_change_regions(detector, samples, folder, *, recognize):
             if evidence is None:
                 continue
             stamp, location, until = evidence
-            image = cv2.imread(str(folder / f"{location:04}.jpg"))
+            image = read_frame(folder / f"{location:04}.jpg", cv2)
             if image is None:
                 continue
             height, width = image.shape[:2]

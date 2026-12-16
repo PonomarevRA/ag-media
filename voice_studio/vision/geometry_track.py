@@ -136,16 +136,26 @@ def measure_window_frames(inputs, folder, plan, request):
     descriptor = folder / "geometry.json"
     worker = "voice_studio.vision.geometry_track"
     if geometry:
+        share = False
         try:
             command = geometry_frame_command(inputs, folder, plan, MAX_GEOMETRY_FRAME_SIDE)
-            descriptor.write_text(json.dumps({**request, "frameCommand": command}), encoding="utf-8")
+            from voice_studio.vision import frame_share
+            share = frame_share.offer(inputs, folder, request, MAX_GEOMETRY_FRAME_SIDE)
+            payload = {**request, "frameCommand": command, "frameShare": share}
+            descriptor.write_text(json.dumps(payload), encoding="utf-8")
             # Even direct callers need a process group for the nested decoder on timeout.
             scope = nullcontext() if CANCELLATION.get() is not None else analysis_cancellation(Event())
             with scope:
-                return run_worker(worker, [folder], [VISION], timeout=120)
+                rows = run_worker(worker, [folder], [VISION], timeout=120)
+            if share:
+                frame_share.report(folder, request)
+            return rows
         except (BrokenPipeError, ConnectionResetError):
             raise
         except (OSError, ValueError, subprocess.SubprocessError):
+            if share:
+                from voice_studio import runtime_policy
+                runtime_policy.reject("frames", "geometry-worker")
             logging.getLogger(__name__).warning("Geometry sample pipe failed; retrying with files.", exc_info=True)
     # JPEG can erase soft card boundaries before the rhythm check can qualify them.
     encoding = {"lossless": True, "max_side": MAX_GEOMETRY_FRAME_SIDE} if geometry else {}
@@ -174,7 +184,9 @@ def measure_video_geometry(source, formats, duration, report, *, geometry, rhyth
         measured, starts, elapsed = ready
         coverage = [{"startMs": 0, "endMs": duration, "status": "ok"}]
         return report_layers(measured, coverage, elapsed, geometry, rhythm, shot_starts=sorted(set(starts)))
-    with queued_stage_slot(VISUAL_SLOT, emit, "geometry" if geometry else "rhythm", already_started=True):
+    from voice_studio.runtime_policy import protected
+    with queued_stage_slot(VISUAL_SLOT, emit, "geometry" if geometry else "rhythm", already_started=True), \
+            protected("geometry"):
         for window in windows:
             start, end = window
             try:
@@ -262,6 +274,15 @@ def run(folder):
     request = json.loads((folder / "geometry.json").read_text(encoding="utf-8"))
     workers = min(len(request["samples"]), geometry_workers(), request.get("workerLimit", 3))
     if "frameCommand" in request:
+        if request.get("frameShare"):
+            from voice_studio import inference_pilot
+            from voice_studio.vision import frame_share
+            try:
+                return frame_share.measure(folder, request, workers, measure_frames)
+            except (BrokenPipeError, ConnectionResetError):
+                raise
+            except (OSError, ValueError, MemoryError, cv2.error, subprocess.SubprocessError) as exc:
+                inference_pilot.event("frame_share_fallback", reason=type(exc).__name__)
         with geometry_frame_pipe(request["frameCommand"], MAX_GEOMETRY_FRAME_SIDE, slots=max(2, workers + 1)) as read:
             return measure_frames(request, read, workers=workers)
     extension = "png" if request.get("lossless") else "jpg"

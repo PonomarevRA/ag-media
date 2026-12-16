@@ -8,6 +8,7 @@ from time import perf_counter
 
 from voice_studio.core.analysis_cancel import AnalysisCancelled
 from voice_studio.mods import ModError
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_sampling import evenly_spaced
 
 STEP_MS = 60
@@ -111,7 +112,7 @@ def run_rechecks(folder, samples, tracks, recognize, cv2):
     jobs = []
     owners = {}
     for (when, _), related in recheck_candidates(samples, tracks):
-        image = cv2.imread(str(samples[when][1]))
+        image = read_frame(samples[when][1], cv2)
         if image is None:
             continue
         box = related[0][1]

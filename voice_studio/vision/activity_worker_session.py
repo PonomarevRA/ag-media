@@ -26,7 +26,8 @@ class ActivityWorkerSession:
             base = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, imports))}
             environment = runtime_environment("vision", base, extra_groups=("light-asd",))
         self.proxies = WindowProxies()
-        self.env = environment
+        from voice_studio import service_pool
+        self.env = service_pool.prepare(dict(environment)) if service_pool.enabled("asd") else environment
         self.process = None
         self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-window")
 

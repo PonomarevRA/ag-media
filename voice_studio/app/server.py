@@ -588,12 +588,21 @@ class Handler(LoopbackRequestHandler):
                     export_video(path, layer, output, language)
                     self.file(output, "video/mp4", attachment="video-technical.mp4")
                 return
-            if url.path == "/api/video-dub":
-                with self.uploaded_media(overlay=True) as (path, dub):
-                    output = path.with_name("dub.zip")
+            if url.path in ("/api/video-dub", "/api/video-dub-preview"):
+                preview = url.path == "/api/video-dub-preview"
+                with self.uploaded_media(MAX_UPLOAD_BYTES if preview else MAX_MEDIA_BYTES, overlay=True) as (path, dub):
                     assignments = dub.get("speakerProfiles", {})
                     prompts = studio.copy_dub_prompts(dub.get("dubLanguage", "en"), assignments, path.parent) if assignments != {} else {}
-                    report = build_video_dub(path, dub, path.parent, output, voice_prompts=prompts)
+                    if preview:
+                        from voice_studio.synthesis.dub_preview import build_dub_preview
+
+                        sample = build_dub_preview(path, dub, path.parent, voice_prompts=prompts)
+                        self.file(sample, "audio/wav")
+                        return
+                    output = path.with_name("dub.zip")
+                    from voice_studio.synthesis.russian_references import RussianReferences
+                    history = RussianReferences(studio.connect) if dub.get("dubLanguage") == "ru" else None
+                    report = build_video_dub(path, dub, path.parent, output, voice_prompts=prompts, history=history)
                     filename = "russian-dub.zip" if report["dubLanguage"] == "ru" else "english-dub.zip"
                     self.file(output, "application/zip", attachment=filename)
                 return

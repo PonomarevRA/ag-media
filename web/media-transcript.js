@@ -685,8 +685,9 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     data.speakerProfiles = activeProfiles;
     editorTimeline.setData(data, displayedEvidence, gazes, preserveTimeline);
     if (data.analysisComplete !== false) {
-      dubbing.setData(playback.videoWidth || displayedEvidence?.timeline || data.sceneEvidence?.frames?.length
-        ? originalUpload : null, data);
+      const video = Boolean(playback.videoWidth || originalUpload?.type?.startsWith("video/") ||
+        displayedEvidence?.timeline || data.sceneEvidence?.frames?.length);
+      dubbing.setData(originalUpload, data, video);
       clothing.update(originalUpload, data.sourceDigest, displayedEvidence, data.speakerProfiles);
     }
     // Export the same evidence used by the workbench so newly added layers survive import.
@@ -898,7 +899,8 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
         + (data.speakerReview?.shortReplyDecisions?.length ?? 0);
       const reviewed = decisions ? uiText` · уточнений по профилям: ${decisions}` : "";
       const engine = {"whisper-small": "Whisper Small", "gigaam-v4-rnnt-int8": "GigaAM-v4"}[data.recognitionModel];
-      const fallback = data.recognitionFallback ? uiText(" · GigaAM не завершила распознавание. Использован Whisper.") : "";
+      const showFailure = data.recognitionFallback && data.recognitionFallback.reason !== "language-mismatch";
+      const fallback = showFailure ? uiText(" · GigaAM не завершила распознавание. Использован Whisper.") : "";
       status.textContent = uiText`Готово · фраз: ${data.segments.length}` + detectedLanguage(data) + speakerStatus(data)
         + (engine ? " · " + engine : "") + fallback
         + (data.recognitionWarning ? " · " + apiText(data.recognitionWarning) : "") + context + reviewed

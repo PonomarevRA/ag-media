@@ -37,7 +37,7 @@ from voice_studio.mcp.ui_bridge_mcp import register_ui_bridge_tools
 
 Language = Literal["ru", "en"]
 TranscriptionLanguage = Literal["auto", "ru", "en"]
-Engine = Literal["qwen", "chatterbox", "f5", "coqui", "fish", "external"]
+Engine = Literal["qwen", "chatterbox", "omnivoice", "f5", "coqui", "fish", "external"]
 
 
 class StudioClient:
@@ -71,8 +71,16 @@ class StudioClient:
         if not source.is_absolute() or not source.is_file():
             raise ValueError("Укажи абсолютный путь к локальному файлу.")
         size = source.stat().st_size
-        if not 0 < size <= MAX_UPLOAD_BYTES:
-            raise ValueError("Размер файла должен быть не больше 2 ГиБ.")
+        if size == 0:
+            raise ValueError("Локальный файл пуст.")
+        if size > MAX_UPLOAD_BYTES:
+            raise ValueError(
+                "Размер файла должен быть не больше 2 ГиБ для media_transcribe. "
+                "Для текста с таймкодами до 2 часов передай исходный file_path в media_graph_build "
+                'с progressive=true, visual=false, scene=false, selected_stages=["speech"] и языком записи. '
+                "Проверяй media_graph_job по job_id. Для записей длиннее 2 часов раздели файл "
+                "на части и сохрани смещения времени."
+            )
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=1020)
         try:
             with source.open("rb") as stream:
@@ -97,8 +105,17 @@ class StudioClient:
                 result = json.load(response)
                 if response.status != 200:
                     raise ValueError(result["error"])
+        except TimeoutError as exc:
+            raise ValueError(
+                "Истекло время ожидания ag-media-studio. Обработка могла продолжиться. "
+                "До повторной отправки проверь свой запуск через media_pipeline_status."
+            ) from exc
         except OSError as exc:
-            raise ValueError("Не удалось передать файл в локальную ag-media-studio.") from exc
+            raise ValueError(
+                "Не удалось передать файл в локальную ag-media-studio. "
+                "Проверь доступ к файлу, порт Studio и media_pipeline_status перед повторной отправкой. "
+                "Для текста с таймкодами доступен media_graph_build по локальному пути."
+            ) from exc
         finally:
             connection.close()
         if editable:
@@ -280,7 +297,8 @@ def build_server(studio, *, studio_root=None, graph_root=None):
                        instructions: str = "", external_speed: float = 1.0,
                        pauses: bool = False, tone: Literal["", "question", "exclamation"] = "",
                        pronunciation: list[dict[str, str]] | None = None) -> dict[str, Any]:
-        """Queue local speech. For external, specify external_model and authorized external_voice IDs from
+        """Queue local speech. OmniVoice clones the first selected recording with its transcript.
+        For external, specify external_model and authorized external_voice IDs from
         speech_external_catalog instead of recordings. Instructions and external_speed (0.25–4) depend on the engine. Pauses and tone add
         comparison takes for external, F5 or Coqui. Smooth sequence is Qwen-only.
         Pass the same {from, to} list as speech_pronunciation_preview to change only the spoken text.
@@ -332,7 +350,10 @@ def build_server(studio, *, studio_root=None, graph_root=None):
                          audio_classifier: SoundClassifier = "auto", people_count: bool = True,
                          selected_stages: list[str] | None = None, force_stages: list[str] | None = None,
                          object_reconciliation: bool = False) -> dict[str, Any]:
-        """Transcribe a local file and save SRT plus an importable analysis JSON.
+        """Transcribe a local file (up to 2 GiB and 2 hours) and save SRT plus an importable analysis JSON.
+        For larger local files up to 2 hours, use media_graph_build by absolute path for timed text.
+        For longer recordings, split with overlap and preserve each part's start time.
+        After a transfer timeout, check media_pipeline_status for your run before retrying.
         Omit language to use the active Whisper mod's setting. Pass a language code such as bn or en
         to override it for this file, or pass "auto" to explicitly detect the language.
         Set scene=True for the default small-detail pass.
@@ -394,7 +415,8 @@ def build_server(studio, *, studio_root=None, graph_root=None):
     async def media_transcribe_stream(url: str, capture_seconds: int = 30, language: TranscriptionLanguage | None = None,
                                 speakers: bool = False, speaker_count: int | None = None,
                                 audio_classifier: SoundClassifier = "auto") -> dict[str, Any]:
-        """Capture 1–120 seconds of HLS or RTSP and return timed speech and SRT.
+        """Capture 1–120 seconds from an HLS or RTSP URL and return timed speech and SRT.
+        For a long local recording, use media_graph_build with its absolute file path.
 
         Omit language to use Whisper settings or pass ru, en, or auto.
         Set speakers to label turns within the excerpt.

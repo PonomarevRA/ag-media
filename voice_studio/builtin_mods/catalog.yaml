@@ -266,6 +266,18 @@
       ]
     },
     {
+      "id": "omnivoice",
+      "engineFamily": "mlx-audio",
+      "name": "OmniVoice BF16 MLX",
+      "capability": "synthesis.tts",
+      "group": "tts",
+      "path": "commercial/omnivoice/config.json",
+      "license": "OmniVoice Apache-2.0; Higgs Audio 2 Community License (tokenizer). See THIRD-PARTY.md.",
+      "entrypoint": "synthesis/omnivoice.py:render",
+      "installGroup": "omnivoice",
+      "languages": ["ru", "en"]
+    },
+    {
       "id": "f5",
       "name": "F5 TTS",
       "capability": "synthesis.tts",
