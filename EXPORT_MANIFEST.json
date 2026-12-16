@@ -156,7 +156,7 @@
     "scripts/benchmark_video_hot_paths.py": "ce74483de5ca257108bc0263e3984796c89cbbab30d6250206af5ab9e138f4e5",
     "scripts/build-blind-dub-comparison.py": "68c06e49122cabe2b4d8390704ee866a3bd3c6f6d803a1409ecb43b31e644eda",
     "scripts/build_person_mentions.sh": "b7ff40124095a44a1eaa76f914b2ed2e209d3190e81d15edca7452fcb6768145",
-    "scripts/build_whisper_batch.py": "2bba179b1433dcc774c4115babacc2797608f8ec811c51b50a3f7fb2b3e8e00b",
+    "scripts/build_whisper_batch.py": "18d973c748841667d5e3e8a14c7ffe189529b83b9bf344184d85fda1b678d21b",
     "scripts/build_whisper_reuse.py": "6911b77431e4cf306b652bfb8ae5acf4279c09c2acc39ead9f876a4220196246",
     "scripts/build_wiki.py": "6f6c6d8c82153281c0ab994089560a7456015960cc24abae1027f9c9a6342349",
     "scripts/check_dialogue_audit.py": "47a15c18aea69d8f3b93b27bc3968826ed783cde36e1a9e41335ea68e1d61c63",

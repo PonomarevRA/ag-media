@@ -20,7 +20,7 @@ def build(repo, cmake):
     writer = cli.index(b"std::ofstream & fout", start)
     cli = cli[:writer] + cli[writer:].replace(b"std::ofstream & fout", b"std::ostream & fout", 1)
     out = ROOT.parent / "build" / "accelerators"
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     ggml = cmake / "ggml/src"
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         lib = Path(tmp) / "whisper-batch.dylib"
