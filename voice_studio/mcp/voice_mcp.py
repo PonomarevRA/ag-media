@@ -264,7 +264,7 @@ def build_server(studio, *, studio_root=None, graph_root=None):
     @mcp.tool()
     @http_lane.offload
     def speech_external_catalog(language: Language = "ru") -> dict[str, Any]:
-        """Ask the local VoiceStudio companion for engine IDs and saved voice IDs. Sends no audio or text."""
+        """List model and voice IDs on the loopback service configured via AG_MEDIA_TTS_BASE_URL. Sends no audio or text."""
         return studio.request("external-tts-catalog", language, {})
 
     @mcp.tool()

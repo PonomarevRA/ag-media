@@ -32,6 +32,7 @@ Orange: head/face. Teal: body. Green: object. Purple: interface. Use IDs and sou
 - Space plays/pauses when focus is outside text editing.
 - Transport arrows use the labelled analysis grid; Shift + arrow seeks one second.
 - Escape closes an active dialog while preserving the workspace.
+- Use the globe to switch languages. In Settings → Languages → Language packs download the JSON template, fill in `locale` and `name`, translate the values under `messages`, then add the file and select the language. Keep keys and placeholders like `{0}` unchanged. Missing entries use English. The speech language is independent.
 - App settings offer retro/modern/editor with light/dark modes. The wiki follows the system light/dark theme.
 
 - [Audio and processing](Pipeline.md)

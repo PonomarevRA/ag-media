@@ -1,3 +1,4 @@
+import {watchImport} from "./model-trials.js";
 import {mountModelCatalog} from "./studio-model-catalog.js";
 import {uiText} from "./i18n.js";
 import {modSettingsForm} from "./studio-mod-fields.js";
@@ -73,7 +74,7 @@ export function providerOptions(items, capability, current) {
 }
 
 /** Mount mod management without running any model or user code while listing the catalog. */
-export function mountStudioMods(find, request, onChange = () => {}) {
+export function mountStudioMods(find, request, onChange = () => {}, view = {}) {
   const root = find("settings-mods");
   const list = find("mods-list");
   const providers = find("mods-providers");
@@ -82,7 +83,7 @@ export function mountStudioMods(find, request, onChange = () => {}) {
   const origin = find("mods-origin");
   const directory = find("mods-directory");
   const template = find("mods-template-form");
-  const models = mountModelCatalog(find, request, change, reveal);
+  const models = mountModelCatalog(find, request, change, reveal, view);
   let pendingList = null;
   let reloadAfterChange = false;
   let catalog = null;
@@ -104,8 +105,8 @@ export function mountStudioMods(find, request, onChange = () => {}) {
     if (value) {
       disabled = new Map();
       for (const control of root.querySelectorAll("button,input,select,textarea")) {
-        // The installer and the external catalogue own independent asynchronous button states.
-        if (control.closest(".catalog-engines, .studio-model-install")) continue;
+        // The installer and recognizer trials own independent asynchronous button states.
+        if (control.closest(".studio-model-install, #recognizer-trials")) continue;
         disabled.set(control, control.disabled);
         control.disabled = true;
       }
@@ -127,14 +128,19 @@ export function mountStudioMods(find, request, onChange = () => {}) {
     busy(true);
     const importing = operation === "install";
     const notice = importing ? find("catalog-import-status") : status;
+    const stopProgress = importing ? watchImport(find, request, body.id) : null;
     notice.textContent = uiText(importing ? "Импортируем модель…" : "Сохраняем настройки модов…");
     try {
       const result = await request(`mods/${operation}`, body);
       render(Array.isArray(result.mods) ? result : await request("mods"));
       await models.refresh({force: true, revision: catalog.revision});
       if (importing) {
-        notice.textContent = uiText`Мод ${result.id} добавлен. Проверь его и включи вручную. SHA-256 · ${result.sha256}`;
-        reveal(result.id);
+        notice.textContent = uiText("Файл проверен · {0}. Мод выключен.", result.id);
+        const review = document.createElement("button");
+        review.type = "button";
+        review.textContent = uiText("Проверить мод");
+        review.onclick = () => reveal(result.id);
+        notice.append(" ", review);
       } else {
         notice.textContent = uiText("Сохранено. Изменения применятся к следующему запуску.");
       }
@@ -143,7 +149,18 @@ export function mountStudioMods(find, request, onChange = () => {}) {
       // Only a successful mutation supplies its own replacement inventory.
       if (interruptedInstall) reloadAfterChange = true;
       notice.textContent = error.message;
+      if (importing && error.message === "A package or checkpoint with this ID already exists") {
+        notice.textContent = uiText("Этот ID уже занят. Выберите другой в параметрах файла.");
+        if (catalog?.mods?.some(item => item.id === body.id)) {
+          const existing = document.createElement("button");
+          existing.type = "button";
+          existing.textContent = uiText("Открыть мод");
+          existing.onclick = () => reveal(body.id);
+          notice.append(" ", existing);
+        }
+      }
     } finally {
+      stopProgress?.();
       busy(false);
       if (reloadAfterChange) {
         reloadAfterChange = false;
@@ -271,6 +288,25 @@ export function mountStudioMods(find, request, onChange = () => {}) {
       body.append(identity, description, capabilities);
       if (adapters.length) body.append(contracts);
       body.append(enabled);
+      if (item.enabled && item.manifest?.capabilities?.some(cap => cap.id === "speech.asr")) {
+        const trial = document.createElement("button");
+        trial.type = "button";
+        trial.textContent = uiText("Сравнить на записи");
+        trial.onclick = () => {
+          const panel = find("recognizer-trials");
+          panel.open = true;
+          const {first, second} = find("recognizer-form").elements;
+          if (![...second.options].some(option => option.value === item.id)) return;
+          if (first.value === item.id && first.options.length > 1) {
+            first.selectedIndex = first.selectedIndex === 0 ? 1 : 0;
+          }
+          second.value = item.id;
+          second.dispatchEvent(new Event("change"));
+          panel.scrollIntoView({block: "center"});
+          second.focus({preventScroll: true});
+        };
+        body.append(trial);
+      }
       const availability = item.manifest?.availability;
       if (availability) {
         const resources = document.createElement("p");

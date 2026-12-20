@@ -2247,9 +2247,12 @@ button.editor-compact-action:is(:hover, :focus-visible) { color: var(--accent); 
 .catalog-row { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; padding-block: .65rem; }
 .catalog-row > div { flex: 1 1 20rem; min-width: 0; overflow-wrap: anywhere; }
 .catalog-row small { display: block; color: var(--muted); line-height: 1.55; }
-.catalog-row select { flex: 0 1 13rem; }
+.catalog-row select { flex: 0 1 13rem; min-inline-size: 0; max-inline-size: 100%; }
+.catalog-row button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+#catalog-groups :is(summary, h4) { overflow-wrap: anywhere; }
 .catalog-row em {
   display: inline-block;
+  max-inline-size: calc(100% - .65rem);
   margin-inline-start: .65rem;
   padding: .18rem .45rem;
   border-radius: var(--profile-radius, 6px);
@@ -2258,4 +2261,40 @@ button.editor-compact-action:is(:hover, :focus-visible) { color: var(--accent); 
   font-size: .825em;
   font-style: normal;
 }
-.catalog-engines { padding-inline-start: 1rem; border-inline-start: 2px solid var(--line); margin-block: .65rem; }
+
+/* Keep comparison and import within the width of the settings column. */
+.model-tools { display: grid; gap: .5rem; min-inline-size: 0; margin-block: 1rem; }
+.model-tools > details { min-inline-size: 0; overflow-wrap: anywhere; margin: 0; padding: .65rem .9rem; border: 1px solid var(--line); border-radius: var(--profile-radius, 8px); }
+.model-tools > details > summary { font-weight: 700; }
+#hub-summary { color: var(--ink); margin-block: .5rem; font-size: .9rem; }
+#import-fields { min-inline-size: 0; }
+#import-fields > summary { cursor: pointer; color: var(--accent); }
+.hub-presets [aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+#recognizer-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+#recognizer-results :is(small, span) { display: block; margin-block-start: .35rem; }
+#recognizer-results small { color: var(--muted); font-size: .95em; }
+#recognizer-results { grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); }
+#catalog-import-status { overflow-wrap: anywhere; margin-block-start: .5rem; }
+#catalog-import button, #recognizer-form button { width: fit-content; }
+#recognizer-form textarea { font: inherit; line-height: 1.4; }
+#catalog-import .catalog-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.model-tools :is(input, select, button, textarea, progress) { min-inline-size: 0; max-inline-size: 100%; }
+.model-tools :is(select, textarea) { inline-size: 100%; }
+.model-tools button, .synthesis-downloads button { white-space: normal; overflow-wrap: anywhere; }
+.model-tools progress { inline-size: 100%; accent-color: var(--accent); }
+.hub-presets { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
+#recognizer-results { display: grid; gap: .5rem; margin-block-start: .5rem; font-variant-numeric: tabular-nums; }
+#recognizer-results > div { padding: .65rem; background: var(--surface-alt); border-radius: var(--profile-radius, 6px); }
+.synthesis-downloads {
+  display: grid; gap: .45rem; padding: .85rem; margin-block: .75rem;
+  border-inline-start: 3px solid var(--accent); background: var(--surface-alt); overflow-wrap: anywhere;
+}
+.synthesis-downloads progress { inline-size: 100%; accent-color: var(--accent); }
+.synthesis-downloads button { inline-size: fit-content; max-inline-size: 100%; }
+.take-audition {
+  inline-size: min(34rem, calc(100% - 16px)); max-block-size: calc(100% - 16px);
+  color: var(--ink); background: var(--surface); border: 1px solid var(--control);
+  border-radius: var(--profile-radius, 8px); padding: .9rem; overflow-wrap: anywhere;
+}
+.take-audition::backdrop { background: var(--background); }
+.take-audition :is(select, button, audio) { min-inline-size: 0; max-inline-size: 100%; white-space: normal; }

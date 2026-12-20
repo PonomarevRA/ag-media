@@ -28,8 +28,8 @@ def model_inventory(service, data):
     return result
 
 
-def mod_operation(operation, data=None):
-    """Apply one explicit settings action; discovery and templates never execute code."""
+def mod_operation(operation, data=None, *, progress=None):
+    """Apply a mod action. Only trusted callers may pass an install byte callback outside data."""
     data = {} if data is None else data
     if not isinstance(data, dict):
         raise ModError('Mod request must be an object.')
@@ -51,7 +51,7 @@ def mod_operation(operation, data=None):
         if not {'id', 'capability'} <= data.keys() or set(data) - {
                 'id', 'capability', 'path', 'repo', 'revision', 'filename', 'sha256'}:
             raise ModError("Expected id, capability and a supported model source")
-        return install_model(service, **data)
+        return install_model(service, progress=progress, **data)
     if operation == 'rescan':
         return service.catalog()
     elif operation == 'enable':
@@ -117,7 +117,7 @@ def register_mod_tools(mcp):
         """List installed models and recommendations by task, language and weight budget in MiB.
 
         Task accepts a capability or tts/asr/video/objects/depth/cleanup/audio/other.
-        Set includeExternal to query nested VoiceStudio engines on loopback.
+        Set includeExternal to query models on the explicitly configured local TTS server.
         """
         return mod_operation('models', {'capability': capability, 'language': language, 'task': task,
                                         'memoryMiB': memoryMiB, 'includeExternal': includeExternal})

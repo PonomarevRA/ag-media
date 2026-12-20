@@ -178,3 +178,47 @@ whisper.cpp 1.8.3 and a static Metal build. Set `AG_MEDIA_WHISPER_BATCH=1`
 and `AG_MEDIA_WHISPER_DEVICE=cpu`. Each clip has its own decoder state.
 Metal only runs as a comparison and keeps the stock transcript. Full
 two-video processing regressed in the pilot, so these flags default to off.
+
+## Calibrating speech synthesis on low-memory machines
+
+Studio reads the local safetensors header before synthesis. The catalog shows
+the working weight budget, minimum and number of layers that can stay in
+memory. The catalog input simulates a budget for model selection only.
+For an actual run, Studio samples available memory again in the worker.
+The default allowance is the smaller of half of physical RAM and available
+memory minus 1024 MiB, bounded below by zero. Linux cgroup limits apply.
+Positive integer values of `VOICE_MEMORY_MIB` and `AG_MEDIA_WEIGHT_MIB` can
+lower this allowance. Set the latter in the environment of the Studio process
+to exercise a tighter weight budget. It does not require pilot logging.
+
+* **Full** keeps every layer. On CPU, when F5 initialization would require
+  space for a second copy, the loader maps the EMA weights directly.
+* **Staged** keeps fixed tensors, a prefix and room for any remaining block.
+  Every pass still runs every layer, in order. Slower storage can increase
+  latency because cold weights are read again. No model files are rewritten.
+* **Blocked** reports the minimum if a mandatory phase cannot fit. The worker
+  never retries the same request by loading the entire model.
+
+The CPU adapter covers local F5TTS_Base and F5TTS_v1_Base FP32 EMA checkpoints
+with Vocos. It uses PyTorch functional calls, Accelerate and safetensors from
+the F5 environment. It serializes concurrent sampling on the same backbone.
+The local reference pass uses the configured transcript. The existing research
+engine switch and checkpoint licensing still apply.
+
+The Apple Silicon adapter covers the pinned OmniVoice BF16 model with MLX.
+The codec encodes the reference once. Only its decode path is needed from
+then on. MLX evaluates cold transformer layers and waveform upsampling stages
+separately so intermediate buffers can be released across a long take.
+Other engines retain their existing memory and device policies.
+
+These are weight estimates. They include a 64 MiB Vocos reserve for F5 and
+a 96 MiB retained codec reserve for OmniVoice. Runtime libraries, activations,
+audio length, allocator caches and other processes affect actual memory use.
+The policy does not enforce a process RSS or GPU limit. Do not add MLX peak
+allocation to RSS on a unified-memory device.
+
+For verification, set `AG_MEDIA_PILOT=1` and point `AG_MEDIA_PILOT_EVENTS`
+at a writable local log. Inspect the `weight_plan` event before comparing WAV
+files using the same reference, text, quality, seed and model version.
+Run `python3 -m unittest discover -s tests -p test_weight_plan.py` to check
+budget boundaries and dispatch without downloading a model.

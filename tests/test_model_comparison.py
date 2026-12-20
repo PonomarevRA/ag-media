@@ -114,8 +114,8 @@ def objects(payload, settings):
         self.assertEqual(result["metric"], "relativeDepthMAE")
 
     def test_inventory_external_lookup_is_opt_in(self):
-        """A nested list is discoverable without reconfiguring a remote engine."""
-        external = [{"id": "mlx-audio", "curated_models": [{"key": "test"}]}]
+        """Only explicit synthesis inventory requests may query the local service."""
+        external = [{"id": "tts-1", "name": "Local TTS"}]
         with patch("voice_studio.mod_api.registry", return_value=self.registry), \
                 patch("voice_studio.synthesis.external_tts.discover", return_value={"models": external}) as probe:
             mod_operation("models")

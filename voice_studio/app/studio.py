@@ -172,7 +172,7 @@ class Studio:
                 and not current_snapshot().to_wire()["selections"].get("synthesis.tts"))
 
     def external_catalog(self):
-        """Probe the companion on explicit request only."""
+        """Probe the configured loopback server on explicit request only."""
         if not self.external_enabled():
             raise ValueError("Внешний синтез недоступен в текущем режиме.")
         try:
@@ -214,7 +214,7 @@ class Studio:
         engines = dict(availability(self.demo, language, any(c["model"] == "f5" for c in checkpoints)))
         names = dict(MODELS)
         if self.external_enabled():
-            names["external"] = "VoiceStudio / External TTS"
+            names["external"] = "Local TTS API"
             engines["external"] = {"name": names["external"], "ready": True, "automatic": False, "connection": "unchecked",
                                    "reason": "Локальный адаптер. Подключение проверяется по запросу."}
         return {"recordings": recordings, "profiles": profiles, **plan, "recognition": base_whisper_ready,
@@ -557,12 +557,10 @@ class Studio:
                 raise ValueError("Для подбора фраз введи от двух до четырёх предложений.")
         candidates = []
         for take in range(repeats):
-            # Keep VoiceStudio's saved profile seed on the first take of every line.
             seed_material = f"{comparison_id}:{take}" if comparison_id else text
             seed = int.from_bytes(hashlib.sha256(seed_material.encode()).digest()[:4], "big")
             for model, checkpoint in jobs:
-                take_seed = None if model == "external" and take == 0 else seed
-                candidates.extend((model, checkpoint, take_seed, variant, phrases)
+                candidates.extend((model, checkpoint, seed, variant, phrases)
                                   for variant, phrases in variants[model] if take == 0 or variant != "voice-sequence")
         return self.enqueue_synthesis(language, text, rows, profile, candidates, comparison_id,
                                       external=external, prepared=spoken is not None, aliases=aliases)
@@ -658,13 +656,7 @@ class Studio:
         identity = None
         if external:
             identity = json.dumps({k: external[k] for k in ("model", "voice", "speed") if k in external})
-        # Keep grouping by the planned round even when the provider accepts no seed.
-        native_seed = external_tts.uses_voicestudio_protocol()
-
-        def requested_seed(model, seed):
-            """Record only a seed that the chosen adapter actually sends."""
-            return None if model == "external" and not native_seed else seed
-
+        # Group variants by round, but never record a seed for the unseeded HTTP adapter.
         keys = [uuid4().hex for _ in jobs]
         baselines = {(model, seed): key for key, (model, _, seed, variant, _) in zip(keys, jobs)
                      if variant in {"baseline", "pilot-plain"}}
@@ -681,7 +673,7 @@ class Studio:
                    VALUES(?,'synthesis',?,'queued',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 [(key, model, language, text, "[]" if model == "external" else refs,
                   int(self.demo), 0 if model == "external" else profile,
-                  checkpoint["id"] if checkpoint else None, comparison_id, requested_seed(model, seed), variant,
+                  checkpoint["id"] if checkpoint else None, comparison_id, None if model == "external" else seed, variant,
                   None if variant in {"baseline", "pilot-plain"} else parent_id or baselines.get((model, seed)),
                   comparison_start, retry_focus, int(retry_stress), batch_id,
                   checkpoint.get("accent_mode") if checkpoint else None,
@@ -695,7 +687,7 @@ class Studio:
                 options["aliases"] = aliases
             if model == "external":
                 submit_with_context(self.worker, self.run_synthesis, key, model, language, [], 0, None,
-                                    comparison_id, requested_seed(model, seed), variant, phrases, external=external, **options)
+                                    comparison_id, None, variant, phrases, external=external, **options)
                 continue
             submit_with_context(self.worker, self.run_synthesis, key, model, language, rows, profile,
                                 checkpoint, comparison_id, seed, variant, phrases, **options)
@@ -931,7 +923,7 @@ class Studio:
                     raise ValueError("Проверьте настройки внешнего синтеза.")
                 spoken = normalize_russian_numbers(text) if language == "ru" and not prepared else text
                 try:
-                    external_tts.synthesize(spoken, raw, language=language, seed=take_seed, **external)
+                    external_tts.synthesize(spoken, raw, **external)
                 except external_tts.ExternalTTSError as exc:
                     raise ValueError(str(exc)) from exc
                 normalize(raw, path, deadline=deadline)

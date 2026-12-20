@@ -1,4 +1,4 @@
-"""Opt-in VoiceStudio speech over loopback HTTP. Only text and saved voice IDs leave Studio."""
+"""Opt-in OpenAI-compatible speech over loopback HTTP. Only text and saved voice IDs leave Studio."""
 
 from http.client import HTTPConnection, HTTPException
 from io import BytesIO
@@ -21,27 +21,15 @@ class ExternalTTSError(RuntimeError):
 
 
 def _endpoint():
-    """Pin localhost to a literal IP and scope each key to its own provider override."""
-    if "AG_MEDIA_TTS_BASE_URL" in os.environ:
-        url = os.environ["AG_MEDIA_TTS_BASE_URL"]
-        token = os.getenv("AG_MEDIA_TTS_API_KEY", "local")
-    elif "VOICESTUDIO_BASE_URL" in os.environ:
-        url = os.environ["VOICESTUDIO_BASE_URL"]
-        token = os.getenv("VOICESTUDIO_API_KEY", "local")
-    else:
-        url = "http://127.0.0.1:3900/v1"
-        token = os.getenv("AG_MEDIA_TTS_API_KEY", os.getenv("VOICESTUDIO_API_KEY", "local"))
+    """Require an explicit loopback endpoint and use only its configured key."""
+    url = os.getenv("AG_MEDIA_TTS_BASE_URL", "")
+    token = os.getenv("AG_MEDIA_TTS_API_KEY", "")
     match = _BASE.fullmatch(url.strip())
     if not match or not 1 <= int(match[2] or 80) <= 65535:
-        raise ExternalTTSError("Укажите локальный AG_MEDIA_TTS_BASE_URL вида http://127.0.0.1:3900/v1.")
+        raise ExternalTTSError("Укажите локальный AG_MEDIA_TTS_BASE_URL вида http://127.0.0.1:8000/v1.")
     if token and not re.fullmatch(r"[!-~]{1,4096}", token):
         raise ExternalTTSError("Проверьте ключ локального сервера синтеза.")
     return ("::1" if match[1] == "[::1]" else "127.0.0.1"), int(match[2] or 80), token
-
-
-def uses_voicestudio_protocol() -> bool:
-    """Only the native protocol accepts per-take seeds and a language hint."""
-    return os.getenv("AG_MEDIA_TTS_PROTOCOL", "voicestudio") == "voicestudio"
 
 
 def configured() -> bool:
@@ -130,18 +118,9 @@ def _catalog(route):
         data = json.loads(_request(route))
     except (ExternalTTSError, ValueError, RecursionError):
         return None
-    key = "models" if route == "models" else "voices"
-    if isinstance(data, list):
-        return {key: data}
-    if not isinstance(data, dict):
-        return None
-    rows = data.get(key, data.get("data"))
-    if isinstance(rows, list):
-        data[key] = rows
-        return data
-    if route == "audio/voices" and isinstance(data.get("engines"), list):
-        return data
-    return None
+    if isinstance(data, dict):
+        data = data.get(route, data.get("data"))
+    return data if isinstance(data, list) else None
 
 
 def _language(value):
@@ -150,54 +129,19 @@ def _language(value):
     return code if re.fullmatch(r"(?:[a-zA-Z]{2,3}|multi)(?:[-_][a-zA-Z0-9]{2,8}){0,3}", code) else ""
 
 
-def _submodel_details(item):
-    """Keep VoiceStudio's selection separate from its optional list of engine variants."""
-    details = {}
-    active = _identifier(item.get("active_model_id"), voice=False)
-    if active:
-        details["active_model_id"] = active
-    rows = item.get("curated_models")
-    if not isinstance(rows, list):
-        return details
-    variants = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        key = _identifier(row.get("key"), voice=False)
-        if not key or key in variants:
-            continue
-        variant = {"key": key, "label": _label(row.get("label")) or key}
-        repo = _identifier(row.get("repo_id"), voice=False)
-        if repo:
-            variant["repo_id"] = repo
-        variants[key] = variant
-        if len(variants) >= 64:
-            break
-    if variants:
-        details["curated_models"] = list(variants.values())
-    return details
-
-
 def _engine_details(item):
     """Keep independent probe, selection and residency facts without forwarding diagnostics."""
-    details = _submodel_details(item)
+    details = {}
     for key in ("available", "active", "installed", "loaded", "supports_cloning", "supports_instruct",
                 "supports_emotion", "supports_voice_design"):
         if isinstance(item.get(key), bool):
             details[key] = item[key]
-    evidence = item.get("execution_evidence")
-    if "loaded" not in details and isinstance(evidence, dict):
-        state = evidence.get("evidence_state")
-        if state in ("loaded", "subprocess_loaded_provider_unreported", "not_loaded"):
-            details["loaded"] = state != "not_loaded"
-    if item.get("routing_status") in ("accelerated", "cpu_fallback", "cpu_only"):
-        details["routing_status"] = item["routing_status"]
     device = _label(item.get("effective_device"))
     if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,48}", device):
         details["effective_device"] = device
     if item.get("instruct_vocabulary") in ("tags", "freeform"):
         details["instruct_vocabulary"] = item["instruct_vocabulary"]
-    codes = item.get("catalogue_language_codes") or item.get("languages") or item.get("supported_languages")
+    codes = item.get("languages") or item.get("supported_languages")
     if isinstance(codes, list):
         languages = {}
         for raw in codes:
@@ -208,19 +152,6 @@ def _engine_details(item):
                 break
         if languages:
             details["languages"] = list(languages)
-    presets = item.get("preset_voices")
-    if isinstance(presets, list):
-        voices = []
-        for raw in presets:
-            preset = _identifier(raw, voice=True)
-            if preset:
-                voices.append(preset)
-            if len(voices) >= 512:
-                break
-        if voices:
-            details["preset_voices"] = voices
-        if item.get("default_voice") in voices:
-            details["default_voice"] = item["default_voice"]
     return details
 
 
@@ -250,9 +181,7 @@ def _entries(rows, *, voice):
         identity = _identifier(raw_id, voice=voice)
         if not identity or identity in excluded:
             continue
-        metadata = item.get("voicestudio")
-        if (item.get("available") is False or item.get("routing_status") == "unavailable"
-                or (isinstance(metadata, dict) and metadata.get("kind") == "stt")):
+        if item.get("available") is False or item.get("kind") == "stt":
             excluded.add(identity)
             found.pop(identity, None)
             continue
@@ -265,21 +194,14 @@ def _entries(rows, *, voice):
 
 
 def discover() -> dict:
-    """Prefer one VoiceStudio inventory call and fetch only missing catalogs from fallback routes."""
-    inventory = _catalog("audio/voices")
-    engines = (inventory or {}).get("engines")
-    voices = (inventory or {}).get("voices")
-    # A nonempty inventory may consist solely of unavailable engines. A fallback list
-    # of aliases must not route users back to engines the native probe just rejected.
-    fallback = None if isinstance(engines, list) and engines else _catalog("models")
-    profiles = None if isinstance(voices, list) and voices else _catalog("voices")
-    if inventory is None and fallback is None and profiles is None:
+    """Read the configured service's model list and optional voice list on request."""
+    if not configured():
+        raise ExternalTTSError("Проверьте настройки внешнего синтеза.")
+    models = _catalog("models")
+    voices = _catalog("voices")
+    if models is None and voices is None:
         raise ExternalTTSError("Каталог локального сервера недоступен. Проверьте запуск сервера и ключ.")
-    if fallback:
-        engines = fallback["models"]
-    if profiles:
-        voices = profiles["voices"]
-    return {"models": _entries(engines, voice=False), "voices": _entries(voices, voice=True)}
+    return {"models": _entries(models, voice=False), "voices": _entries(voices, voice=True)}
 
 
 def _validate_wav(data):
@@ -301,8 +223,8 @@ def _validate_wav(data):
         raise ExternalTTSError("Сервер вернул повреждённый или неподдерживаемый WAV PCM 16 бит.") from None
 
 
-def synthesize(text: str, output: Path, *, model: str, voice: str, language: str,
-               instructions: str = "", seed: int | None = None, speed: float = 1) -> Path:
+def synthesize(text: str, output: Path, *, model: str, voice: str,
+               instructions: str = "", speed: float = 1) -> Path:
     """Render a saved provider voice into a caller-owned file, replacing it only on success."""
     try:
         options = validated_options({"model": model, "voice": voice, "instructions": instructions, "speed": speed})
@@ -312,15 +234,8 @@ def synthesize(text: str, output: Path, *, model: str, voice: str, language: str
         raise ExternalTTSError("Укажите текст длиной от 1 до 4096 символов.")
     instructions = options.pop("instructions")
     payload = {**options, "input": text, "response_format": "wav"}
-    native = uses_voicestudio_protocol()
     if instructions:
-        payload["instruct" if native else "instructions"] = instructions
-    if native and language and language != "auto":
-        payload["language"] = language
-    if native and seed is not None:
-        if type(seed) is not int:
-            raise ExternalTTSError("Параметр seed должен быть целым числом.")
-        payload["seed"] = seed
+        payload["instructions"] = instructions
     data = _request("audio/speech", payload)
     _validate_wav(data)
     output = Path(output)

@@ -4,18 +4,29 @@ import json
 import sys
 
 
+def _f5_engine(job):
+    """Check the CPU weight budget before importing the heavyweight F5 runtime."""
+    from voice_studio.core.weight_plan import supports_f5, worker_plan
+
+    if supports_f5(job["device"], job["architecture"]):
+        plan = worker_plan("f5", job["checkpoint"])
+        if plan:
+            # The upstream loader briefly holds both initialized parameters and the EMA state.
+            # Map the complete state in place when even this temporary copy would not fit.
+            if plan.mode == "staged" or plan.budget < 2 * plan.full:
+                from voice_studio.synthesis.f5_windows import WindowedF5
+                return WindowedF5(job, plan)
+
+    from f5_tts.api import F5TTS
+
+    return F5TTS(model=job["architecture"], ckpt_file=job["checkpoint"], vocab_file=job["vocab"],
+                 device=job["device"], vocoder_local_path=job["vocoder"])
+
+
 def synthesize(job):
     """Generate a WAV from a trusted checkpoint and the recorded references."""
     if job["model"] == "f5":
-        from f5_tts.api import F5TTS
-
-        engine = F5TTS(
-            model=job["architecture"],
-            ckpt_file=job["checkpoint"],
-            vocab_file=job["vocab"],
-            device=job["device"],
-            vocoder_local_path=job["vocoder"],
-        )
+        engine = _f5_engine(job)
         reference = job["references"][0]
         engine.infer(
             ref_file=reference["path"], ref_text=reference["text"],

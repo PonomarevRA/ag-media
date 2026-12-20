@@ -105,17 +105,30 @@ def render(job):
     from mlx_audio.tts.models.omnivoice.utils import create_voice_clone_prompt
     from mlx_audio.tts.utils import load_model
     from voice_paths import model_path
+    from voice_studio.core.weight_plan import worker_plan
 
     samples, rate = sf.read(path, dtype="float32", always_2d=True)
     if len(samples) < rate * 0.35 or not np.isfinite(samples).all() or np.max(np.abs(samples)) < 1e-4:
         raise ValueError("Для OmniVoice нужен слышимый образец речи.")
     mx.random.seed(job["seed"])
-    model = load_model(model_path("commercial", "omnivoice", "config.json").parent)
+
+    directory = model_path("commercial", "omnivoice", "config.json").parent
+    weights = directory / "model.safetensors"
+    plan = worker_plan("omnivoice", weights)
+    if plan.mode == "staged":
+        # This renderer owns a short-lived process. Avoid a second copy in the allocator cache.
+        mx.set_cache_limit(16 * 1024 ** 2)
+        model = load_model(directory, lazy=True)
+    else:
+        model = load_model(directory)
     if model.audio_tokenizer is None or model.text_tokenizer is None:
         raise ValueError("Не удалось загрузить токенизаторы OmniVoice.")
     tokens = create_voice_clone_prompt(str(path), tokenizer=model.audio_tokenizer, ref_text=transcript)
     if tokens.shape[0] == 0:
         raise ValueError("Не удалось извлечь голос из образца.")
+    if plan.mode == "staged":
+        from voice_studio.synthesis.omni_windows import after_prompt
+        after_prompt(model, tokens, weights, plan)
     estimator = RuleDurationEstimator()
     russian_dub = job.get("omniRussianDub", False) and job["language"] == "ru"
     prompt = job["references"][0]

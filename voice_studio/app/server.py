@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Lock, Thread
 import webbrowser
 
 from voice_paths import ensure_temporary_root, temporary_directory, workspace_temp
@@ -28,6 +28,7 @@ from voice_studio.speech.recognition import recognize
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES, WHISPER_LANGUAGES
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_BYTES, compatibility_preview, transcribe_media, transcribe_stream
 from voice_studio.app.http_transport import LoopbackRequestHandler
+from voice_studio.app import interface_language
 from voice_studio.app.dub_comparison import AUDIO_ROUTE, comparison_audio, comparison_labels, public_comparisons
 from voice_studio.app.media_pipeline import transcribe_uploaded_media
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES
@@ -46,6 +47,7 @@ from voice_studio.prosody.revolver import review_prosody
 from voice_studio.mcp.web_graph import read_graph
 from voice_studio.app.wiki_assets import wiki_asset
 from voice_studio.mod_api import mod_operation
+from voice_studio.mods.import_progress import ImportProgress
 from voice_studio.provision.jobs import ModelInstalls
 from voice_studio.mods import ModError
 from voice_studio.app.ui_bridge import UIBridge, handle_bridge
@@ -65,6 +67,8 @@ class StudioServer(ThreadingHTTPServer):
         """Give native and browser servers the same independent, ephemeral page broker."""
         self.ui_bridge = UIBridge()
         self.model_installs = ModelInstalls()
+        self.model_import = ImportProgress()
+        self.model_trial = Lock()
         self.analysis_runs = AnalysisRuns()
         super().__init__(*args, **kwargs)
 
@@ -115,7 +119,9 @@ class Handler(LoopbackRequestHandler):
             if not allowed:
                 return
             url = urlsplit(self.path)
-            if url.path in {"/wiki", "/wiki/"}:
+            if url.path == "/api/interface-language":
+                self.reply(200, interface_language.read(self.server.studio.root))
+            elif url.path in {"/wiki", "/wiki/"}:
                 locale = parse_qs(url.query).get("ui", ["ru"])[0]
                 self.send_response(302)
                 self.send_header("Location", "/wiki/Home.html" if locale == "en" else "/wiki/Home-ru.html")
@@ -159,6 +165,8 @@ class Handler(LoopbackRequestHandler):
 
                 query = parse_qs(url.query)
                 self.reply(200, translation_status(query.get("source", [None])[0], query.get("target", [None])[0]))
+            elif url.path == "/api/model-import-progress":
+                self.reply(200, self.server.model_import.read())
             elif url.path == "/api/model-install":
                 self.reply(200, self.server.model_installs.inventory())
             elif url.path == "/api/mods/pipeline":
@@ -256,6 +264,37 @@ class Handler(LoopbackRequestHandler):
                           (key, int(studio.demo), *parameters))
         path = studio.media / f"{key}.wav"
         return path if (recording or job) and path.is_file() else None
+
+    def compare_recognizers(self, language, data):
+        """Benchmark two enabled recognizers on one visible recording without changing routing."""
+        from voice_studio.mod_runtime import registry
+        from voice_studio.mods.benchmark import compare_models
+
+        key = data.get("recording")
+        candidates = data.get("candidates")
+        if not isinstance(candidates, list) or len(candidates) != 2:
+            raise ValueError("Выберите две модели распознавания.")
+        for candidate in candidates:
+            if (not isinstance(candidate, dict) or set(candidate) != {"id", "capability"}
+                    or not isinstance(candidate["id"], str)
+                    or candidate["capability"] not in ("speech.asr", "speech.asr.ru")):
+                raise ValueError("Выберите две модели распознавания.")
+        studio = self.server.studio
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
+            raise ValueError("Выбранная запись недоступна.")
+        path = studio.media / f"{key}.wav"
+        eligible = studio.rows("SELECT 1 FROM recordings WHERE id=? AND language=? AND archived=0 AND seconds<=30",
+                               (key, language))
+        if not eligible or path.is_symlink() or not path.is_file():
+            raise ValueError("Выберите запись до 30 секунд на текущем языке.")
+        reference = require_text(data.get("reference"), 500)
+        if not self.server.model_trial.acquire(blocking=False):
+            raise ValueError("Сравнение уже выполняется.")
+        try:
+            return compare_models(registry(), "speech.asr", candidates, path, reference, language=language,
+                                  include_transcript=True)
+        finally:
+            self.server.model_trial.release()
 
     def process_audio(self, language, data):
         """Stream an isolated processed copy of an existing visible recording."""
@@ -493,6 +532,13 @@ class Handler(LoopbackRequestHandler):
         with self.request_scope(write=True) as allowed:
             if not allowed:
                 return
+            if url.path == "/api/interface-language":
+                if self.headers.get_content_type() != "application/json":
+                    self.reply(415, {"error": "Expected application/json."})
+                    return
+                payload = self.body(interface_language.MAX_REQUEST_BYTES)
+                self.reply(200, interface_language.update(self.server.studio.root, payload))
+                return
             query = parse_qs(url.query, keep_blank_values=True)
             language = self.language(query, transcript=url.path in TRANSCRIPT_ROUTES)
             studio = self.server.studio
@@ -526,7 +572,11 @@ class Handler(LoopbackRequestHandler):
             if url.path.startswith('/api/mods/'):
                 try:
                     data = json.loads(self.body(256 * 1024))
-                    self.reply(200, mod_operation(url.path.rsplit('/', 1)[1], data))
+                    operation = url.path.rsplit('/', 1)[1]
+                    if operation == "install":
+                        self.reply(200, self.server.model_import.run(data))
+                    else:
+                        self.reply(200, mod_operation(operation, data))
                 except (ModError, ValueError, TypeError) as exc:
                     self.reply(400, {'error': str(exc)[:500]})
                 return
@@ -672,7 +722,9 @@ class Handler(LoopbackRequestHandler):
             data = json.loads(self.body(limit))
             if not isinstance(data, dict):
                 raise ValueError("Ожидался JSON-объект.")
-            if url.path == "/api/storage-delete":
+            if url.path == "/api/compare-recognizers":
+                self.reply(200, self.compare_recognizers(language, data))
+            elif url.path == "/api/storage-delete":
                 self.reply(200, self.server.storage.remove(data.get("id"), data.get("revision")))
             elif url.path == "/api/storage-clean":
                 self.reply(200, self.server.storage.clean_caches(data.get("revision")))

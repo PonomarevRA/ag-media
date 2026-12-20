@@ -311,9 +311,11 @@ class MediaModIntegrationTests(TestCase):
         def model_path(*parts):
             return absent / 'pytorch_model.bin' if parts[0] == 'vocos' else original_model_path(*parts)
         job = {'output': str(self.root / 'output.wav'), 'text': 'text', 'references': [], 'seed': 1}
-        with patch.object(engines, 'model_path', side_effect=model_path), patch.object(engines.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as process:
+        # Mock only the engine launch. Memory detection also uses subprocess on macOS.
+        with patch.object(engines, 'model_path', side_effect=model_path), patch.object(engines, 'subprocess') as runner:
+            runner.run.return_value = SimpleNamespace(returncode=0)
             engines.generate('f5', job, False)
-        request = json.loads(process.call_args.kwargs['input'])
+        request = json.loads(runner.run.call_args.kwargs['input'])
         self.assertEqual(request['vocoder'], str(resources['synthesis.vocoder-resource'].parent))
         (absent / 'segmentation.onnx').write_bytes(b'segmentation')
         with patch.object(speaker_diarization, 'MODEL_PATH', absent), patch.object(speaker_diarization, 'sherpa_ready', return_value=True):

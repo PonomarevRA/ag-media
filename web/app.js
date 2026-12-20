@@ -32,7 +32,8 @@ const state = {data: null, language: "ru", refs: new Set(), models: new Set(),
   referenceBatchNumbers: new Set(), referenceBatchReview: [],
   busy: false, toolsCaptureRevision: 0};
 const headerLanguage = installInterfaceLocale(document, () =>
-  Boolean(state.audio || byId("media-preview").hasAttribute("src") || !byId("media-dub").hidden));
+  Boolean(state.audio || byId("media-preview").hasAttribute("src") || !byId("media-dub").hidden ||
+    (state.data && byId("test-text").value !== state.data.testText)));
 installStudioDesign(document);
 const navigation = mountStudioNavigation(byId);
 mountStudioDocs(byId);
@@ -65,6 +66,19 @@ const mediaTools = mountMediaTranscript(request, () => state.language, dictionar
 mountEditorWorkspace(document);
 const settings = mountStudioSettings(byId, request, {
   materialUrl, openMaterial: openSavedMaterial, dismissMaterial: mediaTools.dismissMaterial,
+  context: () => ({language: state.language, recordings: state.data?.recordings || []}),
+  installed: () => refresh().catch(error => notice(error.message, true)),
+  tryModel: provider => act(async () => {
+    await refresh();
+    const current = synthesisEngines(state.data.engines).find(row => row.key === provider && row.model.ready);
+    if (!current) throw new Error(uiText("Модель сейчас недоступна. Обновите каталог."));
+    byId("external-tts-mode").value = "local";
+    byId("external-tts-mode").dispatchEvent(new Event("change"));
+    if (!byId("synthesis-compare").checked) state.models.clear();
+    state.models.add(current.id);
+    renderEngines();
+    showPage("/", "compare-title", true);
+  }),
 });
 const storage = mountStudioStorage(byId, request);
 const transcriptionLanguages = loadTranscriptionLanguages();
@@ -191,6 +205,11 @@ function renderEngines() {
     }));
     const native = key === "builtin." + id;
     if (native && engineDescriptions[id]) card.append(element("small", engineDescriptions[id]));
+    if (native && !model.ready && settings.installers.has(id)) {
+      const install = element("button", uiText("Проверить пакет"), {type: "button"});
+      install.onclick = () => settings.installers.inspect(id);
+      card.append(install);
+    }
     if (native && id === "chatterbox") {
       card.append(element("small", uiText("Пилот · лицензия MLX-токенизатора требует подтверждения для поставки")));
     }
@@ -849,7 +868,7 @@ function renderJobs() {
   byId("jobs-empty").hidden = Boolean(jobs.length);
   byId("jobs-empty").textContent = state.data.jobs.length ? uiText("По этому фильтру дублей нет.") :
     uiText("Здесь появятся сгенерированные дубли.");
-  takes.update(jobs, state.language + " " + scope);
+  takes.update(jobs, state.language + " " + scope, recordings);
   const counts = {queued: 0, running: 0, done: 0, failed: 0};
   for (const job of jobs) counts[job.status]++;
   const waiting = counts.queued + counts.running;
@@ -1567,7 +1586,7 @@ for (const id of ["reading-mode", "story-part"]) {
 function pageUrl(path, anchor = "") {
   const query = new URLSearchParams();
   if (state.language === "en") query.set("lang", "en");
-  if (uiLocale === "en") query.set("ui", "en");
+  if (uiLocale !== "ru" || new URLSearchParams(location.search).has("ui")) query.set("ui", uiLocale);
   return path + (query.size ? "?" + query : "") + (anchor ? "#" + anchor : "");
 }
 
@@ -1575,7 +1594,7 @@ function pageUrl(path, anchor = "") {
 function updatePageLinks() {
   document.querySelector(".brand").href = pageUrl("/");
   byId("studio-link").href = pageUrl("/");
-  byId("wiki-link").href = uiLocale === "en" ? "/wiki/Home.html" : "/wiki/Home-ru.html";
+  byId("wiki-link").href = uiLocale === "ru" ? "/wiki/Home-ru.html" : "/wiki/Home.html";
   byId("tools-link").href = pageUrl("/tools");
   byId("storage-link").href = pageUrl("/storage");
   byId("settings-link").href = pageUrl("/settings");

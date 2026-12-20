@@ -4,12 +4,14 @@ from pathlib import Path
 import stat
 import sys
 
+from voice_studio.core.weight_plan import budget_mib, catalog_plan
 from voice_studio.core.media_resources import host_memory_mib, resource_override
 from voice_studio.app.first_run import missing_tools
 from voice_studio.mods import ModError
 from voice_studio.mods.schema import identifier
 from voice_studio.provision import jobs
 from voice_studio.speech.whisper_assets import BASE_BYTES
+from voice_studio.synthesis import engines
 from voice_studio.synthesis.apple_translation import supported_platform
 
 from .catalog import CATALOG
@@ -79,14 +81,23 @@ def _weight_hint(model):
 
 
 def _installation(model, manifest, states):
-    """Reuse the installer's platform and prerequisite checks once per shared group."""
+    """
+    Check builtin model compatibility and installation using local metadata only.
+
+    Use the model's install group and cache results in states for this request.
+    Fall back to manifest availability for standalone weights. None means unknown.
+    """
     key = model["id"]
     install = model.get("installGroup")
     if install:
         if install not in states:
             group = jobs.GROUPS[install]
             try:
-                ready = jobs.group_ready(install, group)
+                # The Qwen installer also checks a dubbing pack that speech synthesis does not use.
+                if key in engines.commercial_voice.MODELS:
+                    ready = engines.commercial_voice.ready(key)
+                else:
+                    ready = jobs.group_ready(install, group)
             except (ImportError, OSError, TypeError, ValueError):
                 # An incomplete local environment or damaged metadata must not hide other models.
                 ready = False
@@ -148,10 +159,12 @@ def _metadata(provider, manifest, states, data_dir):
                 memoryMiB=mib, languages=list(model["languages"]), installGroup=model.get("installGroup"))
 
 
-def _exclusion(row, task, language, budget):
-    """Return the first unmet condition, leaving unrelated providers visible."""
-    if task and task not in {row["group"], row["capability"]}:
-        return "Другая задача"
+def _exclusion(row, language, budget):
+    """
+    Return the first unmet condition for a provider row, or an empty string.
+
+    An empty language skips language filtering. The budget covers weights in MiB.
+    """
     if row["compatible"] is False:
         return "Платформа не поддерживается"
     if not row["enabled"]:
@@ -160,7 +173,10 @@ def _exclusion(row, task, language, budget):
         return "Язык не поддерживается"
     if language and row["group"] in {"tts", "asr"} and not row["languages"]:
         return "Поддержка языка не подтверждена"
-    if row["memoryMiB"] and row["memoryMiB"] > budget:
+    if "weightPlan" in row:
+        if row["weightPlan"]["mode"] == "blocked":
+            return "Недостаточно памяти для одного блока"
+    elif row["memoryMiB"] and row["memoryMiB"] > budget:
         return f"Размер весов превышает бюджет {budget} МиБ"
     if row["capability"].endswith("-resource") or row["capability"].startswith("prosody."):
         return "Вспомогательный ресурс"
@@ -173,16 +189,82 @@ def _exclusion(row, task, language, budget):
     return ""
 
 
+def _synthesis_route(row, slots, override):
+    """
+    Attach production synthesis slots to a TTS row and return any routing restriction.
+
+    The slots come from the active engine mode. An explicit override serves all of
+    them, including when it has no dedicated slot.
+    """
+    key = row["id"].removeprefix("builtin.")
+    builtin = row["origin"] == "builtin"
+    source = "research" if key in engines.RESEARCH_MODELS else "slot"
+    if not builtin:
+        source = "mod"
+    elif key == "fish":
+        source = "service"
+    route = dict(source=source, slots=[], state="blocked", action="none")
+    row["synthesis"] = route
+    if override:
+        if override != row["id"]:
+            route.update(state="overridden", action="change_provider")
+            return "Для синтеза выбран другой провайдер"
+        route.update(source="override", slots=list(slots))
+    elif builtin and key in slots:
+        route["slots"] = [key]
+    elif builtin and key in engines.RESEARCH_MODELS:
+        route.update(state="requires_mode", action="enable_research")
+        return "Отдельный выбор модели доступен в исследовательском режиме"
+    return ""
+
+
+def _synthesis_status(row, language, exclusion):
+    """
+    Set the next action for a routed row and return why it cannot be recommended.
+
+    Preserve any platform, language or budget exclusion. For research engines,
+    verify the runtime and companion files required for the normalized language.
+    """
+    route = row["synthesis"]
+    if not row["enabled"] or row["compatible"] is False:
+        return exclusion
+    if row["origin"] != "builtin" or not route["slots"]:
+        route.update(state="unchecked", action="check")
+        return exclusion or "Установка не проверена"
+    key = row["id"].removeprefix("builtin.")
+    if key == "fish":
+        # native_tts_readiness would issue a health request to the local server.
+        route.update(state="connect", action="connect")
+        return "Проверка подключения к Fish Speech выполняется при синтезе"
+    if exclusion:
+        if not row["installed"] and not row["installGroup"]:
+            route.update(state="connect", action="connect")
+        return exclusion
+    if not row["installed"]:
+        route.update(state="download", action="download")
+        return "Доступно для установки"
+    if key in engines.RESEARCH_MODELS:
+        ready, reason = engines.native_tts_readiness(key, language)
+        if not ready:
+            route.update(state="connect", action="connect")
+            return reason
+    route.update(state="ready", action="try")
+    return ""
+
+
 def _priority(row):
     """Prefer installed models and explicit choices, then smaller known weights."""
     return (not row["installed"], not row["selected"], row["memoryMiB"] or float("inf"), row["id"])
 
 
 def enrich_catalog(compact, full, *, language=None, task=None, memory_mib=None, data_dir=None):
-    """Return a new provider list with one suggestion per capability, without changing settings.
+    """
+    Return a new provider list with at most one suggestion per capability.
 
-    Task accepts a group or capability. Memory is a MiB budget for weight size only.
-    Missing values stay unknown, including third-party installation and compatibility.
+    Match compact providers to full manifests from the same revision. Filter by optional
+    language and task (group or capability). Use memory_mib for weight size only and
+    data_dir to inspect private imports. Only routed, ready speech engines qualify.
+    Raise ModError for invalid filters or a nonpositive budget.
     """
     budget = memory_mib
     if budget is None:
@@ -201,11 +283,28 @@ def enrich_catalog(compact, full, *, language=None, task=None, memory_mib=None, 
     providers = []
     states = {}
     best = {}
+    weight_budget = memory_mib
+    slots = engines.MODELS if engines.research_enabled() else engines.commercial_voice.MODELS
+    override = compact.get("selections", {}).get("synthesis.tts")
     for provider in compact["providers"]:
         metadata = _metadata(provider, manifests[provider["id"]], states, data_dir)
         row = dict(provider, **metadata, recommended=False)
+        if (row["origin"] == "builtin" and row["installed"] and row["compatible"] is not False
+                and row["id"] in {"builtin.f5", "builtin.omnivoice"}):
+            if weight_budget is None:
+                weight_budget = budget_mib()
+            paths = manifests[row["id"]]["availability"].get("files", [])
+            plan = catalog_plan(row["id"].removeprefix("builtin."), paths, weight_budget)
+            if plan:
+                row["weightPlan"] = plan
         providers.append(row)
-        row["reason"] = _exclusion(row, task, language, budget)
+        reason = _exclusion(row, language, budget)
+        if row["capability"] == "synthesis.tts":
+            route_reason = _synthesis_route(row, slots, override)
+            reason = route_reason or _synthesis_status(row, language, reason)
+        if task and task not in {row["group"], row["capability"]}:
+            reason = "Другая задача"
+        row["reason"] = reason
         if row["reason"]:
             continue
         row["reason"] = "Подходит для задачи"
@@ -217,7 +316,9 @@ def enrich_catalog(compact, full, *, language=None, task=None, memory_mib=None, 
         parts = ["Установлено" if row["installed"] else "Доступно для установки"]
         if language and language in row["languages"]:
             parts.append(language.upper())
-        if row["memoryMiB"]:
+        if "weightPlan" in row:
+            parts.append("Загрузка по слоям" if row["weightPlan"]["mode"] == "staged" else "Полная загрузка")
+        elif row["memoryMiB"]:
             parts.append(f'веса ≈ {row["memoryMiB"]} МиБ при бюджете {budget} МиБ')
         else:
             parts.append("размер весов неизвестен")

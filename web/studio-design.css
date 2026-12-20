@@ -8,7 +8,8 @@
 body { padding-inline-start: var(--sidebar-width); }
 .studio-sidebar {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline: 0 auto;
   width: var(--sidebar-width);
   overflow: auto;
   background: var(--surface);
@@ -110,7 +111,8 @@ button.studio-icon.studio-quiet-action:hover:not(:disabled) {
   outline-offset: 2px;
 }
 .studio-drawer {
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline: 0 auto;
   margin: 0;
   width: min(21rem, 92vw);
   max-width: none;
@@ -237,7 +239,19 @@ button.studio-icon.studio-quiet-action:hover:not(:disabled) {
 .settings-appearance { grid-column: span 5; }
 .settings-page h1 { font-size: clamp(1.35rem, 4vw, 2.6rem); letter-spacing: -.03em; }
 .settings-page :is(h1, h2, summary, label) { overflow-wrap: anywhere; }
-.settings-languages { align-self: start; grid-column: span 3; }
+.settings-languages { align-self: start; grid-column: span 3; overflow-wrap: anywhere; }
+/* Keep elapsed time and waveform controls ordered from start to end in RTL layouts. */
+:root[dir="rtl"] :is(.editor-timeline, .studio-player, .deck-timeline-axis) { direction: ltr; }
+#language-packs { margin-block-start: .5rem; border-block-end: 1px solid var(--line); }
+#language-packs summary { cursor: pointer; padding-block: .75rem; color: var(--accent); }
+#language-packs p { margin-block: 0 .65rem; line-height: 1.45; }
+#language-packs small { display: block; line-height: 1.45; }
+#language-packs button { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.language-actions, #language-list li { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-end: .75rem; }
+#language-list { list-style: none; padding: 0; }
+#language-list :is(strong, small) { flex: 1 0 100%; min-width: 0; }
+#language-status:not(:empty) { margin-block-start: .65rem; }
+#language-error { margin-block: .5rem; }
 .settings-grid .language { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
 .settings-grid select { width: 100%; min-inline-size: 0; }
 .settings-materials { grid-column: 1 / -1; }

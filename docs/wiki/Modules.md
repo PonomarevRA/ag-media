@@ -23,6 +23,7 @@ Request routing, stored materials, history and bounded local file serving; not m
 | `voice_studio/app/first_run.py` | Prepare local transcription from a checkout, then open the Studio. |
 | `voice_studio/app/http_transport.py` | HTTP transport for the studio's loopback server. |
 | `voice_studio/app/image_analysis.py` | Adapt a bounded browser image upload to the same local vision worker used by screenshot MCP. |
+| `voice_studio/app/interface_language.py` | Workspace-scoped interface preferences shared by desktop and browser loopback ports. |
 | `voice_studio/app/live_capture.py` | Bounded local analysis for explicitly selected browser tab fragments. |
 | `voice_studio/app/media_pipeline.py` | Reuse the graph's bounded source pipeline for long uploads instead of truncating audio. |
 | `voice_studio/app/screen_capture.py` | Recognize native screen-capture audio and join saved observations on the playback clock. |
@@ -59,6 +60,7 @@ Shared stages, thread budgets, locks and cache lifetime reused by processing han
 | `voice_studio/core/storage_winlock.py` | Windows shared and exclusive leases on byte zero of the storage lock file. |
 | `voice_studio/core/tool_names.py` | The finite page-operation allowlist; no legacy aliases or runtime imports. |
 | `voice_studio/core/voice_registry_lock.py` | Serialize writers to one source's private voice registry without locking UI parsing. |
+| `voice_studio/core/weight_plan.py` | Calibrate a reusable transformer prefix and one live block from local tensor sizes. |
 | `voice_studio/core/worker_process.py` | Build child commands for modules owned by the installed Studio package. |
 | `voice_studio/core/workspace_lock.py` | Cross-platform, process-lifetime ownership for one writable Studio workspace. |
 
@@ -386,10 +388,12 @@ TTS adapters, corpora, attempts, metrics, block assembly, dubbing timing and bac
 | `voice_studio/synthesis/engines.py` | Local engine adapters and audio preparation for Voice Studio. |
 | `voice_studio/synthesis/expressive_dub.py` | Postprocess emphasis and relative pitch in time-aligned dubbing cues. |
 | `voice_studio/synthesis/external_quality.py` | Conservative signal checks on a freshly rendered external take, before dubbing. |
-| `voice_studio/synthesis/external_tts.py` | Opt-in VoiceStudio speech over loopback HTTP. Only text and saved voice IDs leave Studio. |
+| `voice_studio/synthesis/external_tts.py` | Opt-in OpenAI-compatible speech over loopback HTTP. Only text and saved voice IDs leave Studio. |
+| `voice_studio/synthesis/f5_windows.py` | CPU F5 inference with a resident prefix and a single mapped DiT block at a time. |
 | `voice_studio/synthesis/fragment_similarity.py` | Compare the voice in matching, timed word windows from an original and a take. |
 | `voice_studio/synthesis/generated_media.py` | Publish local prompt-based audio or video from a selected, explicitly trusted mod. |
 | `voice_studio/synthesis/omni_dub.py` | Reuse a verified longer Russian take for short lines by the same speaker. |
+| `voice_studio/synthesis/omni_windows.py` | Stream OmniVoice decoder layers from the pinned BF16 checkpoint after cloning. |
 | `voice_studio/synthesis/omnivoice.py` | Local OmniVoice cloning with one transcribed reference per take. |
 | `voice_studio/synthesis/pronunciation.py` | Literal, opt-in respellings shared by preview, synthesis and video dubbing. |
 | `voice_studio/synthesis/prosody_alignment.py` | Acoustic phrase placement and conservative F0 transfer, independent of any TTS model. |
@@ -506,12 +510,15 @@ Forms, navigation, capture, players, timelines, inspectors, overlays and WebMCP.
 | `web/external-tts.js` | Displays external synthesis settings and changes across takes. |
 | `web/facial-expression-view.js` | Compact presentation of measured expression statistics in face/speaker profiles. |
 | `web/facial-expressions.js` | Expression interval/label normalization, lane groups and bounded UI/MCP statistics. |
-| `web/i18n.js` | RU/EN interface selection, message translation and persisted browser locale. |
+| `web/i18n.js` | Switch interface languages independently of speech, with English fallback for missing translations. |
 | `web/image-analysis-model.js` | Image import validation and normalized visual result groups. |
 | `web/image-analysis.js` | Image import, background analysis, preview overlays and result inspection. |
+| `web/language-packs.js` | Validate, export and load local interface dictionaries. |
+| `web/language-panel.js` | Install, replace and remove interface language packs in Studio settings. |
 | `web/mcp-bridge.js` | Context revisions and the live page channel for local MCP clients. |
 | `web/media-transcript.js` | Media upload/analysis and saved-transcript UI controller with shared report-layer installation. |
 | `web/messages-en.js` | English UI message catalogue keyed by the original Russian strings. |
+| `web/model-trials.js` | Import models and compare two recognizers on the same recording. |
 | `web/morpheme-graph.js` | Morpheme/syllable graph, synthesis block and fragment presentation. |
 | `web/music-sample.js` | Background-music sample extraction and auditioning UI. |
 | `web/person-layer.js` | Clothing-mask export requests and packing source/settings for the existing contract. |
@@ -542,6 +549,7 @@ Forms, navigation, capture, players, timelines, inspectors, overlays and WebMCP.
 | `web/studio-shell.js` | Sidebar-to-icon-rail collapse, preference persistence and hidden-label hints. |
 | `web/studio-storage.js` | Storage inventory, cleanup candidates and explicit user operations. |
 | `web/synthesis-setup.js` | Matches synthesis settings to available local voices. |
+| `web/take-audition.js` | Blind listening test for two or three takes of a single line. |
 | `web/timeline-intervals.js` | Active-interval lookup and segment selection within the timeline viewport. |
 | `web/timeline-spectrogram.js` | Timeline spectrogram with source timestamps and gaps in measured coverage. |
 | `web/timeline-waveform.js` | Draws measured sound peaks on the timeline and preserves gaps without evidence. |

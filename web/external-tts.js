@@ -43,24 +43,6 @@ export function synthesisSelection(state, mode, fields, discoveredModels = []) {
   return {payload, missing, local};
 }
 
-/** VoiceStudio controls each engine's variant. Only the engine ID belongs in the speech request. */
-function submodelHints(model) {
-  const hints = [];
-  const variants = model.curated_models || [];
-  const active = model.active_model_id;
-  if (active) {
-    const selected = variants.find(item => item.key === active) || variants.find(item => item.repo_id === active);
-    const title = selected?.label && selected.label !== active ? `${selected.label} (${active})` : active;
-    hints.push(`${uiText("Активная подмодель")} — ${title}`);
-  }
-  if (variants.length) {
-    const labels = variants.slice(0, 5).map(item => item.label || item.key);
-    if (variants.length > labels.length) labels.push("…");
-    hints.push(`${uiText("Варианты в VoiceStudio")} — ${labels.join(", ")}`);
-  }
-  return hints;
-}
-
 /** Regional codes share a language. An incomplete list is advisory only. */
 function languageNotListed(language, codes) {
   if (!["ru", "en"].includes(language)) return false;
@@ -81,13 +63,12 @@ export function engineHints(model, voice, language) {
     else if (model.loaded) engine.push(uiText("Загружена в память"));
     else if (model.installed) engine.push(uiText("Установлена"));
     else if (model.available) engine.push(uiText("Доступна"));
-    engine.push(...submodelHints(model));
     if (model.effective_device) engine.push(model.effective_device);
     if (model.languages?.length) {
       const languages = model.languages.slice(0, 5).join(", ");
       engine.push(model.languages.length > 5 ? languages + "…" : languages);
       if (languageNotListed(language, model.languages)) {
-        engine.push(uiText("Языка синтеза нет в списке модели. Проверь поддержку в VoiceStudio."));
+        engine.push(uiText("Языка синтеза нет в списке модели. Проверь поддержку языка у сервиса."));
       }
     }
     if (model.supports_cloning) engine.push(uiText("Клонирование голоса"));
@@ -198,7 +179,8 @@ export function mountExternalTts(find, request, onChange) {
       if (!ready) mode.value = "local";
       mode.disabled = working || !ready;
       find("external-tts-settings").hidden = !ready;
-      find("external-tts-unavailable").hidden = ready || !state.data;
+      find("external-tts-source").hidden = !ready;
+      find("external-tts-options").hidden = !ready;
       find("external-tts-active").hidden = mode.value === "local";
       return this.selection(state);
     },

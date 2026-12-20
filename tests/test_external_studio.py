@@ -35,7 +35,8 @@ class Companion(BaseHTTPRequestHandler):
         self.server.calls.append((self.path, None))
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b'{"engines":[{"id":"demo-engine"}],"voices":[{"voice_id":"saved"}]}')
+        data = [{"id": "demo-engine"}] if self.path == "/v1/models" else [{"voice_id": "saved"}]
+        self.wfile.write(json.dumps({"data": data}).encode())
 
     def do_POST(self):
         """Record the exact JSON boundary and return the test waveform."""
@@ -70,7 +71,7 @@ class ExternalStudioTests(IsolatedAsyncioTestCase):
         self.provider.audio = quiet_wav()
         self.enterContext(patch.dict(os.environ, {
             "AG_MEDIA_TTS_BASE_URL": f"http://127.0.0.1:{self.provider.server_port}/v1",
-            "AG_MEDIA_TTS_PROTOCOL": "voicestudio", "AG_MEDIA_TTS_API_KEY": "test", "NO_PROXY": "127.0.0.1",
+            "AG_MEDIA_TTS_API_KEY": "test", "NO_PROXY": "127.0.0.1",
         }))
         self.enterContext(patch("voice_studio.app.studio.Tracking"))
         self.studio = Studio(self.root)
@@ -108,12 +109,12 @@ class ExternalStudioTests(IsolatedAsyncioTestCase):
         self.assertEqual(job["externalQuality"]["trimStartMs"], 380)
         with wave.open(job["wavPath"]) as take:
             self.assertEqual(take.getparams()[:3], (1, 2, 24000))
-        self.assertEqual([path for path, _ in self.provider.calls], ["/v1/audio/voices", "/v1/audio/speech"])
-        body = self.provider.calls[1][1]
+        self.assertEqual([path for path, _ in self.provider.calls], ["/v1/models", "/v1/voices", "/v1/audio/speech"])
+        body = self.provider.calls[-1][1]
         self.assertEqual(body["input"], "Прошло пять минут.")
-        self.assertEqual(body["instruct"], "soft")
+        self.assertEqual(body["instructions"], "soft")
         self.assertEqual(body["speed"], 1.1)
-        self.assertEqual(set(body), {"input", "voice", "model", "language", "instruct", "response_format", "speed"})
+        self.assertEqual(set(body), {"input", "voice", "model", "instructions", "response_format", "speed"})
 
     async def test_pronunciation_round_trip(self):
         """Preview is local. The UI, MCP, synthesis, recognition and history agree on the spoken script."""
@@ -192,6 +193,19 @@ class ExternalStudioTests(IsolatedAsyncioTestCase):
                          ["Прошло пять минут.", "Прошло пять минут?"])
         self.assertNotIn(original, json.dumps(self.provider.calls))
 
+    def test_default_studio_has_no_http_engine(self):
+        """Local synthesis remains available without an HTTP server."""
+        with patch.dict(os.environ, AG_MEDIA_TTS_BASE_URL=""):
+            state = self.studio.state("ru")
+            self.assertIn("qwen", state["engines"])
+            self.assertNotIn("external", state["engines"])
+            self.assertNotIn("external", state["modelNames"])
+            with self.assertRaises(ValueError):
+                self.studio.external_catalog()
+            with self.assertRaises(ValueError):
+                self.studio.synthesize("ru", self.request)
+        self.assertFalse(self.provider.calls)
+
     def test_no_implicit_external_access(self):
         """Reject ambiguous choices, URLs and demo jobs before contacting the companion."""
         for overrides in ({"externalTts": None}, {"externalTts": {**self.options, "url": "http://example.org"}},
@@ -205,15 +219,16 @@ class ExternalStudioTests(IsolatedAsyncioTestCase):
             self.studio.external_catalog()
         self.assertFalse(self.provider.calls)
 
-    def test_profile_seed_on_first_take_and_independent_repeats(self):
-        """Only deliberately repeated takes override the provider's saved seed."""
+    def test_repeated_takes_preserve_scores(self):
+        """Each independent take is scored without inventing a provider seed."""
         original = self.studio.record("ru", self.request["text"], quiet_wav())
         with patch("voice_studio.app.studio.measure", return_value={"whisper_word_error_rate": 0.1}):
             ids = self.studio.synthesize("ru", {**self.request, "comparison": original, "repeats": 3})
             self.studio.worker.shutdown()
         jobs = [self.studio.synthesis_result("ru", key) for key in ids]
         self.assertNotIn("seed", self.provider.calls[0][1])
-        self.assertEqual(len({record["seed"] for record in jobs}), 3)
+        self.assertEqual(len(jobs), 3)
+        self.assertTrue(all(record["seed"] is None for record in jobs))
         for job, (_, body) in zip(jobs, self.provider.calls):
             self.assertEqual(job["seed"], body.get("seed"))
             self.assertEqual(job["word_error_rate"], 0.1)
@@ -231,9 +246,9 @@ class ExternalStudioTests(IsolatedAsyncioTestCase):
                          ["Первая. Вторая.", "Первая.", "Вторая."])
 
     def test_generic_repeat_pairs_do_not_claim_native_seeds(self):
-        """A generic local service can compare takes without accepting VoiceStudio extensions."""
+        """The baseline for each unseeded HTTP take belongs to the same requested round."""
         original = self.studio.record("ru", self.request["text"], quiet_wav())
-        with patch.dict(os.environ, AG_MEDIA_TTS_PROTOCOL="openai"), patch("voice_studio.app.studio.measure", return_value={}):
+        with patch("voice_studio.app.studio.measure", return_value={}):
             ids = self.studio.synthesize("ru", {**self.request, "comparison": original, "repeats": 2,
                                                 "prosody": {"tone": "question"}})
             self.studio.worker.shutdown()

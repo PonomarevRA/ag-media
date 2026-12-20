@@ -1,3 +1,5 @@
+import {uiText} from "./i18n.js";
+
 /** Report one clamped inner-edge width for pointer and keyboard, leaving geometry to the host grid. */
 export function bindResizablePanel({
   panel,
@@ -28,12 +30,12 @@ export function bindResizablePanel({
   handle.setAttribute(
     "aria-label",
     edge === "right"
-      ? "Изменить ширину левой панели"
-      : "Изменить ширину правой панели",
+      ? uiText("Изменить ширину левой панели")
+      : uiText("Изменить ширину правой панели"),
   );
   handle.tabIndex = 0;
   handle.title =
-    "Потяните границу или используйте стрелки; Home / End — минимальная / максимальная ширина";
+    uiText("Потяните границу или используйте стрелки; Home / End — минимальная / максимальная ширина");
   panel.classList.add("ag-resizable-panel");
   panel.append(handle);
   let width = initialWidth,

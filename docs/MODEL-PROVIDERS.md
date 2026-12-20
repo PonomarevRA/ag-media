@@ -101,8 +101,8 @@ with discovered providers, local files and platform requirements.
 Use a capability or a group (`tts`, `asr`, `video`, `objects`, `depth`, `cleanup`, `audio`, `other`).
 The budget covers estimated weight size. Peak working memory can be higher.
 `media_models_list(capability="synthesis.tts", includeExternal=True)` also queries
-VoiceStudio on loopback for active and curated models. Studio leaves VoiceStudio's
-global model selection unchanged.
+the loopback server specified by `AG_MEDIA_TTS_BASE_URL`. No endpoint is assumed.
+Only the built-in models and installed providers appear in the Studio model manager.
 
 Call `media_models_packages()` for bundled downloads and progress through the local
 Studio server. Pass an advertised `installGroup` to start a download. For independent
@@ -276,6 +276,3 @@ response. Use `media_synthesize` to verify and publish the actual generated file
   and variant are saved together. On a stale revision, refresh before retrying.
   Running analyses and queued speech takes retain their captured settings.
   The settings hash contributes to the relevant analysis cache key.
-- External VoiceStudio engines have their own selection state. Studio shows
-  `active_model_id` and the provider's `curated_models` when reported. Speech
-  requests use the engine ID and leave the remote global selection unchanged.

@@ -1,4 +1,4 @@
-"""Exercise VoiceStudio HTTP framing offline without any voice recordings or installed models."""
+"""Exercise local TTS HTTP framing offline without any voice recordings or installed models."""
 
 from io import BytesIO
 import json
@@ -51,17 +51,16 @@ class ExternalSpeechTests(TestCase):
         self.addCleanup(folder.cleanup)
         self.output = Path(folder.name) / "take.wav"
         self.enterContext(patch.dict(os.environ, {
-            "AG_MEDIA_TTS_BASE_URL": "http://localhost:3900/v1/",
+            "AG_MEDIA_TTS_BASE_URL": "http://localhost:8000/v1/",
             "AG_MEDIA_TTS_API_KEY": "fixture",
-            "AG_MEDIA_TTS_PROTOCOL": "voicestudio",
             "http_proxy": "http://proxy.invalid",
         }))
         self.connect = self.enterContext(patch("socket.create_connection"))
 
-    def render(self, seed=None):
+    def render(self):
         """Request one known model and saved profile without relying on discovery."""
         return tts.synthesize("Привет!", self.output, model="tts-1", voice="local-id",
-                              language="ru", instructions="calm", seed=seed)
+                              instructions="calm")
 
     def test_explicit_local_endpoint(self):
         """None of the invalid URLs may send a request or expose embedded credentials."""
@@ -75,100 +74,34 @@ class ExternalSpeechTests(TestCase):
                     self.render()
         self.connect.assert_not_called()
 
-    def test_voice_studio_catalog(self):
+    def test_local_catalog(self):
         """Preserve provider profile IDs even when names collide and strip extra fields."""
         models = FakeSocket(b'{"data":["tts-1",null,"tts-1","qwen","whisper-1",'
-                            b'{"id":"asr","voicestudio":{"kind":"stt"}}]}')
+                            b'{"id":"asr","kind":"stt"}]}')
         voices = FakeSocket(b'{"voices":[{"voice_id":"a","name":"A","path":"local"},{"id":"b","name":"A"}]}')
-        missing = FakeSocket(b"", 404)
-        self.connect.side_effect = [missing, models, voices]
+        self.connect.side_effect = [models, voices]
         self.assertTrue(tts.configured())
         self.assertEqual(tts.discover(), {
             "models": [{"id": "tts-1", "name": "tts-1"}, {"id": "qwen", "name": "qwen"}],
             "voices": [{"id": "a", "name": "A"}, {"id": "b", "name": "A"}]})
         self.assertIn(b"GET /v1/models ", models.request)
-        self.assertIn(b"GET /v1/audio/voices ", missing.request)
         self.assertIn(b"GET /v1/voices ", voices.request)
 
-    def test_voice_studio_inventory_in_one_request(self):
-        """One successful native inventory supplies both profiles and installed engines."""
-        inventory = FakeSocket(b'{"engines":[{"id":"qwen","name":"Qwen","available":true},'
-                               b'{"id":"offline","available":false}],"voices":[{"voice_id":"saved"}]}')
-        self.connect.side_effect = [inventory]
-        self.assertEqual(tts.discover(), {"models": [{"id": "qwen", "name": "Qwen", "available": True}],
-                                          "voices": [{"id": "saved", "name": "saved"}]})
-        self.assertIn(b"GET /v1/audio/voices ", inventory.request)
-        self.connect.assert_called_once()
-
-    def test_native_capabilities_are_separate_and_bounded(self):
-        """Probe success does not imply active selection, installed weights or loaded memory."""
-        inventory = {
-            "engines": [
-                {"id": "omni", "display_name": "OmniVoice", "available": True, "supports_cloning": True,
-                 "supports_instruct": False, "instruct_vocabulary": "tags", "supports_emotion": False,
-                 "catalogue_language_codes": ["ru", "en-US", "ru", 1, None, "file:///tmp/x"],
-                 "effective_device": "cpu", "routing_status": "cpu_fallback",
-                 "execution_evidence": {"evidence_state": "not_loaded"}, "setup_snippet": "secret"},
-                {"id": "alternative", "installed": True, "active": False, "supports_cloning": None,
-                 "execution_evidence": {"evidence_state": "subprocess_loaded_provider_unreported"},
-                 "preset_voices": ["one", "/tmp/bad.wav", "two"], "default_voice": "two"},
-                {"id": "unknown", "available": "yes", "active": 1, "loaded": None,
-                 "execution_evidence": {"evidence_state": "probe_error"}, "effective_device": "file:///tmp/x"},
-            ],
-            "voices": [{"voice_id": "id", "language": "ru", "type": "profile", "path": "/tmp/input.wav"},
-                       {"voice_id": "alloy", "type": "openai_alias", "language": None}],
-        }
-        self.connect.side_effect = [FakeSocket(json.dumps(inventory).encode())]
+    def test_model_metadata_is_bounded(self):
+        """Keep valid hints and reject unavailable duplicates and private diagnostics."""
+        models = [{"id": "tts", "languages": ["ru", "en-US", "ru", 1, "file:///tmp/x"],
+                   "effective_device": "cpu", "supports_cloning": True, "details": "private"},
+                  "a", {"id": "a", "available": False}, {"id": "b", "available": False}, "b"]
+        self.connect.side_effect = [FakeSocket(json.dumps(models).encode()), FakeSocket(b"", 404)]
         self.assertEqual(tts.discover(), {
-            "models": [
-                {"id": "omni", "name": "OmniVoice", "available": True, "supports_cloning": True,
-                 "supports_instruct": False, "instruct_vocabulary": "tags", "supports_emotion": False,
-                 "languages": ["ru", "en-US"], "effective_device": "cpu", "routing_status": "cpu_fallback",
-                 "loaded": False},
-                {"id": "alternative", "name": "alternative", "installed": True, "active": False,
-                 "loaded": True, "preset_voices": ["one", "two"], "default_voice": "two"},
-                {"id": "unknown", "name": "unknown"}],
-            "voices": [{"id": "id", "name": "id", "language": "ru", "type": "profile"},
-                       {"id": "alloy", "name": "alloy", "type": "openai_alias"}],
+            "models": [{"id": "tts", "name": "tts", "languages": ["ru", "en-US"],
+                        "effective_device": "cpu", "supports_cloning": True}],
+            "voices": [],
         })
-
-    def test_native_variants_are_bounded_engine_metadata(self):
-        """Only safe, distinct variants survive, even when the selection is outside the list."""
-        variants = [None, {"key": "../bad"}, {"key": "base", "label": "Base", "repo_id": "org/Base",
-                                             "path": "/tmp/private"}, {"key": "base", "label": "Duplicate"},
-                    {"key": "fallback", "label": "x" * 257, "repo_id": "file:///tmp/private"}]
-        variants.extend({"key": str(index)} for index in range(70))
-        engines = [{"id": "tts", "active_model_id": "org/Custom", "curated_models": variants},
-                   {"id": "other", "active_model_id": "/tmp/bad", "curated_models": {}}]
-        self.connect.side_effect = [FakeSocket(json.dumps({"engines": engines, "voices": ["alloy"]}).encode())]
-        model, other = tts.discover()["models"]
-        self.assertEqual(other, {"id": "other", "name": "other"})
-        self.assertEqual(model["active_model_id"], "org/Custom")
-        self.assertEqual(len(model["curated_models"]), 64)
-        self.assertEqual(model["curated_models"][:2], [
-            {"key": "base", "label": "Base", "repo_id": "org/Base"},
-            {"key": "fallback", "label": "fallback"},
-        ])
-        self.connect.assert_called_once()
-
-    def test_all_unavailable_cannot_be_revived_by_fallback(self):
-        """Explicitly unavailable engines override aliases and duplicate entries in either order."""
-        rows = ["a", {"id": "a", "available": False}, {"id": "b", "routing_status": "unavailable"}, "b"]
-        response = FakeSocket(json.dumps({"engines": rows, "voices": ["alloy"]}).encode())
-        self.connect.side_effect = [response, FakeSocket(b'{"data":["a","b","tts-1"]}')]
-        self.assertEqual(tts.discover()["models"], [])
-        self.connect.assert_called_once()
-
-    def test_fallback_does_not_infer_engine_readiness(self):
-        """An alias can route to an active engine without identifying the engine itself."""
-        models = FakeSocket(b'{"data":[{"id":"tts-1","voicestudio":{"kind":"tts","alias_for_active_engine":true}},'
-                            b'{"id":"offline","available":false},{"id":"cpu","routing_status":"unavailable"}]}')
-        self.connect.side_effect = [FakeSocket(b'{"voices":["alloy"]}'), models]
-        self.assertEqual(tts.discover()["models"], [{"id": "tts-1", "name": "tts-1"}])
 
     def test_full_catalog_failure(self):
         """An unreachable server must not look like a healthy empty inventory."""
-        self.connect.side_effect = [OSError(), FakeSocket(b"invalid"), FakeSocket(b"", 404)]
+        self.connect.side_effect = [OSError(), FakeSocket(b"invalid")]
         with self.assertRaises(tts.ExternalTTSError):
             tts.discover()
 
@@ -188,58 +121,46 @@ class ExternalSpeechTests(TestCase):
                 tts.validated_options(invalid)
         self.connect.assert_not_called()
 
-    def test_voice_studio_defaults(self):
-        """Only explicit discovery or synthesis connects to the VoiceStudio quickstart port."""
-        profiles = FakeSocket(b'{"data":[{"voice_id":"saved-1","name":"One"}]}')
-        speech = FakeSocket(sample_wav())
-        self.connect.side_effect = [profiles, FakeSocket(b"[]"), speech]
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertTrue(tts.configured())
-            self.connect.assert_not_called()
-            self.assertEqual(tts.discover()["voices"], [{"id": "saved-1", "name": "One"}])
-            tts.synthesize("Привет!", self.output, model="tts-1", voice="alloy", language="ru")
-        self.assertIn(b"GET /v1/audio/voices ", profiles.request)
-        self.assertIn(b"Authorization: Bearer local", speech.request)
-        self.assertEqual(self.connect.call_args.args[0], ("127.0.0.1", 3900))
-        payload = json.loads(speech.request.split(b"\r\n\r\n", 1)[1])
-        self.assertEqual((payload["model"], payload["voice"]), ("tts-1", "alloy"))
-        self.assertNotIn("seed", payload)
+    def test_no_implicit_endpoint(self):
+        """An API key alone must never enable a default local server."""
+        with patch.dict(os.environ, {"AG_MEDIA_TTS_API_KEY": "fixture"}, clear=True):
+            self.assertFalse(tts.configured())
+            with self.assertRaises(tts.ExternalTTSError):
+                tts.discover()
+            with self.assertRaises(tts.ExternalTTSError):
+                self.render()
+        self.connect.assert_not_called()
 
-    def test_keys_are_scoped_to_provider(self):
-        """A custom override must not inherit another local service's token."""
-        first, second = FakeSocket(sample_wav()), FakeSocket(sample_wav())
-        self.connect.side_effect = [first, second]
-        with patch.dict(os.environ, {"VOICESTUDIO_BASE_URL": "http://[::1]:4000/v1",
-                                     "VOICESTUDIO_API_KEY": "voice-secret"}, clear=True):
+    def test_ipv6_without_credentials(self):
+        """Use an explicit IPv6 endpoint without making up a bearer token."""
+        sock = FakeSocket(sample_wav())
+        self.connect.return_value = sock
+        with patch.dict(os.environ, {"AG_MEDIA_TTS_BASE_URL": "http://[::1]:4000/v1"}, clear=True):
             self.render()
-            self.assertEqual(self.connect.call_args.args[0], ("::1", 4000))
-            os.environ["AG_MEDIA_TTS_BASE_URL"] = "http://127.0.0.1:5000/v1"
-            self.render()
-            self.assertEqual(self.connect.call_args.args[0], ("127.0.0.1", 5000))
-        self.assertIn(b"Bearer voice-secret", first.request)
-        self.assertNotIn(b"voice-secret", second.request)
+        self.assertEqual(self.connect.call_args.args[0], ("::1", 4000))
+        self.assertNotIn(b"Authorization", sock.request)
 
     def test_local_speech_request_and_response(self):
         """Send just the expected model inputs and preserve sample rate and bytes."""
         audio = sample_wav()
         sock = FakeSocket(audio)
         self.connect.return_value = sock
-        self.assertEqual(self.render(seed=0), self.output)
-        self.assertEqual(self.connect.call_args.args[0], ("127.0.0.1", 3900))
+        self.assertEqual(self.render(), self.output)
+        self.assertEqual(self.connect.call_args.args[0], ("127.0.0.1", 8000))
         headers, body = sock.request.split(b"\r\n\r\n", 1)
         self.assertIn(b"POST /v1/audio/speech ", headers)
         self.assertIn(b"Authorization: Bearer fixture", headers)
         self.assertEqual(json.loads(body), {"model": "tts-1", "voice": "local-id", "input": "Привет!",
-                                            "response_format": "wav", "language": "ru", "instruct": "calm", "seed": 0})
+                                            "response_format": "wav", "instructions": "calm"})
         self.assertEqual(self.output.read_bytes(), audio)
 
     def test_manual_ids_without_optional_catalog(self):
         """OpenAI-compatible servers may reject language extensions and list no voices."""
         sock = FakeSocket(sample_wav())
-        self.connect.side_effect = [FakeSocket(b"", 404), FakeSocket(b"invalid"), FakeSocket(b"[]"), sock]
-        with patch.dict(os.environ, AG_MEDIA_TTS_PROTOCOL="openai", AG_MEDIA_TTS_API_KEY=""):
+        self.connect.side_effect = [FakeSocket(b"invalid"), FakeSocket(b"[]"), sock]
+        with patch.dict(os.environ, AG_MEDIA_TTS_API_KEY=""):
             self.assertEqual(tts.discover(), {"models": [], "voices": []})
-            self.render(seed=42)
+            self.render()
         self.assertNotIn(b"language", sock.request)
         self.assertNotIn(b"seed", sock.request)
         self.assertIn(b'"instructions": "calm"', sock.request)
@@ -249,7 +170,7 @@ class ExternalSpeechTests(TestCase):
         """Only provider IDs may reach the voice field."""
         for voice in ("https://outside/clip.wav", "/tmp/input.wav", "../input.wav", r"C:\input.wav"):
             with self.subTest(voice=voice), self.assertRaises(tts.ExternalTTSError):
-                tts.synthesize("text", self.output, model="tts-1", voice=voice, language="en")
+                tts.synthesize("text", self.output, model="tts-1", voice=voice)
         self.connect.assert_not_called()
 
     def test_failure_does_not_replace_take(self):

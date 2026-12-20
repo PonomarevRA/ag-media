@@ -10,8 +10,11 @@ const dateFormat = new Intl.DateTimeFormat(uiLocale, {dateStyle: "medium", timeS
 /** List, open and remove saved transcripts with an explicit language and revision. */
 export function mountStudioSettings(find, request, view) {
   const pipeline = mountStudioPipeline(find, request);
-  const mods = mountStudioMods(find, request, () => pipeline.catalogChanged());
-  const installers = mountModelInstall(find, request, () => mods.open({force: true}));
+  const mods = mountStudioMods(find, request, () => pipeline.catalogChanged(), view);
+  const installers = mountModelInstall(find, request, id => {
+    view.installed?.(id);
+    mods.open({force: true});
+  });
   const language = find("settings-material-language");
   const status = find("settings-material-status");
   const list = find("settings-material-list");
@@ -117,6 +120,7 @@ export function mountStudioSettings(find, request, view) {
   });
 
   return {
+    installers,
     open(defaultLanguage) {
       if (!language.dataset.initialized) {
         language.value = defaultLanguage;

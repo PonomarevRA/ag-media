@@ -9,7 +9,7 @@ const origin = "http://studio-tts.test";
 const types = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml"};
 const fixtures = {
   state: {
-    engines: {external: {name: "VoiceStudio", ready: true, automatic: false}},
+    engines: {external: {name: "Local TTS API", ready: true, automatic: false}},
     profiles: [], jobs: [], recordings: [], checkpoints: [], heldOut: [], examples: [], trainers: [], testText: "Привет.",
   },
   "external-tts-catalog": {
@@ -29,6 +29,7 @@ try {
     const errors = [];
     const calls = [];
     const jobs = [];
+    let engines = fixtures.state.engines;
     page.on("pageerror", error => errors.push(error.message));
     await page.route("**/*", async route => {
       const {pathname, origin: source} = new URL(route.request().url());
@@ -41,7 +42,7 @@ try {
           jobs.push({externalTts, text, spokenText: "эй пи ай", id: "00000000000000000000000000000001", kind: "synthesis",
             comparison_id: "archived", seed: null, model: "external", status: "done", seconds: 1.1});
         }
-        if (key === "state") return route.fulfill({json: {...fixtures.state, jobs}});
+        if (key === "state") return route.fulfill({json: {...fixtures.state, engines, jobs}});
         return route.fulfill({json: fixtures[key] ?? {}});
       }
       const file = pathname === "/" ? "index.html" : pathname.slice(1);
@@ -56,7 +57,7 @@ try {
     await page.goto(origin + "/?ui=" + locale + "#compare-title");
     const summary = page.locator("summary:has(#external-tts-active)");
     await summary.click();
-    assert.equal((await summary.innerText()).trim(), locale === "ru" ? "VoiceStudio и другие сервисы" : "VoiceStudio and other services");
+    assert.equal((await summary.innerText()).trim(), locale === "ru" ? "Локальный TTS API" : "Local TTS API");
     assert.equal(await page.inputValue("#external-tts-mode"), "local");
     assert(await page.isDisabled("#synthesize"));
     assert(!calls.includes("external-tts-catalog"));
@@ -111,7 +112,16 @@ try {
     assert(!details.includes("Seed"));
     assert(details.includes("эй пи ай"));
     await page.goto(origin + "/?ui=" + locale + "#compare-title");
+    // Reopen an archived take after removing the local server configuration.
+    engines = {qwen: {name: "Qwen", ready: true}};
+    calls.length = 0;
     await page.reload();
+    await page.waitForSelector("#engines .engine");
+    assert(await page.isHidden("#external-tts-source"));
+    assert(await page.isHidden("#external-tts-options"));
+    assert(await page.isVisible("#synthesis-local-profile"));
+    assert((await page.innerText("#jobs")).includes("voice-1"));
+    assert(!calls.includes("external-tts-catalog"));
     await page.click("#pronunciation-options > summary");
     assert(!(await page.isChecked("#pronunciation-enabled")));
     assert.equal(await page.inputValue("#pronunciation-rules"), "API = эй пи ай");

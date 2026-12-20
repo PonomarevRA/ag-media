@@ -1,6 +1,7 @@
 """Bounded streaming of single checkpoints from local files or public Hugging Face repos."""
 
 from contextlib import contextmanager
+import errno
 from hashlib import sha256
 from http.client import HTTPException
 import os
@@ -8,6 +9,7 @@ from pathlib import Path
 import re
 import stat
 from time import monotonic
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
@@ -74,7 +76,11 @@ def checkpoint_source(path, repo, revision, filename, digest, suffix):
 
 @contextmanager
 def _open_source(source):
-    """Yield a regular file or a complete HTTP response and optional declared size."""
+    """Open a validated local Path or public Hub URL and close its stream on exit.
+
+    Yields the binary stream and its declared size in bytes, or None for an unknown size.
+    HTTP and transfer failures raise ModError without exposing signed URLs in tracebacks.
+    """
     if isinstance(source, Path):
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         with os.fdopen(os.open(source, flags), "rb") as stream:
@@ -89,29 +95,48 @@ def _open_source(source):
                 raise ModError("Expected a complete Hugging Face file response")
             size = stream.headers.get("Content-Length")
             yield stream, int(size) if size is not None else None
+    except HTTPError as error:
+        # urllib raises before entering the stream context. Close without reading the error body.
+        error.close()
+        hint = "Check the repository, revision, filename and public access."
+        if error.code == 429 or error.code >= 500:
+            hint = "Try again later."
+        raise ModError(f"Hugging Face transfer failed (HTTP {error.code}). {hint}") from None
     except (HTTPException, OSError, ValueError) as error:
-        # Never surface signed CDN redirect URLs or response bodies to the caller.
-        raise ModError("Hugging Face transfer failed. Check the network and available disk space.") from error
+        if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+            raise ModError("Not enough disk space to save the checkpoint.") from None
+        # A transport exception may include the signed CDN address in its message.
+        raise ModError("Hugging Face transfer failed. Check the network and available disk space.") from None
 
 
-def copy_checkpoint(source, target, expected):
-    """Copy once, checking file signature, byte budget, declared size and optional checksum."""
+def copy_checkpoint(source, target, expected, *, progress=None):
+    """Stream into a new file and return the verified SHA-256 digest and byte count.
+
+    Optional progress receives bytes written and the declared total (None if unknown).
+    Transfer progress alone does not imply successful checksum verification or installation.
+    """
     digest = sha256()
     size = 0
     # Standard ONNX single-file exporters start with ModelProto.ir_version.
     # Header checks screen wrong formats. Only the native loader can assess compatibility.
     magic = b"lmgg" if target.suffix == ".bin" else b"\x08"
     remote = isinstance(source, str)
-    deadline = monotonic() + _DOWNLOAD_SECONDS
+    started = monotonic()
+    deadline = started + _DOWNLOAD_SECONDS
+    next_report = started + 0.2
     with _open_source(source) as (stream, declared):
         if declared is not None and not 0 < declared <= MAX_BYTES:
             raise ModError("Checkpoint is empty or exceeds 4 GiB")
+        reported = 0
+        if progress is not None:
+            progress(0, declared)
         with target.open("xb") as output:
             # read1 returns after one buffered network read, including for slow senders.
             read = stream.read1 if remote else stream.read
             header = bytearray()
             while chunk := read(_CHUNK):
-                if remote and monotonic() > deadline:
+                now = monotonic()
+                if remote and now > deadline:
                     raise ModError("Hugging Face download exceeded one hour")
                 if size < len(magic):
                     header.extend(chunk[:len(magic) - size])
@@ -120,8 +145,18 @@ def copy_checkpoint(source, target, expected):
                 size += len(chunk)
                 if size > MAX_BYTES:
                     raise ModError("Checkpoint exceeds 4 GiB")
+                if declared is not None and size > declared:
+                    raise ModError("Checkpoint exceeds declared size")
                 digest.update(chunk)
                 output.write(chunk)
+                # Network read1 can yield just a few bytes. Report slow transfers
+                # periodically and batch fast ones into the same units as local copies.
+                if progress is not None and (size - reported >= _CHUNK or now >= next_report):
+                    progress(size, declared)
+                    reported = size
+                    next_report = now + 0.2
+    if progress is not None and size != reported:
+        progress(size, declared)
     if size <= len(magic) or (declared is not None and size != declared):
         raise ModError("Incomplete checkpoint")
     actual = digest.hexdigest()

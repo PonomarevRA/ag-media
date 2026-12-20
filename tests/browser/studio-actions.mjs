@@ -183,7 +183,9 @@ try {
       assert.equal(await page.locator('#pipeline-save').textContent(), en ? 'Save plan' : 'Сохранить план');
     }
     await goto('/tools');
-    await page.locator('#transcript-materials summary').click();
+    await page.locator('#media-drafts-tab').click();
+    assert.equal(await page.locator('#media-drafts-tab').getAttribute('aria-selected'), 'true');
+    await page.waitForFunction(() => !document.querySelector('#transcript-material-refresh').disabled);
     await control('#transcript-material-refresh', en ? 'Refresh list' : 'Обновить список');
     const materialRefreshes = calls.filter((key) => key === 'transcript-materials').length;
     await page.keyboard.press('Enter');

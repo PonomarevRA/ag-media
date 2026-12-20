@@ -53,6 +53,9 @@ def ready(model):
 
 def generate(model, job_json, timeout):
     """Render in a separate offline process, bounded by the current job deadline."""
+    if model == "omnivoice":
+        from voice_studio.core.weight_plan import preflight
+        preflight(model, model_path("commercial", model, "model.safetensors"))
     hub_path = model_path('commercial', 'hub')
     if model == 'chatterbox':
         repo, revision = REVISIONS['s3tokenizer']

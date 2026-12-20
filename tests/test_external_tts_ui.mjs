@@ -195,20 +195,17 @@ test("engine hints distinguish runtime, instruction dialect and saved profile fr
   assert.match(data.instruction, /теги/);
 });
 
-test("VoiceStudio variants explain the selection without becoming engine IDs", async t => {
-  const model = {id: "tts-1", name: "Engine", active_model_id: "org/Base", curated_models: [
-    {key: "base", label: "Base model", repo_id: "org/Base"}, {key: "small", label: "Small"},
-  ]};
-  const {field, panel, state} = controls(async () => ({models: [model], voices: []}));
-  mockOptions(t);
-  field("mode").value = "external";
-  await field("discover").onclick();
-  assert.deepEqual(field("models").options.map(option => option.value), ["tts-1"]);
-  assert.match(field("model-hint").textContent, /Base model \(org\/Base\).*VoiceStudio.*Small/);
-  assert.equal(panel.selection(state).payload.externalTts.model, "tts-1");
-  assert.match(engineHints({...model, active_model_id: "small"}).model, /Small \(small\)/);
-  assert.match(engineHints({active_model_id: "custom"}).model, /custom/);
-  assert.doesNotMatch(engineHints({...model, active_model_id: null}).model, /Активная/);
+test("unconfigured services keep the workspace local and hide both integration controls", () => {
+  const {field, panel, state} = controls(() => assert.fail("unexpected discovery"));
+  delete state.data.engines.external;
+  panel.sync(state, false);
+  assert.equal(field("source").hidden, true);
+  assert.equal(field("options").hidden, true);
+  state.data.engines.external = {ready: true};
+  panel.sync(state, false);
+  assert.equal(field("source").hidden, false);
+  assert.equal(field("options").hidden, false);
+  assert.equal(field("mode").value, "local");
 });
 
 test("manual IDs still work when discovery fails", async () => {

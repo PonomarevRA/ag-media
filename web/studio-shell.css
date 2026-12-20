@@ -159,7 +159,6 @@
 .voice-workspace .results-heading .voice-action-link { margin-inline-start: auto; }
 .voice-workspace .record-source { max-inline-size: 44rem; }
 .studio-panel-title { font-size: 1.15rem; overflow-wrap: anywhere; }
-.studio-panel-title:focus { outline: none; }
 .studio-docs {
   inline-size: min(70rem, calc(100% - 16px));
   max-inline-size: none;
@@ -348,6 +347,24 @@
     grid-template: "select play info info" auto "select play duration actions" auto "details details details details" auto /
       var(--take-select-width) 44px minmax(0, 1fr) auto;
   }
+}
+
+/* Keep the time and both actions readable when larger text leaves no room
+   beside the checkbox. The play key uses its own row below the checkbox. */
+@container studio-controls (max-width: 20em) {
+  .take-track {
+    grid-template: "select info info" auto "play duration actions" auto "details details details" auto /
+      44px minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .takes-list:not([data-selecting="true"]) .take-track-meta { grid-column: 1 / -1; }
+  .take-track-meta > *, .take-track-duration { white-space: normal; overflow-wrap: anywhere; }
+}
+
+/* One dependency card fits the viewport. Multi-stage graphs still pan horizontally. */
+.pipeline-viewport { container: pipeline / inline-size; }
+@container pipeline (width < 17.5rem) {
+  .pipeline-canvas { padding-inline: 12px; grid-auto-columns: min(15rem, calc(100cqi - 24px)); }
 }
 
 @media (min-width: 66rem) {

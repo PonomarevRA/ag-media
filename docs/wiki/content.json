@@ -531,6 +531,7 @@
             "Пробел — запуск/пауза, если фокус не в текстовом поле.",
             "Стрелки транспорта — шаг по подписанной сетке; Shift + стрелка — одна секунда.",
             "Escape закрывает активный диалог; рабочая область сохраняет состояние.",
+            "Глобус меняет язык интерфейса. В разделе «Настройки → Языки → Языковые пакеты» скачайте JSON, заполните `locale` и `name`, переведите значения в `messages`, добавьте файл и выберите язык. Сохраните ключи и подстановки вроде `{0}`. Пропуски заполняются английским текстом. Язык речи выбирается отдельно.",
             "Настройки позволяют выбрать retro/modern/editor и светлую/тёмную тему. Wiki следует системной светлой/тёмной теме."
           ]
         },
@@ -621,6 +622,7 @@
             "Space plays/pauses when focus is outside text editing.",
             "Transport arrows use the labelled analysis grid; Shift + arrow seeks one second.",
             "Escape closes an active dialog while preserving the workspace.",
+            "Use the globe to switch languages. In Settings → Languages → Language packs download the JSON template, fill in `locale` and `name`, translate the values under `messages`, then add the file and select the language. Keep keys and placeholders like `{0}` unchanged. Missing entries use English. The speech language is independent.",
             "App settings offer retro/modern/editor with light/dark modes. The wiki follows the system light/dark theme."
           ]
         },
@@ -1563,8 +1565,24 @@
       "en": "Expression interval/label normalization, lane groups and bounded UI/MCP statistics."
     },
     "i18n.js": {
-      "ru": "Выбор RU/EN интерфейса, переводы сообщений и сохранение языковой настройки браузера.",
-      "en": "RU/EN interface selection, message translation and persisted browser locale."
+      "ru": "Смена языка интерфейса без смены языка речи. Для отсутствующих переводов используется английский.",
+      "en": "Switch interface languages independently of speech, with English fallback for missing translations."
+    },
+    "language-packs.js": {
+      "ru": "Проверка, экспорт и загрузка локальных словарей интерфейса.",
+      "en": "Validate, export and load local interface dictionaries."
+    },
+    "language-panel.js": {
+      "ru": "Установка, замена и удаление языковых пакетов в настройках Studio.",
+      "en": "Install, replace and remove interface language packs in Studio settings."
+    },
+    "model-trials.js": {
+      "ru": "Импорт моделей и сравнение двух распознавателей на одной записи.",
+      "en": "Import models and compare two recognizers on the same recording."
+    },
+    "take-audition.js": {
+      "ru": "Слепое сравнение двух или трёх дублей одной реплики.",
+      "en": "Blind listening test for two or three takes of a single line."
     },
     "image-analysis-model.js": {
       "en": "Image import validation and normalized visual result groups.",

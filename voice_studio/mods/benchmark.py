@@ -119,7 +119,7 @@ def _score(task, output, reference, language, work):
     return word_error_rate(reference, output, language=language), seconds
 
 
-def _measure(trial, row, source, seconds, reference, language, reference_text, repeats, root):
+def _measure(trial, row, source, seconds, reference, language, reference_text, repeats, root, include_transcript):
     """Keep individual timings and aggregate loss without ranking partial or failed runs."""
     timings, scores, factors = [], [], []
     similarities = []
@@ -133,6 +133,8 @@ def _measure(trial, row, source, seconds, reference, language, reference_text, r
                 elapsed = perf_counter() - start
                 timings.append(round(elapsed * 1000, 3))
                 score, rendered = _score(task, output, reference, language, work)
+                if include_transcript and repeats == 1 and task in {"speech.asr", "speech.asr.ru"}:
+                    row["transcript"] = output
                 if task == "synthesis.tts":
                     # The optional speaker encoder must not affect synthesis timing or WER.
                     try:
@@ -168,7 +170,7 @@ def _validated_reference(capability, reference, language):
 
 
 def compare_models(registry, capability, candidates, source, reference, *, language="en",
-                   reference_text=None, repeats=1):
+                   reference_text=None, repeats=1, include_transcript=False):
     """Run bounded sequential trials. Select the lowest median loss, breaking ties by speed."""
     if capability not in VISION | RENDER | {"speech.asr"} or type(repeats) is not int or not 1 <= repeats <= 3:
         raise ModError("Unsupported task or repeat count")
@@ -195,7 +197,7 @@ def compare_models(registry, capability, candidates, source, reference, *, langu
             seconds = normalize(Path(source).expanduser(), path, duration_limit=30, sample_rate=rate)
         for trial, row in trials:
             try:
-                _measure(trial, row, path, seconds, reference, language, reference_text, repeats, root)
+                _measure(trial, row, path, seconds, reference, language, reference_text, repeats, root, include_transcript)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError, ImportError) as error:
                 row.update(status="failed", error=type(error).__name__)
             report["results"].append(row)

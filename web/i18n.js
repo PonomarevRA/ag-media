@@ -1,18 +1,12 @@
 import {createHeaderLanguageSwitcher} from "./vendor/header-language-switcher.js";
 import english from "./messages-en.js";
 
-const STORAGE_KEY = "voice-studio:interface-language";
+import {readLanguages, resolveLocale, rememberLanguage, updateLanguage} from "./language-packs.js";
+import {mountLanguagePanel} from "./language-panel.js";
 
-/** Resolve the explicit route override, then the saved preference. */
-function initialLocale() {
-  if (typeof window === "undefined") return "ru";
-  const explicit = new URLSearchParams(window.location.search).get("ui");
-  if (explicit === "en" || explicit === "ru") return explicit;
-  try { return window.localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "ru"; }
-  catch { return "ru"; }
-}
-
-export const uiLocale = initialLocale();
+const state = await readLanguages();
+export const uiLocale = resolveLocale(state, globalThis.window);
+export const builtInLocale = uiLocale === "ru" ? "ru" : "en";
 const languageNames = typeof Intl.DisplayNames === "function"
   ? new Intl.DisplayNames([uiLocale], {type: "language", fallback: "code"}) : null;
 const languageOrder = new Intl.Collator(uiLocale);
@@ -34,7 +28,9 @@ export function whisperLanguageChoices(codes) {
 
 /** Translate an interface message without treating data as a translation key. */
 export function textFor(locale, key, ...values) {
-  const message = locale === "en" && Object.hasOwn(english, key) ? english[key] : key;
+  const pack = state.packs.get(locale);
+  const fallback = locale !== "ru" && Object.hasOwn(english, key) ? english[key] : key;
+  const message = pack?.messages[key] ?? fallback;
   return message.replace(/\{(\d+)\}/g, (match, index) => Number(index) < values.length ? values[index] : match);
 }
 
@@ -47,7 +43,7 @@ export function uiText(message, ...values) {
 
 /** Translate studio diagnostics and preserve the original when it has no catalog entry. */
 export function apiText(message) {
-  if (!message || uiLocale !== "en") return message;
+  if (!message || uiLocale === "ru") return message;
   const unavailable = /^Локальная модель (.+) недоступна\.$/.exec(message);
   if (unavailable) return textFor(uiLocale, "Локальная модель {0} недоступна.", unavailable[1]);
   const speechServer = /^Локальный сервер синтеза вернул HTTP (\d{3})\.$/.exec(message);
@@ -83,29 +79,99 @@ function translateStaticLabels(document) {
 /** Install the independent presentation setting and preserve the current route on changes. */
 export function installInterfaceLocale(document, hasUnsavedWork = () => false) {
   document.documentElement.lang = uiLocale;
-  if (uiLocale === "en") translateStaticLabels(document);
+  const locale = new Intl.Locale(uiLocale);
+  const hints = locale.getTextInfo?.() ?? locale.textInfo;
+  const rtl = ["Arab", "Hebr", "Thaa", "Syrc", "Nkoo", "Adlm"].includes(locale.maximize().script);
+  document.documentElement.dir = hints?.direction ?? (rtl ? "rtl" : "ltr");
+  if (uiLocale !== "ru") translateStaticLabels(document);
   const select = document.getElementById("interface-language");
-  select.value = uiLocale;
-  try { window.localStorage.setItem(STORAGE_KEY, uiLocale); } catch {}
-  const header = createHeaderLanguageSwitcher({value: uiLocale, languages: ["ru", "en"], onChange: change});
-  document.getElementById("header-language").append(header.element);
-  select.addEventListener("change", () => change(select.value));
+  const error = document.getElementById("language-error");
+  const host = document.getElementById("header-language");
+  let header;
+  let saving = false;
 
-  /** Both selectors share one route and one guard for uncommitted work. */
-  function change(locale) {
-    if (select.disabled || locale === uiLocale) {
-      header.setValue(uiLocale);
-      select.value = uiLocale;
-      return;
+  /** Keep both native controls synchronized without reloading the draft on import. */
+  function populate() {
+    const names = {ru: "Русский", en: "English"};
+    for (const pack of state.packs.values()) names[pack.locale] = pack.name;
+    select.replaceChildren();
+    for (const [locale, name] of Object.entries(names)) {
+      const option = new Option(name, locale);
+      option.lang = locale;
+      option.dir = "auto";
+      select.append(option);
     }
-    if (hasUnsavedWork() && !window.confirm(uiText("Смена языка перезагрузит страницу. Несохранённая работа будет потеряна. Продолжить?"))) {
-      select.value = uiLocale;
-      header.setValue(uiLocale);
-      return;
-    }
-    const url = new URL(window.location.href);
-    url.searchParams.set("ui", locale);
-    window.location.replace(url.href);
+    select.value = uiLocale;
+    header?.dispose();
+    header = createHeaderLanguageSwitcher({value: uiLocale, languages: Object.keys(names),
+      label: uiText("Язык интерфейса").trim().slice(0, 180), names, onChange: change});
+    host.replaceChildren(header.element);
   }
-  return header;
+
+  /** Never leave the two selectors pointing at a cancelled or rejected change. */
+  function restore() {
+    select.value = uiLocale;
+    header.setValue(uiLocale);
+  }
+
+  /** Confirm a destructive refresh before changing any preference or active translation. */
+  function mayReload() {
+    return !hasUnsavedWork() || window.confirm(uiText("Смена языка перезагрузит страницу. Несохранённая работа будет потеряна. Продолжить?"));
+  }
+
+  /** Await the profile write before navigation so that desktop restarts see the new value. */
+  async function save(action) {
+    if (saving || select.disabled) return false;
+    saving = true;
+    if (error) error.hidden = true;
+    try {
+      if (state.connected) await updateLanguage(action);
+      return true;
+    } catch {
+      if (error) {
+        error.textContent = uiText("Не удалось сохранить язык. Повторите попытку.");
+        error.hidden = false;
+      }
+      return false;
+    } finally {
+      saving = false;
+    }
+  }
+
+  /** Replace only the presentation query, preserving speech, media and section. */
+  function navigate(locale) {
+    const url = new URL(window.location.href);
+    if (locale) url.searchParams.set("ui", locale);
+    else url.searchParams.delete("ui");
+    rememberLanguage(locale);
+    // Replacing a URL with the same fragment only scrolls in Chromium.
+    if (url.href === window.location.href) window.location.reload();
+    else window.location.replace(url.href);
+  }
+
+  /** A user selection is the only action that sets the persistent language preference. */
+  async function change(locale) {
+    restore();
+    if (select.disabled || saving || !locale || locale === uiLocale || !mayReload()) return;
+    if (await save({locale})) navigate(locale);
+  }
+
+  /** Only removing or replacing the currently displayed pack requires rebuilding the page. */
+  async function apply(action, locale) {
+    if (locale === uiLocale && !mayReload()) return false;
+    if (!state.connected || !await save(action)) return false;
+    if (action.install) state.packs.set(locale, action.install);
+    else state.packs.delete(locale);
+    if (locale === uiLocale) {
+      navigate(action.remove ? null : locale);
+      return false;
+    }
+    populate();
+    return true;
+  }
+
+  populate();
+  select.addEventListener("change", () => change(select.value));
+  mountLanguagePanel(document, state, uiText, {apply});
+  return {get select() { return header.select; }};
 }

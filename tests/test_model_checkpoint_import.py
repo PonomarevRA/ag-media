@@ -1,12 +1,15 @@
-"""Install checkpoint fixtures into temporary registries without network or real inference."""
+"""Install checkpoints into temporary registries, with network access only by explicit opt-in."""
 
+import errno
 from hashlib import sha256
 from io import BytesIO
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import traceback
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import Request
 
 from voice_studio.mod_runtime import execution_scope, model_resource
@@ -118,6 +121,24 @@ echo '{"transcription":[]}' > "$2.json"
         self.assertEqual(result["sha256"], DIGEST)
         self.assertEqual(self.registry.catalog()["mods"][0]["manifest"]["provenance"]["source"], url)
 
+    @unittest.skipUnless(os.environ.get("AG_MEDIA_TEST_HF_DOWNLOAD") == "1", "Requires Hugging Face access")
+    def test_live_yunet_import(self):
+        """Follow real Hub redirects and verify the disabled copy without executing downloaded code."""
+        digest = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+        size = 232_589
+        with patch("voice_studio.mods.model_source.MAX_BYTES", size):
+            item = install_model(
+                self.registry, id="opencv.yunet-2023mar", capability="vision.faces",
+                repo="opencv/face_detection_yunet", revision="3cc26e7f1014a5ee5d74a42acee58bafc9d0a310",
+                filename="face_detection_yunet_2023mar.onnx", sha256=digest,
+            )
+        data = (self.registry.data_dir / "weights" / item["id"] / "model.onnx").read_bytes()
+        self.assertEqual((len(data), sha256(data).hexdigest()), (size, digest))
+        self.assertEqual((item["bytes"], item["sha256"]), (size, digest))
+        catalog = self.registry.catalog()
+        self.assertFalse(catalog["mods"][0]["enabled"])
+        self.assertEqual(catalog["selections"], {})
+
     def test_invalid_requests_never_call_hub(self):
         """Reject traversal, source ambiguity, wrong loaders, missing pins and reserved IDs."""
         invalid = [{"repo": "https://host/foo"}, {"filename": "../evil.onnx"}, {"revision": "v1?x"},
@@ -154,6 +175,43 @@ echo '{"transcription":[]}' > "$2.json"
                 with self.assertRaises(ModError):
                     self.install(**HUB)
                 self.assert_clean()
+
+    def test_http_failure_closes_response_and_allows_retry(self):
+        """Report the HTTP status without exposing signed URLs or retaining response bodies."""
+        with patch(OPENER) as builder:
+            download = builder.return_value.open
+            for code in (403, 404, 429, 503):
+                with self.subTest(code=code):
+                    body = BytesIO(b"private response")
+                    url = "https://us.aws.cdn.hf.co/file?signature=private"
+                    download.side_effect = HTTPError(url, code, f"Cannot get {url}", {}, body)
+                    with self.assertRaisesRegex(ModError, f"HTTP {code}") as failure:
+                        self.install(**HUB)
+                    self.assertTrue(body.closed)
+                    self.assertNotIn("signature=", "".join(traceback.format_exception(failure.exception)))
+                    self.assert_clean()
+            download.side_effect = None
+            download.return_value = response()
+            self.assertFalse(self.install(**HUB)["enabled"])
+
+    def test_download_out_of_disk_space(self):
+        """Distinguish local storage exhaustion from network errors and discard staging."""
+        original_open = Path.open
+
+        def full_disk(path, mode="r", *args, **kwargs):
+            """Return the real stream for reads and raise ENOSPC for exclusive creates."""
+            if mode == "xb":
+                raise OSError(errno.ENOSPC, "disk full")
+            return original_open(path, mode, *args, **kwargs)
+
+        with patch(OPENER) as builder:
+            stream = response()
+            builder.return_value.open.return_value = stream
+            with patch.object(Path, "open", full_disk):
+                with self.assertRaisesRegex(ModError, "Not enough disk space"):
+                    self.install(**HUB)
+            self.assertTrue(stream.closed)
+            self.assert_clean()
 
     def test_interrupted_download_cleans_up(self):
         """Clean up streamed data on a deadline, network failure or caller interruption."""

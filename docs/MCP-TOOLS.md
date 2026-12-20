@@ -29,12 +29,12 @@ case-sensitive rules apply once, longest first at each position. The original sc
 in `text`. Check `spokenText` on the job for an alternate reading when present.
 The same rules work with the external engine. Check the actual duration before fitting a cue.
 
-## Local VoiceStudio speech
+## Optional local speech API
 
 `speech_sources()` reports adapter availability. A connection marked `unchecked` has not been probed.
-Only invoke `speech_external_catalog()` when the user wants the local companion queried.
+Set `AG_MEDIA_TTS_BASE_URL` explicitly to enable this adapter. Only invoke `speech_external_catalog()` when the user wants the configured service queried.
 Use an authorized saved voice ID and an explicit engine ID to keep the selection stable.
-The aliases in the example use the active engine and default voice.
+Replace the example IDs with values supplied by your server.
 
 ```python
 speech_external_catalog(language="ru")

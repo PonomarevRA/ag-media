@@ -1,5 +1,5 @@
 import {uiLocale, uiText} from "./i18n.js";
-import {engineHints} from "./external-tts.js";
+import {mountHubExamples, mountRecognizerTrials} from "./model-trials.js";
 
 const TASKS = {
   tts: "Синтез речи", asr: "Распознавание речи", video: "Видео", objects: "Поиск предметов",
@@ -31,6 +31,13 @@ export function modelFacts(item) {
     details.push(item.sizeBytes < 10486 ? uiText`${item.sizeBytes} Б` : uiText`${mib} МиБ`);
   }
   if (item.memoryMiB != null && item.sizeBytes == null) details.push(uiText`Веса ≈ ${item.memoryMiB} МиБ`);
+  const plan = item.weightPlan;
+  if (plan) {
+    details.push(uiText`Для весов доступно ${plan.budgetMiB} МиБ, минимум ${plan.minimumMiB} МиБ`);
+    if (plan.mode === "staged") {
+      details.push(uiText`Загрузка по слоям, в памяти остаются ${plan.retainedLayers} из ${plan.totalLayers}`);
+    }
+  }
   if (item.languages?.length > 5) details.push(uiText`Языков · ${item.languages.length}`);
   else if (item.languages?.length) details.push(item.languages.join(", "));
   return details.join(" · ");
@@ -75,59 +82,6 @@ function label(tag, text) {
   return node;
 }
 
-/** Query the configured external service only after an explicit click. Keep synthesis opt-in. */
-function externalEngines(find, request) {
-  const panel = document.createElement("div");
-  panel.className = "catalog-engines";
-  const probe = label("button", uiText("Запросить движки VoiceStudio"));
-  probe.type = "button";
-  const status = document.createElement("p");
-  status.setAttribute("role", "status");
-  const list = document.createElement("div");
-  panel.append(probe, status, list);
-  probe.addEventListener("click", async () => {
-    probe.disabled = true;
-    list.replaceChildren();
-    status.textContent = uiText("Загружаем список…");
-    try {
-      const {models} = await request("external-tts-catalog", {});
-      status.textContent = models.length ? uiText("Выбор заполнит ID модели в синтезе. Внешний режим включается отдельно.") : uiText("Список пуст.");
-      for (const engine of models) {
-        const row = document.createElement("div");
-        row.className = "catalog-row";
-        const detail = document.createElement("div");
-        detail.append(label("strong", engine.id), label("small", engineHints({...engine, curated_models: []}).model));
-        if (engine.curated_models?.length) {
-          const variants = document.createElement("details");
-          variants.append(label("summary", uiText("Варианты в VoiceStudio") + " · " + engine.curated_models.length));
-          for (const variant of engine.curated_models) {
-            const active = engine.active_model_id && [variant.key, variant.repo_id].includes(engine.active_model_id);
-            const suffix = active ? " · " + uiText("Активная подмодель") : "";
-            variants.append(label("small", variant.label + " · " + (variant.repo_id || variant.key) + suffix));
-          }
-          detail.append(variants);
-        }
-        const choose = label("button", uiText("Подставить ID"));
-        choose.type = "button";
-        choose.setAttribute("aria-label", choose.textContent + " · " + engine.id);
-        choose.addEventListener("click", () => {
-          const field = find("external-tts-model");
-          field.value = engine.id;
-          field.dispatchEvent(new Event("input", {bubbles: true}));
-          status.textContent = uiText`ID модели для синтеза · ${engine.id}`;
-        });
-        row.append(detail, choose);
-        list.append(row);
-      }
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      probe.disabled = false;
-    }
-  });
-  return panel;
-}
-
 /** Localize budget explanations while preserving the original language codes and numeric estimates. */
 function modelReason(reason) {
   if (uiLocale === "ru") return reason;
@@ -153,7 +107,7 @@ function showInstaller(group) {
 }
 
 /** Apply a specific variant with the revision from the same model report. */
-function providerRow(item, revision, change, reveal) {
+function providerRow(item, revision, change, reveal, view) {
   const row = document.createElement("div");
   row.className = "catalog-row";
   const detail = document.createElement("div");
@@ -170,7 +124,18 @@ function providerRow(item, revision, change, reveal) {
     variants.value = item.modelId;
     row.append(variants);
   }
-  const action = label("button", uiText(item.enabled ? "Выбрать" : "Открыть мод"));
+  const slot = item.synthesis?.slots?.[0];
+  if (item.synthesis?.state === "ready" && slot && view?.tryModel) {
+    const trial = label("button", uiText("Попробовать"));
+    trial.type = "button";
+    trial.onclick = () => view.tryModel(item.id);
+    if (item.choices?.length) {
+      // An uncommitted variant cannot be selected silently by a one-shot trial.
+      variants.onchange = () => { trial.disabled = variants.value !== item.modelId; };
+    }
+    row.append(trial);
+  }
+  const action = label("button", uiText(item.enabled ? "По умолчанию" : "Открыть мод"));
   action.type = "button";
   action.dataset.modsFocus = "catalog:" + item.capability + ":" + item.id;
   const install = item.enabled && item.installed === false && item.installGroup && item.compatible !== false;
@@ -187,26 +152,29 @@ function providerRow(item, revision, change, reveal) {
 }
 
 /** Refresh recommendations independently of the mod list and ignore superseded reads. */
-export function mountModelCatalog(find, request, change, reveal) {
+export function mountModelCatalog(find, request, change, reveal, view = {}) {
   const form = find("catalog-filters");
   const list = find("catalog-groups");
   const status = find("catalog-status");
-  const engines = externalEngines(find, request);
   let pending = null;
   let revision = null;
   let criteria = null;
   for (const [id, title] of Object.entries(TASKS)) form.elements.task.add(new Option(uiText(title), id));
-  mountImport(find("catalog-import"), change);
+  const importer = find("catalog-import");
+  mountImport(importer, change);
+  if (importer.elements.repo) mountHubExamples(importer, find("hub-presets"));
+  const trials = view.context && mountRecognizerTrials(find, request, view.context);
 
-  /** Keep opened tasks when the selection changes. External engines remain discoverable without a local TTS mod. */
+  /** Keep opened tasks when the selection changes. */
   function render(report) {
     const open = new Set();
     for (const node of list.querySelectorAll("details[open]")) open.add(node.dataset.group);
     const groups = taskGroups(report.providers, criteria.task);
+    trials?.refresh(report.providers);
     list.replaceChildren();
     for (const [key, title] of Object.entries(TASKS)) {
       const items = groups.get(key) ?? [];
-      if (!items.length && (key !== "tts" || (criteria.task && criteria.task !== "tts"))) continue;
+      if (!items.length) continue;
       const group = document.createElement("details");
       group.dataset.group = key;
       group.open = Boolean(criteria.task) || open.has(key);
@@ -217,11 +185,10 @@ export function mountModelCatalog(find, request, change, reveal) {
           [uiText("Другие провайдеры"), items.filter(item => item.engineFamily !== "mlx-audio" && item.capability === "synthesis.tts")],
           [uiText("Вспомогательные модели"), items.filter(item => item.capability !== "synthesis.tts")],
         ];
-        group.append(label("h4", "VoiceStudio"), engines);
         for (const [family, members] of families) {
           if (!members.length) continue;
           group.append(label("h4", family));
-          for (const item of members) group.append(providerRow(item, report.revision, change, reveal));
+          for (const item of members) group.append(providerRow(item, report.revision, change, reveal, view));
         }
       } else {
         for (const item of items) group.append(providerRow(item, report.revision, change, reveal));

@@ -909,7 +909,7 @@
       </div>
       <div class="synthesis-grid" data-ag-width="fill">
         <div id="synthesis-setup" data-ag-width="content" data-ag-width-min-em="7">
-          <label class="voice-field" for="external-tts-mode">Источник голоса
+          <label class="voice-field" id="external-tts-source" for="external-tts-mode" hidden>Источник голоса
             <select id="external-tts-mode" aria-describedby="synthesis-mode-info" autocomplete="off">
               <option value="local">Профиль</option>
               <option value="external">Сервис</option>
@@ -930,14 +930,14 @@
               <label class="inline-check"><input id="synthesis-compare" type="checkbox" autocomplete="off"> Сравнить модели</label>
             </div>
             <div id="engines" class="engines" role="group" aria-labelledby="synthesis-model-title" data-ag-width="fill"></div>
+            <div id="synthesis-downloads" class="synthesis-downloads" hidden></div>
             <a id="synthesis-install" class="voice-action-link" href="/settings#model-install-title" data-studio-link hidden>Открыть установку моделей</a>
           </div>
-          <details class="voice-options" id="external-tts-options">
-            <summary>VoiceStudio и другие сервисы <span class="ready" id="external-tts-active" hidden>· включён</span></summary>
-            <p class="muted" id="external-tts-unavailable" hidden>Внешний синтез недоступен в текущем режиме.</p>
+          <details class="voice-options" id="external-tts-options" hidden>
+            <summary>Локальный TTS API <span class="ready" id="external-tts-active" hidden>· включён</span></summary>
             <div id="external-tts-settings" data-ag-width="fill" hidden>
               <div class="record-actions" data-ag-width="fill">
-                <button type="button" id="external-tts-discover">Загрузить модели и голоса</button>
+                <button type="button" id="external-tts-discover">Получить список моделей и голосов</button>
               </div>
               <p class="muted">Сервис получит текст и настройки голоса. Записи профиля останутся в AG Media.</p>
               <p class="muted" id="external-tts-status" role="status"></p>
@@ -971,12 +971,6 @@
                 </div>
               </div>
             </div>
-            <details class="voice-options">
-              <summary>Как подключить сервис</summary>
-              <p class="muted">Запусти VoiceStudio и выбери модель и голос. Для другого сервиса задай адрес и перезапусти Studio.</p>
-              <code>AG_MEDIA_TTS_BASE_URL=http://127.0.0.1:3900/v1</code>
-              <p class="muted">Ключ при необходимости задаётся через AG_MEDIA_TTS_API_KEY.</p>
-            </details>
           </details>
         </div>
         <div class="synthesis-script" data-ag-width="content" data-ag-width-min-em="7">
@@ -1311,10 +1305,23 @@
       </section>
       <section class="panel settings-languages" aria-labelledby="settings-language-title" data-ag-width="content" data-ag-width-min-em="7">
         <h2 id="settings-language-title">Языки</h2>
-        <label class="language">Язык записей и синтеза <select id="language"><option value="ru">Русский</option><option value="en">English</option></select></label>
         <label class="language">Язык интерфейса <select id="interface-language">
           <option value="ru" lang="ru" data-endonym>Русский</option><option value="en" lang="en" data-endonym>English</option>
         </select></label>
+        <p id="language-error" role="alert" hidden></p>
+        <details id="language-packs" data-ag-width="content" data-ag-width-min-em="6">
+          <summary>Языковые пакеты</summary>
+          <p class="muted">Встроенные языки доступны всегда. Пропуски в переводе заполняются английским текстом.</p>
+          <input type="file" id="language-file" accept=".json,application/json" aria-label="Выберите файл языкового пакета" hidden>
+          <div class="language-actions" data-ag-width="fill">
+            <button type="button" id="language-add">Добавить JSON…</button>
+            <button type="button" id="language-template">Скачать шаблон</button>
+          </div>
+          <small class="muted">Файл для перевода содержит английские подсказки. Измените locale, name и значения в messages.</small>
+          <p id="language-status" role="status"></p>
+          <ul id="language-list" data-ag-width="fill"></ul>
+        </details>
+        <label class="language">Язык записей и синтеза <select id="language"><option value="ru">Русский</option><option value="en">English</option></select></label>
       </section>
       <section id="settings-mods" class="panel settings-mods" aria-labelledby="mods-title" data-ag-width="fill">
         <div class="settings-mods-heading" data-ag-width="fill">
@@ -1333,33 +1340,59 @@
             <label>Бюджет для весов, МиБ<input name="memoryMiB" type="number" step="1" min="1" placeholder="Авто"></label>
             <button type="submit">Подобрать</button>
           </form>
+          <p class="muted">Бюджет служит для подбора модели. Перед синтезом Studio заново проверяет свободную память.</p>
           <p id="catalog-status" role="status"></p>
+          <div class="model-tools">
+            <details id="catalog-download" class="studio-mod-authoring">
+              <summary>Добавить модель · Hugging Face или файл</summary>
+              <p class="muted">Выберите проверенный файл или заполните форму вручную. Импорт одной модели не меняет настройки по умолчанию.</p>
+              <div id="hub-presets" class="hub-presets"></div>
+              <p id="hub-summary" class="muted" hidden></p>
+              <p class="muted">Файл до 4 ГиБ будет скопирован в новый мод. Проверь совместимость с загрузчиком и включи мод вручную.</p>
+              <form id="catalog-import" class="catalog-fields" data-ag-width="fill">
+                <details id="import-fields" class="catalog-wide" open>
+                  <summary>Источник и параметры файла</summary>
+                  <div class="catalog-fields">
+                    <label>Источник<select name="source"><option value="local">Локальный файл</option><option value="hf">Hugging Face</option></select></label>
+                    <label>ID нового мода<input name="id" required maxlength="96" placeholder="my.model" spellcheck="false"></label>
+                    <label>Загрузчик<select name="capability" required>
+                      <option value="speech.asr">Whisper · GGML .bin</option>
+                      <option value="speech.embedding-resource">Speaker embedding · ONNX</option>
+                      <option value="vision.objects">NanoDet · ONNX</option>
+                      <option value="vision.faces">YuNet · ONNX</option>
+                      <option value="vision.face-embedding">SFace · ONNX</option>
+                      <option value="vision.expressions">Facial Expression · ONNX</option>
+                      <option value="vision.depth">Depth Anything · ONNX</option>
+                    </select></label>
+                    <label class="catalog-wide">Путь к файлу<input name="path" required placeholder="~/Models/ggml-base.bin" spellcheck="false"></label>
+                    <label hidden>Репозиторий<input name="repo" placeholder="owner/model" disabled></label>
+                    <label hidden>Ревизия<input name="revision" value="main" disabled></label>
+                    <label hidden>Файл в репозитории<input name="filename" placeholder="models/ggml-base.bin" disabled></label>
+                    <label class="catalog-wide">SHA-256<input name="sha256" pattern="[0-9a-fA-F]{64}" spellcheck="false" aria-describedby="catalog-digest"></label>
+                    <small id="catalog-digest" class="catalog-wide muted">Для Hugging Face обязателен SHA-256 из доверенного источника.</small>
+                    <small class="catalog-wide muted">В поле репозитория можно вставить ссылку на файл Hugging Face. Импорт поддерживает только перечисленные загрузчики. Для синтеза используйте встроенные пакеты или внешний сервис.</small>
+                  </div>
+                </details>
+                <button type="submit" data-mods-focus="import:create">Импортировать</button>
+              </form>
+              <progress id="catalog-import-progress" aria-label="Импорт модели" hidden></progress>
+              <p id="catalog-import-status" role="status"></p>
+            </details>
+            <details id="recognizer-trials" class="studio-mod-authoring">
+              <summary>Сравнить распознавание речи</summary>
+              <p class="muted">Одна запись до 30 секунд и две включённые модели. Проверьте текст перед сравнением.</p>
+              <form id="recognizer-form" class="catalog-fields">
+                <label>Модель A<select name="first" required></select></label>
+                <label>Модель B<select name="second" required></select></label>
+                <label class="catalog-wide">Запись<select name="recording" required></select></label>
+                <label class="catalog-wide">Проверенный текст<textarea name="reference" rows="2" maxlength="500" required></textarea></label>
+                <button type="submit">Сравнить на записи</button>
+              </form>
+              <p id="recognizer-status" role="status"></p>
+              <div id="recognizer-results" aria-live="polite"></div>
+            </details>
+          </div>
           <div id="catalog-groups" data-ag-width="fill"></div>
-          <details class="studio-mod-authoring">
-            <summary>Добавить свою модель</summary>
-            <p class="muted">Файл до 4 ГиБ будет скопирован в новый мод. Проверь совместимость с загрузчиком и включи мод вручную.</p>
-            <form id="catalog-import" class="catalog-fields" data-ag-width="fill">
-              <label>Источник<select name="source"><option value="local">Локальный файл</option><option value="hf">Hugging Face</option></select></label>
-              <label>ID нового мода<input name="id" required maxlength="96" placeholder="my.model" spellcheck="false"></label>
-              <label>Загрузчик<select name="capability" required>
-                <option value="speech.asr">Whisper · GGML .bin</option>
-                <option value="speech.embedding-resource">Speaker embedding · ONNX</option>
-                <option value="vision.objects">NanoDet · ONNX</option>
-                <option value="vision.faces">YuNet · ONNX</option>
-                <option value="vision.face-embedding">SFace · ONNX</option>
-                <option value="vision.expressions">Facial Expression · ONNX</option>
-                <option value="vision.depth">Depth Anything · ONNX</option>
-              </select></label>
-              <label class="catalog-wide">Путь к файлу<input name="path" required placeholder="~/Models/ggml-base.bin" spellcheck="false"></label>
-              <label hidden>Репозиторий<input name="repo" placeholder="owner/model" disabled></label>
-              <label hidden>Ревизия<input name="revision" value="main" disabled></label>
-              <label hidden>Файл в репозитории<input name="filename" placeholder="models/ggml-base.bin" disabled></label>
-              <label class="catalog-wide">SHA-256<input name="sha256" pattern="[0-9a-fA-F]{64}" spellcheck="false" aria-describedby="catalog-digest"></label>
-              <small id="catalog-digest" class="catalog-wide muted">Для Hugging Face обязателен SHA-256 из доверенного источника.</small>
-              <button type="submit" data-mods-focus="import:create">Импортировать</button>
-            </form>
-            <p id="catalog-import-status" role="status"></p>
-          </details>
         </section>
         <details class="studio-mod-authoring">
           <summary>Установка моделей</summary>

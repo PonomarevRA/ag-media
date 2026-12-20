@@ -1,4 +1,4 @@
-import {apiText, uiLocale, uiText} from "./i18n.js";
+import {apiText, builtInLocale, uiText} from "./i18n.js";
 import {imageFileError, imageItems} from "./image-analysis-model.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -197,7 +197,7 @@ export function mountImageAnalysis(find, request, {onOpen, setBusy, workbench}) 
     progress("Анализируем картинку локально…");
     try {
       const {mode, ui, objects} = entry.options;
-      const data = await request("analyze-image", entry.source, {mode, ui: ui ? "1" : "0", markdown: uiLocale,
+      const data = await request("analyze-image", entry.source, {mode, ui: ui ? "1" : "0", markdown: builtInLocale,
         objects: objects ? "1" : "0", signal: abort.signal, onProgress(event) {
           if (!isCurrent()) return;
           if (event.stage === "image_validate") progress("Проверяем изображение…");

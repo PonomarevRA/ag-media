@@ -130,3 +130,11 @@ test("changing import source never leaks a local path to a Hub request or uses s
   data.set("sha256", "");
   assert.deepEqual(importRequest(data), {...common, path: "~/local.bin"});
 });
+
+test("catalog distinguishes a staged working set from the checkpoint size", () => {
+  const weightPlan = {mode: "staged", minimumMiB: 173, budgetMiB: 256, retainedLayers: 1, totalLayers: 22};
+  const text = modelFacts({weightPlan, sizeBytes: 1286 * 1048576});
+  assert.match(text, /256 МиБ, минимум 173 МиБ/);
+  assert.match(text, /Загрузка по слоям.*1 из 22/);
+  assert.doesNotMatch(modelFacts({weightPlan: {...weightPlan, mode: "blocked"}}), /Загрузка по слоям/);
+});

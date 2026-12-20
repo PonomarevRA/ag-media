@@ -80,7 +80,7 @@ export function mountSynthesisSetup(find, reportError) {
       find("external-tts-options").open = mode.value !== "local";
       const help = {
         local: uiText("Локальный профиль"),
-        external: uiText("VoiceStudio или другой сервис"),
+        external: uiText("Локальный TTS API"),
         mixed: uiText("Сравнить локальный и внешний голос"),
       };
       find("synthesis-mode-info").textContent = help[mode.value];

@@ -196,6 +196,10 @@ def generate(model, job, demo):
         vocoder=str(vocoder) if vocoder_weights.is_file() else None,
         device=os.getenv(f"VOICE_{key}_DEVICE", "cpu"),
     )
+    if model == "f5":
+        from voice_studio.core.weight_plan import preflight, supports_f5
+        if supports_f5(job["device"], job["architecture"]):
+            preflight(model, job["checkpoint"])
     env = os.environ.copy()
     ensure_temporary_root()
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)

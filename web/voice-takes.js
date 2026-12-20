@@ -1,3 +1,4 @@
+import {mountAudition, takeLabel} from "./take-audition.js";
 import {uiText} from "./i18n.js";
 import {mountPlayer} from "./player.js";
 import {attachStudioHint} from "./studio-icons.js";
@@ -27,9 +28,60 @@ export function mountVoiceTakes(find, remove, comparisonAudio) {
   let busy = false;
   let currentId;
   let activeRow;
+  let byId = new Map();
+  let previous;
+  const undo = document.createElement("button");
+  undo.hidden = true;
+  undo.type = "button";
+  undo.textContent = uiText("Вернуть прежний выбор");
+  nowPlaying.append(undo);
+  const audition = mountAudition(find, () => {
+    audio.pause();
+    comparisonAudio.pause();
+    find("dub-comparison-audio").pause();
+  }, useWinner, report);
+
+  /**
+   * Set the list transport without starting playback or changing the assembly.
+   */
+  function setTrack(job, row, name, position = 0) {
+    audio.pause();
+    syncPlayback();
+    activeRow?.removeAttribute("data-current-track");
+    activeRow = row;
+    currentId = job?.id;
+    activeRow?.setAttribute("data-current-track", "");
+    title.textContent = name;
+    nowPlaying.hidden = !job;
+    player.setSource(job ? `/media/${job.id}.wav` : null, job?.seconds, position);
+  }
+
+  /**
+   * Commit the winner only to the list player. Capture its prior paused
+   * position so undo can also return to a state with no loaded take.
+   */
+  function useWinner(id) {
+    const job = byId.get(id);
+    const row = [...list.children].find(item => item.dataset.key === id);
+    if (!row || !job) return;
+    previous = {id: currentId, name: title.textContent, position: audio.currentTime};
+    setTrack(job, row, takeLabel(job));
+    undo.hidden = false;
+    player.root.querySelector(".player-play").focus();
+  }
+
+  undo.onclick = () => {
+    const job = byId.get(previous.id);
+    const row = [...list.children].find(item => item.dataset.key === previous.id);
+    setTrack(job, row, previous.name, previous.position);
+    previous = undefined;
+    undo.hidden = true;
+    (row?.querySelector(".take-play") || toggle).focus();
+  };
 
   /** Reflect the selected IDs in the actual controls after edits and background refreshes. */
   function syncSelection() {
+    audition.sync(chosen, selecting, busy);
     batch.hidden = !selecting;
     list.dataset.selecting = String(selecting);
     toggle.disabled = busy || (!selecting && !visibleIds.length);
@@ -91,15 +143,9 @@ export function mountVoiceTakes(find, remove, comparisonAudio) {
     }
     comparisonAudio.pause();
     if (currentId !== job.id) {
-      audio.pause();
-      syncPlayback();
-      activeRow?.removeAttribute("data-current-track");
-      currentId = job.id;
-      activeRow = row;
-      row.setAttribute("data-current-track", "");
-      title.textContent = name;
-      nowPlaying.hidden = false;
-      player.setSource(`/media/${job.id}.wav`, job.seconds);
+      previous = undefined;
+      undo.hidden = true;
+      setTrack(job, row, name);
     }
     try {
       await audio.play();
@@ -143,12 +189,19 @@ export function mountVoiceTakes(find, remove, comparisonAudio) {
       return button;
     },
     /** Reconcile the current view, discarding hidden selection and orphan playback. */
-    update(jobs, scope) {
-      if (view !== scope) {
+    update(jobs, scope, recordings = new Set()) {
+      const changedScope = view !== scope;
+      if (changedScope) {
         view = scope;
         selecting = false;
         chosen.clear();
         report("");
+      }
+      byId = new Map(jobs.map(job => [job.id, job]));
+      audition.update(byId, recordings, changedScope);
+      if (changedScope || !byId.has(currentId) || (previous?.id && !byId.has(previous.id))) {
+        previous = undefined;
+        undo.hidden = true;
       }
       visibleIds = jobs.filter(canSelect).map(job => job.id);
       const available = new Set(visibleIds);
