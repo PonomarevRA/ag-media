@@ -52,13 +52,14 @@ def source_streams(source):
     try:
         raw = subprocess.check_output([
             "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
-            "-show_entries", "format=duration:stream=codec_type,codec_name:stream_disposition=attached_pic",
+            "-show_entries", "format=duration:stream=codec_type,codec_name:stream_disposition=attached_pic,timed_thumbnails",
             "-of", "json", str(source),
         ], timeout=20)
         data = json.loads(raw)
         streams = data["streams"]
-        video = next(row for row in streams if row["codec_type"] == "video" and
-                     not row.get("disposition", {}).get("attached_pic"))
+        video = next(row for row in streams if row["codec_type"] == "video"
+                     and not row.get("disposition", {}).get("attached_pic")
+                     and not row.get("disposition", {}).get("timed_thumbnails"))
         audio = next(row for row in streams if row["codec_type"] == "audio")
         duration = float(data["format"]["duration"])
         if not 0 < duration <= MAX_MEDIA_SECONDS:
@@ -382,7 +383,7 @@ def render_cue(cue, index, references, window, folder, deadline, *, selection=No
             if selection is None:
                 return result
             from voice_studio.synthesis.dub_take_selection import Take
-            takes.append(Take(result, raw.read_bytes(), seed, original_pace))
+            takes.append(Take(result, raw.read_bytes(), seed, original_pace, prompt.get("text", "")))
         if "tempo" in cue and not fallback:
             break
     if takes:

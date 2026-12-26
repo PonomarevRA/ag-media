@@ -58,7 +58,7 @@ def decode_crops(source, folder, times, end_ms, region, *, max_side=768, rounded
         "-ss", time_argument(seek), "-t", time_argument(end_ms - seek),
         "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
         "-max_pixels", "67108864", "-threads", "2", "-i", str(source),
-        "-map", "0:v:0", "-an", "-sn", "-filter_threads", "1", "-vf", filters,
+        "-map", "0:V:0", "-an", "-sn", "-filter_threads", "1", "-vf", filters,
         "-frames:v", str(len(times)), "-fps_mode", "passthrough", "-pix_fmt", "rgb24",
         "-threads:v", "2" if len(times) > 1 else "1", "crop-%02d.png",
     ]

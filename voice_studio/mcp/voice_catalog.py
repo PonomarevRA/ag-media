@@ -51,6 +51,7 @@ PROFILES = {
     "media_transcribe_stream": (("sound",), "speech hls rtsp поток транскрипция"),
     "video_clothing_masks": (("face", "picture"), "segment garment тело лицо одежда маска"),
     "media_graph_build": (("graph", "sound", "face", "picture", "ui"), "analyze scene layers объект лицо звук граф подсчёт людей"),
+    "media_graph_evidence": (("graph", "picture", "ui"), "OCR objects time box coverage доказательства надписи"),
     "media_graph_frame": (("graph", "face", "picture", "ui"), "frame screenshot overlay кадр скриншот рамка взгляд"),
     "media_graph_motion_evidence": (("graph", "picture", "ui"), "stable local change camera motion lighting motion regions движение камера освещение изменения"),
     "media_graph_interval": (("graph", "sound", "face", "picture", "ui"),

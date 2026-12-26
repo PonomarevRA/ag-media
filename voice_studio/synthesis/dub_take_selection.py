@@ -19,6 +19,7 @@ from voice_studio.mods import ModError
 from voice_studio.speech.gigaam import MODEL_FILES, SLOT, gigaam_ready
 from voice_studio.speech import recognition
 from voice_studio.synthesis.engines import bounded_timeout
+from voice_studio.synthesis.clone_quality import intrusion_count
 from voice_studio.synthesis.speech_metrics import ERES2NET, word_error_rate
 
 
@@ -29,6 +30,7 @@ class Take:
     raw: bytes
     seed: int
     original_pace: bool
+    prompt_text: str = ""
 
 
 def available():
@@ -64,7 +66,9 @@ def choose(rows, text=""):
                  if row["wordErrorRate"] == 0 and row.get("whisperErrorRate") == 0]
         if exact:
             return max(exact, key=lambda i: score(rows[i]))
-    return min(range(len(rows)), key=lambda i: (rows[i]["wordErrorRate"], -score(rows[i])))
+    # At equal word accuracy prefer a take without evidence of prompt leakage.
+    return min(range(len(rows)), key=lambda i: (rows[i]["wordErrorRate"],
+                                                rows[i].get("referenceIntrusions") or 0, -score(rows[i])))
 
 
 def crosscheck(folder, rows, text, deadline):
@@ -120,7 +124,8 @@ def select(takes, text, reference, window, deadline, report):
             evidence = evaluate(Path(tmp), reference, window, takes, deadline)
             rows = []
             for candidate, metrics in zip(takes, evidence, strict=True):
-                rows.append(dict(seed=candidate.seed, sourcePace=candidate.original_pace,
+                count = intrusion_count(text, metrics["text"], [candidate.prompt_text], "ru")
+                rows.append(dict(seed=candidate.seed, sourcePace=candidate.original_pace, referenceIntrusions=count,
                                  fallback=candidate.fitted[-1], **measure(text, metrics)))
             verified = crosscheck(Path(tmp), rows, text, deadline)
         for row in rows:
@@ -130,7 +135,8 @@ def select(takes, text, reference, window, deadline, report):
                       judges=["gigaam-v4", "eres2net", "speech-bands-v1"])
         if verified:
             report["judges"].append("whisper")
-        report["needsReview"] = bool(rows[best]["wordErrorRate"] or rows[best].get("whisperErrorRate"))
+        report["needsReview"] = bool(rows[best]["wordErrorRate"] or rows[best].get("whisperErrorRate")
+                                     or rows[best]["referenceIntrusions"])
         return takes[best]
     except (ModError, OSError, ValueError, LookupError, TypeError, AttributeError, wave.Error, subprocess.SubprocessError) as error:
         report.update(status="unavailable", reason=type(error).__name__)

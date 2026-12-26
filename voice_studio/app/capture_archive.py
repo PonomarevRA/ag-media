@@ -1,7 +1,7 @@
 """Rebuild the listening copy on the original screen or audio recording clock."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 import subprocess
 from threading import Timer
@@ -36,6 +36,9 @@ def _audio_pipe(args, *, decode):
         finally:
             deadline.cancel()
             kill_worker(child, isolated=False)
+            # Closing a killed encoder can flush buffered bytes and mask cancellation.
+            with suppress(BrokenPipeError):
+                stream.close()
 
 
 def _decode(media, index):
@@ -47,11 +50,18 @@ def _decode(media, index):
     ], decode=True)
 
 
-def _encode(path):
-    """Keep one AAC encoder per input so a shorter channel cannot truncate another."""
+def clean_track_metadata(index, source):
+    """Use the same source labels for every cleanup level and channel order."""
+    label = "System audio" if source == "system" else "Microphone"
+    return [f"-metadata:s:a:{index}", f"handler_name={label} (clean)"]
+
+
+def _encode(path, source):
+    """Encode each source independently, retaining its identity after a lossless remux."""
     return _audio_pipe([
         "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "pipe:0",
-        "-ar", "48000", "-c:a", "aac", "-b:a", "96k", str(path),
+        "-ar", "48000", "-c:a", "aac", "-b:a", "96k",
+        *clean_track_metadata(0, source), str(path),
     ], decode=False)
 
 
@@ -103,12 +113,16 @@ def write_isolated_audio(media: Path, sources: list[str], folder: Path) -> bool:
         writers = {}
         for index, name in enumerate(sources):
             readers[name] = stack.enter_context(_decode(media, index))
-            writers[name] = stack.enter_context(_encode(tracks[index]))
+            writers[name] = stack.enter_context(_encode(tracks[index], name))
         with ThreadPoolExecutor(max_workers=len(sources), thread_name_prefix="archive-audio") as pool:
             fallback = _process_blocks(readers, writers, pool)
-    if len(tracks) == 1:
-        tracks[0].replace(folder / "clean.m4a")
-    else:
+    check_cancelled()
+    candidate = tracks[0]
+    if len(tracks) > 1:
+        candidate = folder / "combined.m4a"
         ffmpeg(["-i", str(tracks[0]), "-i", str(tracks[1]), "-map", "0:a", "-map", "1:a",
-                "-c:a", "copy", "clean.m4a"], cwd=folder, timeout=90)
+                "-c:a", "copy", candidate.name], cwd=folder, timeout=90)
+    # A failed or cancelled remux must not publish a truncated listening copy.
+    check_cancelled()
+    candidate.replace(folder / "clean.m4a")
     return fallback

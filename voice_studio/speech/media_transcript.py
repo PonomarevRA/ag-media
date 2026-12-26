@@ -2,6 +2,7 @@
 
 from voice_studio.mod_runtime import analysis_run, current_snapshot, execution_scope, is_replacement, submit_with_context
 from voice_studio.mods import ModError
+from voice_studio.vision.video_color import FIELDS as COLOR_FIELDS, color_notice, probe_color, render_color
 from voice_studio.media_dispatch import admit_group, graph_active
 
 from array import array
@@ -22,7 +23,7 @@ import wave
 from voice_paths import temporary_directory
 from urllib.parse import urlsplit
 
-from voice_studio.core.analysis_cancel import AnalysisCancelled, check_cancelled
+from voice_studio.core.analysis_cancel import AnalysisCancelled, analysis_check_output, check_cancelled
 from voice_studio.core.analysis_stages import ignore_progress, serialized_progress, stage
 from voice_studio.speech.asr_context_graph import VERSION, corrections
 from voice_studio.speech.asr_recovery import recover_clip
@@ -87,20 +88,25 @@ def segments_from_whisper(raw, duration_ms, audio_start_ms=0, *, with_words=True
     return segments
 
 
-def audio_offset(source):
-    """Read the first audio stream's offset from the container playback origin."""
+def audio_offset(source, *, video_color=None):
+    """Read audio timing and optional video color in one cancellable container probe."""
     try:
-        result = subprocess.check_output(
+        entries = f"format=start_time:stream=codec_type,start_time,{COLOR_FIELDS}:stream_disposition=attached_pic,timed_thumbnails"
+        result = analysis_check_output(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
-             "-format_whitelist", FORMATS, "-select_streams", "a:0",
-             "-show_entries", "format=start_time:stream=start_time", "-of", "json", str(source)],
+             "-format_whitelist", FORMATS, "-show_entries", entries, "-of", "json", str(source)],
             stderr=subprocess.DEVNULL, timeout=30,
         )
         timings = json.loads(result)
         streams = timings["streams"]
-        if not streams:
+        if video_color is not None:
+            for candidate in streams:
+                if candidate.get("codec_type") == "video" and not any(candidate.get("disposition", {}).values()):
+                    video_color.update(color_notice(candidate))
+                    break
+        stream = next((row for row in streams if row.get("codec_type") == "audio"), None)
+        if not stream:
             return 0
-        stream = streams[0]
         start = stream.get("start_time")
         origin = timings.get("format", {}).get("start_time")
         if not start or not origin:
@@ -157,7 +163,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
         work = Path(folder)
         wav = work / "audio.wav"
         original = source
-        audio_start_ms = audio_offset(original)
+        video_color = {}
+        audio_start_ms = audio_offset(original) if allow_empty else audio_offset(original, video_color=video_color)
 
         def prepared_audio():
             """Decode PCM once, only when a missing stage actually consumes it."""
@@ -392,6 +399,8 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
         if object_reconciliation or "object_review" in enabled or (selection.selective and "object_review" in cache.manifest["layers"]):
             from voice_studio.graph.media_object_review import review_objects
             review_objects(source, result, cache, emit=emit)
+        if video_color:
+            result["videoColor"] = video_color
         return selection.attach(result)
 
 
@@ -621,12 +630,17 @@ def analyze_detail_layers(source, work, evidence, *, body, gaze, scene, object_s
 
 def compatibility_preview(source, output):
     """Make a temporary browser-playable WebM covering the supported video duration."""
+    stream = probe_color(source, FORMATS)
+    scale = "scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2"
+    prefix, tags = render_color(stream, tone_map=True, proxy=True)
+    if not prefix and stream.get("color_range") == "pc":
+        scale += ":in_range=pc:out_range=tv"
     try:
         ffmpeg(["-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
-                "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
-                "-vf", "fps=25:start_time=0,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
+                "-i", str(source), "-map", "0:V:0", "-map", "0:a:0?",
+                "-vf", f"fps=25:start_time=0,{prefix}{scale}", *tags,
                 "-t", str(MAX_MEDIA_SECONDS), "-c:v", "libvpx", "-deadline", "realtime",
-                "-cpu-used", "6", "-b:v", "700k", "-pix_fmt", "yuv420p",
+                "-cpu-used", "6", "-threads:v", "4", "-b:v", "700k", "-pix_fmt", "yuv420p",
                 "-c:a", "libopus", "-b:a", "64k", str(output)], timeout=600)
     except (ValueError, subprocess.TimeoutExpired) as exc:
         raise ValueError("Не удалось создать совместимый предпросмотр.") from exc

@@ -6,7 +6,10 @@ import re
 import subprocess
 from threading import BoundedSemaphore
 
+from voice_studio.core.analysis_cancel import analysis_check_output
+
 from voice_studio.synthesis.engines import ffmpeg
+from voice_studio.vision.video_color import FIELDS, render_color
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_SECONDS
 from voice_studio.speech.speech_overlap import mixed_label
 
@@ -29,11 +32,16 @@ def safe_text(value):
 
 def dimensions(source):
     """Read the geometry after FFmpeg's automatic display rotation."""
+    return _export_info(source)[:2]
+
+
+def _export_info(source):
+    """Probe geometry and color on the same stream, independently of client metadata."""
     try:
-        raw = subprocess.check_output([
+        raw = analysis_check_output([
             "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
-            "-select_streams", "v:0", "-show_entries",
-            "stream=width,height:stream_side_data=rotation:format=duration", "-of", "json", str(source),
+            "-select_streams", "V:0", "-show_entries",
+            f"stream=width,height,{FIELDS}:stream_side_data=rotation:format=duration", "-of", "json", str(source),
         ], timeout=8)
         info = json.loads(raw)
         stream = info["streams"][0]
@@ -47,7 +55,7 @@ def dimensions(source):
     except (OSError, ValueError, KeyError, IndexError, subprocess.SubprocessError) as exc:
         raise ValueError("Для экспорта нужно видео длительностью до 15 минут.") from exc
     scale = min(1, 1920 / width, 1920 / height)
-    return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2)
+    return max(2, round(width * scale / 2) * 2), max(2, round(height * scale / 2) * 2), stream
 
 
 def ass_header(width, height):
@@ -299,7 +307,9 @@ def export_video(source, layer, destination, language="ru"):
     if not EXPORT_SLOT.acquire(blocking=False):
         raise ValueError("Уже выгружается другое видео. Дождись завершения.")
     try:
-        width, height = dimensions(source)
+        width, height, stream = _export_info(source)
+        prefix, tags = render_color(stream, tone_map=isinstance(layer, dict) and layer.get("toneMap"))
+        output_range = ":out_range=pc" if not prefix and stream.get("color_range") == "pc" else ""
         try:
             overlay = source.parent / "technical.ass"
             if layer.get("format") == "preview-v1":
@@ -311,8 +321,9 @@ def export_video(source, layer, destination, language="ru"):
         try:
             ffmpeg([
                 "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS, "-i", str(source),
-                "-map", "0:v:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
-                "-vf", f"scale={width}:{height},setsar=1,ass=technical.ass", "-filter_threads", "2",
+                "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
+                "-vf", f"{prefix}scale={width}:{height}{output_range},setsar=1,ass=technical.ass",
+                *tags, "-filter_threads", "2",
                 "-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-crf", "21",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
                 str(destination),

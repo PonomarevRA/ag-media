@@ -1,11 +1,13 @@
 """Index local media on its playback clock using bounded transcription windows."""
 
-from voice_studio.core.analysis_cancel import analysis_check_output, run_analysis_process
+from voice_studio.core.analysis_cancel import analysis_check_output, check_cancelled, run_analysis_process
 from voice_studio.mod_runtime import analysis_run, layer_fingerprint
 
 from decimal import Decimal, InvalidOperation
 from copy import deepcopy
+from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -66,6 +68,64 @@ def milliseconds(value):
         return None
 
 
+def stream_labels(row):
+    """Keep bounded display labels and declared HDR transfer information for graph readers."""
+    tags = row.get("tags") or {}
+    result = {}
+    name = tags.get("title") or tags.get("handler_name")
+    if isinstance(name, str):
+        name = " ".join(name[:256].split())
+        if name and name not in {"SoundHandler", "VideoHandler"}:
+            result["trackName"] = name[:96]
+    language = tags.get("language")
+    if isinstance(language, str) and language.isalpha() and 2 <= len(language) <= 3 and language != "und":
+        result["language"] = language
+    transfer = row.get("color_transfer")
+    if transfer in ("smpte2084", "arib-std-b67"):
+        result["hdrTransfer"] = "PQ" if transfer == "smpte2084" else "HLG"
+    return result
+
+
+def validate_fragment_tail(source):
+    """Reject a dangling movie fragment even when ffprobe reports a playable prefix."""
+    pending = False
+    with source.open("rb", buffering=0) as stream:
+        end = os.fstat(stream.fileno()).st_size
+        offset = 0
+        # Skip payloads, including the entire mdat of ordinary non-fragmented movies.
+        for index in range(65_536):
+            if offset >= end:
+                break
+            if index % 256 == 0:
+                check_cancelled()
+            stream.seek(offset)
+            header = stream.read(8)
+            if len(header) < 8:
+                break
+            kind = header[4:]
+            if kind == b"moof":
+                if pending:
+                    break
+                pending = True
+            length = int.from_bytes(header[:4], "big")
+            header_size = 8
+            if length == 1:
+                header_size = 16
+                length = int.from_bytes(stream.read(8), "big")
+            elif length == 0:
+                length = end - offset
+            if length < header_size or offset + length > end:
+                break
+            if kind == b"mdat" and length > header_size:
+                pending = False
+            offset += length
+        else:
+            # An unscanned suffix is not by itself evidence of corruption.
+            return
+    if pending:
+        raise ValueError("Последний фрагмент MP4 не завершён. Проверь исходную запись.")
+
+
 def probe_source(source, *, timeout=15):
     """Read local media metadata or raise a diagnostic without exposing external stderr."""
     source = Path(source)
@@ -74,7 +134,8 @@ def probe_source(source, *, timeout=15):
     try:
         raw = analysis_check_output(
             ["ffprobe", "-v", "error", *LOCAL_FORMATS, "-show_entries",
-             "format=format_name,start_time,duration:stream=index,codec_type,start_time,duration,width,height:stream_disposition=attached_pic:stream_side_data=rotation",
+             "format=format_name,start_time,duration:stream=index,codec_type,start_time,duration,width,height,color_transfer:"
+             "stream_tags=title,handler_name,language:stream_disposition=attached_pic,timed_thumbnails:stream_side_data=rotation",
              "-of", "json", str(source)],
             stderr=subprocess.DEVNULL, timeout=min(15, max(.001, timeout)),
         )
@@ -94,15 +155,17 @@ def probe_source(source, *, timeout=15):
         streams = []
         for row in info.get("streams", []):
             kind = row.get("codec_type")
-            if kind not in {"audio", "video"} or row.get("disposition", {}).get("attached_pic"):
+            flags = row.get("disposition", {})
+            if kind not in {"audio", "video"} or flags.get("attached_pic") or flags.get("timed_thumbnails"):
                 continue
             start = milliseconds(row.get("start_time"))
             start = max(0, start - origin) if start is not None else 0
             length = milliseconds(row.get("duration"))
             stream = {"index": row["index"], "kind": kind, "startMs": start, "durationMs": length}
+            stream.update(stream_labels(row))
             width, height = row.get("width"), row.get("height")
             if kind == "video" and width and height:
-                rotation = next((part.get("rotation", 0) for part in row.get("side_data_list", [])), 0)
+                rotation = next((part["rotation"] for part in row.get("side_data_list", []) if "rotation" in part), 0)
                 if rotation % 180:
                     width, height = height, width
                 stream.update(width=width, height=height)
@@ -115,6 +178,8 @@ def probe_source(source, *, timeout=15):
             duration = max((row["startMs"] + (row["durationMs"] or 0) for row in streams), default=0)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError("ffprobe вернул некорректные параметры медиафайла.") from exc
+    if "mov" in (container.get("format_name") or "").split(","):
+        validate_fragment_tail(source)
     audio = next((row for row in streams if row["kind"] == "audio"), None)
     video = next((row for row in streams if row["kind"] == "video"), None)
     if not (audio or video):
@@ -141,13 +206,41 @@ def input_window(source, start, end):
             "-t", f"{(end - start) / 1000:.3f}", "-i", str(source)]
 
 
+@lru_cache(maxsize=32)
+def first_video_ms(source, identity):
+    """Cache the seek boundary only for the same file identity and timestamps."""
+    streams = probe_source(source, timeout=5)["streams"]
+    return next((row["startMs"] for row in streams if row["kind"] == "video"), 0)
+
+
+def audio_window(source, start, end):
+    """Avoid input seeks before the first video packet, including explicit -ss 0.
+
+    A demuxer may jump straight to video and skip leading speech. In that case
+    trim after decoding, still limiting the input to the requested end.
+    """
+    seek = []
+    opening = start
+    if start:
+        path = Path(source).resolve()
+        stat = path.stat()
+        identity = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        if start >= first_video_ms(path, identity):
+            seek = ["-ss", f"{start / 1000:.3f}"]
+            opening = 0
+    # Read one extra packet window to flush the resampler on coarse Matroska clocks.
+    duration = end - start
+    return [*LOCAL_FORMATS, *seek, "-t", f"{(opening + duration + 100) / 1000:.3f}", "-i", str(source),
+            "-ss", f"{opening / 1000:.3f}", "-t", f"{duration / 1000:.3f}"]
+
+
 def extract_speech(source, work, start, end, audio):
     """Decode one bounded PCM window and retain any delayed first audio sample."""
     begin = max(start, audio["startMs"])
     if begin >= end:
         return None, 0, 0
     path = work / "window.wav"
-    ffmpeg([*input_window(source, begin, end), "-map", f"0:{audio['index']}",
+    ffmpeg([*audio_window(source, begin, end), "-map", f"0:{audio['index']}",
             "-vn", "-sn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(path)], timeout=90)
     with wave.open(str(path)) as audio_file:
         duration = audio_file.getnframes() * 1000 // audio_file.getframerate()

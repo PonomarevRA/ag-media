@@ -3,7 +3,8 @@ import {monitorTape, TrackDeck} from "./deck.js";
 import {ProcessingPanel} from "./processing.js";
 import {mountPlayer} from "./player.js";
 import {externalQualitySummary, mountExternalTts} from "./external-tts.js";
-import {mountSynthesisSetup, reconcileModels, synthesisEngines, trialText} from "./synthesis-setup.js";
+import {mountTrialWorkspace} from "./trial-workspace.js";
+import {mountTrialCatalog, mountSynthesisSetup, reconcileModels, synthesisEngines, trialText} from "./synthesis-setup.js";
 import {mountPronunciation} from "./pronunciation.js";
 import {mountProsodyPilot, mountStressComparison, stressTakeLabel} from "./stress-comparison.js";
 import {mountEditorWorkspace} from "./editor-workspace.js";
@@ -48,13 +49,23 @@ const catalogView = mountVoiceCatalog(byId, selectVoiceProfile, profile => {
 });
 mountAccentProfiles(byId, request, refresh);
 const deck = new TrackDeck(() => processing.syncTracks());
-const takes = mountVoiceTakes(byId, removeTakes, deck.audio);
+const takes = mountVoiceTakes(byId, removeTakes, deck.audio, {
+  request, stop: () => trials.stop(), save: item => trials.save(item),
+});
 const externalTts = mountExternalTts(byId, request, syncButtons);
 const syncSetup = mountSynthesisSetup(byId, message => notice(message, true));
 const dictionary = mountPronunciation(byId, request, syncButtons);
 mountDubComparison(byId, request, [byId("takes-audio"), deck.audio]);
 document.addEventListener("studio-design-change", () => deck.draw());
-const processing = new ProcessingPanel(deck, () => state.language);
+const processing = new ProcessingPanel(deck, () => state.language, syncButtons);
+const trialCatalog = mountTrialCatalog(byId, request, () => {
+  renderEngines();
+  syncButtons();
+}, message => notice(message, true));
+const trials = mountTrialWorkspace(byId, {state, request, deck, processing, syncTrackChoices,
+  modelsChanged() { renderEngines(); syncButtons(); },
+  reportError(message) { notice(message, true); },
+});
 const jobNames = {queued: uiText("В очереди"), running: uiText("В работе"), done: uiText("Готово"), failed: uiText("Ошибка")};
 const autoMap = createAutoMap(byId("auto-map"), audioPlayer, id => act(async () => {
   await request("auto-stop", {id});
@@ -178,6 +189,10 @@ function libraryProfileOptions() {
 
 /** Render actual providers once, keeping the native request slot as the form value. */
 function renderEngines() {
+  const expanded = new Set();
+  for (const details of byId("engines").querySelectorAll(".trial-specs[open]")) {
+    expanded.add(details.closest(".engine").querySelector("input").value);
+  }
   const cards = [];
   const rows = synthesisEngines(state.data.engines);
   const compare = byId("synthesis-compare");
@@ -186,7 +201,8 @@ function renderEngines() {
   compare.parentElement.hidden = readyCount < 2;
   byId("synthesis-install").hidden = readyCount > 0 && readyCount === rows.length;
   if (!readyCount) cards.push(element("p", uiText("Для этого языка нет готовых моделей."), {className: "muted"}));
-  for (const {id, model, name, key} of rows) {
+  for (const row of rows) {
+    const {id, model, name, key} = row;
     const card = element("section", "", {className: "engine"});
     card.dataset.agWidth = "fill";
     const label = choice(name, state.models.has(id), !model.ready, input => {
@@ -221,14 +237,46 @@ function renderEngines() {
       select.setAttribute("aria-label", uiText`Веса ${name}`);
       fillSelect(select, [["", uiText("Базовые веса")], ...versions.map(item => [item.id, uiText`Профиль v${item.profile}`])],
         state.checkpoints[id] || "");
-      select.onchange = () => { state.checkpoints[id] = select.value; };
+      select.onchange = () => { state.checkpoints[id] = select.value; syncButtons(); };
       label.append(select);
       card.append(label);
     }
+    trialCatalog.decorate(card, row);
+    addModelDetails(card, expanded.has(id));
     cards.push(card);
   }
   byId("engines").replaceChildren(...cards);
 }
+
+/** Keep the model list compact while preserving open measurements between refreshes. */
+function addModelDetails(card, open) {
+  const details = element("details", "", {className: "trial-specs"});
+  const size = card.querySelector(".trial-model-size");
+  const more = element("summary", size?.textContent || uiText("О модели"));
+  const info = card.querySelectorAll(":scope > small:not([id], .trial-model-override)");
+  if (info.length) {
+    size?.remove();
+    details.append(more, ...info);
+    details.open = open;
+    card.append(details);
+  }
+}
+
+// A catalogue choice changes only this form. Recheck availability after settings edits.
+window.addEventListener("ag-trial-model", event => act(async () => {
+  const id = event.detail.id;
+  await refresh();
+  const rows = synthesisEngines(state.data.engines);
+  if (!rows.some(row => row.id === id && row.key === "builtin." + id && !row.model.actualProvider && row.model.ready)) {
+    throw new Error(uiText("Модель недоступна для выбранного языка или настроек."));
+  }
+  state.models.add(id);
+  if (byId("external-tts-mode").value === "external") byId("external-tts-mode").value = "mixed";
+  byId("synthesis-compare").checked = true;
+  renderEngines();
+  showPage("/", "compare-title", true);
+}));
+window.addEventListener("ag-trial-providers", () => showPage("/settings", "mods-providers", true));
 
 byId("synthesis-compare").onchange = event => {
   if (!event.target.checked) state.models = new Set([...state.models].slice(0, 1));
@@ -687,6 +735,7 @@ function populateTakeDetails(card, row, job, name, baseline, hasOriginal, varian
   }
   const quality = externalQualitySummary(job.externalQuality);
   if (quality) card.append(element("p", quality, {className: "muted"}));
+  if (job.status === "done" && job.cloneCheck) renderCloneCheck(card, job.cloneCheck);
   if (job.error) card.append(element("p", apiText(job.error), {className: "muted"}));
   if (job.checkpoint_id) {
     card.append(element("p", `Checkpoint v${job.checkpoint_profile} · ${job.checkpoint_id.slice(0, 8)}`,
@@ -699,6 +748,9 @@ function populateTakeDetails(card, row, job, name, baseline, hasOriginal, varian
     const words = job.word_error_rate == null ? uiText("нет оценки") : `${(job.word_error_rate * 100).toFixed(1)}%`;
     card.append(element("p", uiText`Косинусная близость голоса: ${voice}${job.speaker_cosine == null ? "" : " · " + encoder}`),
       element("p", uiText`Ошибки слов, Whisper: ${words}`, {className: "muted"}));
+    if (job.cloneCheck && job.speaker_encoder === "eres2net" && job.seconds > 30) {
+      card.append(element("p", uiText("Сходство голоса измерено по первым 30 с"), {className: "muted"}));
+    }
     if (job.seed != null) card.append(element("p", `Seed ${job.seed}`, {className: "muted mono"}));
     if (job.delivery_comparison) {
       const delivery = JSON.parse(job.delivery_comparison);
@@ -897,6 +949,7 @@ function syncButtons() {
   byId("review-prosody").disabled = working || !byId("test-text").value.trim();
   const selection = externalTts.sync(state, working);
   const models = selection.payload.models;
+  trials.syncSelection();
   byId("try-stress").disabled = working || state.language !== "ru" || !models.includes("f5");
   byId("try-pauses").disabled = byId("try-tone").disabled = working ||
     !["f5", "coqui", "external"].some(model => models.includes(model));
@@ -913,15 +966,18 @@ function syncButtons() {
   const pronunciationError = dictionary.sync(working);
   const missing = selection.missing || pronunciationError ||
     (!byId("test-text").value.trim() ? uiText("Введи текст для синтеза.") : "");
-  byId("synthesis-profile-link").hidden = !state.data || Boolean(state.refs.size) || !selection.local;
-  byId("synthesis-local-profile").hidden = byId("engines").hidden = !selection.local;
-  byId("synthesize").disabled = working || !state.data || Boolean(missing);
-  syncSetup(state, selection, working, !state.data || missing);
+  byId("engines").hidden = !selection.local;
+  // Submitting a new run releases the deck. Wait for an in-flight EQ copy first.
+  const wait = processing.pending ? uiText("Обрабатываю дорожку…") : "";
+  byId("synthesize").disabled = working || !state.data || Boolean(missing || wait);
+  syncSetup(state, selection, working, !state.data || wait || missing);
   updateAutoControls(working);
   const voiceRecord = location.pathname !== "/tools";
   const next = byId("use-saved-take");
   const profileNext = byId("continue-voice-profile");
   next.hidden = !state.lastSaved || !voiceRecord;
+  next.textContent = state.returnToScript
+    ? uiText("Вернуться к моему тексту") : uiText("Синтез по этой записи");
   next.disabled = working;
   profileNext.hidden = !voiceRecord || !state.refs.size || Boolean(state.profile) ||
     (!state.lastSaved && !state.referenceBatchNumbers.size);
@@ -1006,6 +1062,7 @@ function applyState(data, language, reset, polling) {
     byId("test-text").value = data.testText;
   }
   if (polling) catalogView.render(data.voiceCatalog || [], state.profile);
+  if (reset || modelChanges) trialCatalog.invalidate();
   if (reset || modelChanges) state.models = reconcileModels(state.models, previousEngines, data.engines, reset);
   byId("demo").hidden = !data.demo;
   if (reset || modelChanges || !polling) renderEngines();
@@ -1017,6 +1074,10 @@ function applyState(data, language, reset, polling) {
     select.dispatchEvent(new Event("change"));
   }
   renderJobs();
+  trials.sync(reset);
+  if (!byId("compare-title").closest("[data-voice-workspace]").hidden && !byId("studio-page").hidden) {
+    trialCatalog.sync(state);
+  }
   renderStress(data, language);
   renderProsodyPilot(data.jobs);
   byId("stress-jump").hidden = byId("stress-panel").hidden;
@@ -1225,7 +1286,9 @@ byId("clear-source").onclick = () => {
   byId("test-text").focus();
 };
 byId("use-saved-take").onclick = () => {
-  chooseComparison(state.lastSaved);
+  const keepScript = state.returnToScript;
+  state.returnToScript = false;
+  chooseComparison(keepScript ? "" : state.lastSaved);
   showPage("/", "compare-title", true);
 };
 byId("held-out").onclick = () => {
@@ -1312,6 +1375,7 @@ byId("test-text").oninput = () => {
 byId("language").onchange = event => act(async () => {
   state.comparison = "";
   deck.clear();
+  state.returnToScript = false;
   state.language = event.target.value;
   catalogPlayer.setSource(null);
   byId("reading-mode").value = "corpus";
@@ -1381,7 +1445,8 @@ byId("save-recording").onclick = () => act(async () => {
   setAudio(null);
   await refresh();
   if (advanceStory || guide) renderReading(true);
-  if (!tools) chooseComparison(data.id);
+  // A reference recorded from Synthesis must not replace the user's free-form script.
+  if (!tools) chooseComparison(state.returnToScript ? "" : data.id);
   byId("transcript").value = "";
   byId("recognition-status").textContent = "";
   byId("mark-prompt").checked = false;
@@ -1395,7 +1460,8 @@ byId("save-recording").onclick = () => act(async () => {
   state.lastSaved = tools ? "" : data.id;
   byId("record-feedback").textContent = message;
 }).then(() => {
-  const next = byId("continue-voice-profile").hidden ? byId("use-saved-take") : byId("continue-voice-profile");
+  const direct = state.returnToScript || byId("continue-voice-profile").hidden;
+  const next = direct ? byId("use-saved-take") : byId("continue-voice-profile");
   if (!next.closest("[hidden]")) next.focus();
 });
 
@@ -1502,6 +1568,7 @@ byId("auto-form").onsubmit = event => {
 
 /** Send a short trial as free text. Full takes retain the exact comparison transcript and options. */
 async function submitSynthesis(trial) {
+  if (processing.pending) throw new Error(uiText("Обрабатываю дорожку…"));
   const route = location.href;
   const {payload, missing, local} = externalTts.selection(state);
   const rules = dictionary.selection();
@@ -1512,18 +1579,25 @@ async function submitSynthesis(trial) {
   if (!text.trim()) throw new Error(uiText("Введи текст для синтеза."));
   const comparison = trial ? null : state.comparison || null;
   byId("synthesis-sample").pause();
-  await request("synthesize", {text, ...payload,
+  const submission = {text, ...payload,
     comparison, prosody: trial ? {} : {
       stress: local && byId("try-stress").checked && state.language === "ru" && state.models.has("f5"),
       pauses: byId("try-pauses").checked, tone: byId("try-tone").value,
       sequence: local && state.models.has("qwen") && Boolean(state.data?.recognition) && byId("try-voice-sequence").checked
-    }, repeats: comparison ? Number(byId("repeats").value) : 1});
-  await refresh();
-  if (location.href === route) {
-    byId("jobs-profile-filter").value = "all";
-    renderJobs();
-    showPage("/", "jobs-title", true);
+    }, repeats: comparison ? Number(byId("repeats").value) : 1};
+  // Only the handoff to a new run can release the current EQ source.
+  let here;
+  processing.setSubmitting(true);
+  try {
+    const {ids} = await request("synthesize", submission);
+    here = location.href === route;
+    trials.begin(ids, comparison || payload.refs[0], trial);
+  } finally {
+    processing.setSubmitting(false);
   }
+  const submittedRoute = location.href;
+  await refresh();
+  if (here && location.href === submittedRoute) trials.focus();
 }
 byId("synthesize").onclick = () => act(() => submitSynthesis(false));
 byId("synthesis-preview").onclick = () => act(() => submitSynthesis(true));
@@ -1647,6 +1721,7 @@ async function loadRouteMaterial() {
 
 /** Show the panel containing the requested anchor, including older deep links. */
 function showVoiceWorkspace(anchor) {
+  trials.place(anchor);
   const target = byId(anchor);
   const view = target?.closest("[data-voice-workspace]")?.dataset.voiceWorkspace ?? "record";
   const studio = byId("studio-page");
@@ -1657,6 +1732,7 @@ function showVoiceWorkspace(anchor) {
     }
     panel.hidden = hidden;
   }
+  if (view === "synthesis" && state.data) trialCatalog.sync(state);
   let top = !anchor || anchor === "title";
   for (const link of studio.querySelectorAll("[data-workspace-link]")) {
     if (link.dataset.workspaceLink === view) link.setAttribute("aria-current", "location");
@@ -1707,9 +1783,10 @@ function showPage(path, anchor, navigate = false) {
   document.title = page === "studio" ? "ag-media-studio" : byId("studio-current-page").textContent + " · ag-media-studio";
   if (historyPage && state.data) renderHistory();
   if (page === "settings") {
-    const fromSynthesis = anchor === "catalog-title" || anchor === "model-install-title";
+    const fromSynthesis = ["catalog-title", "model-install-title", "mods-providers"].includes(anchor);
     byId("synthesis-return").hidden = !fromSynthesis;
-    if (anchor === "model-install-title") byId(anchor).closest("details").open = true;
+    trialCatalog.invalidate();
+    if (anchor === "model-install-title" || anchor === "mods-providers") byId(anchor).closest("details").open = true;
     if (anchor === "catalog-title") byId("catalog-filters").dataset.fromSynthesis = "true";
     settings.open(state.language);
   }
@@ -1773,6 +1850,8 @@ for (const link of document.querySelectorAll(".studio-nav a, .brand, .history-ju
     // Documentation has its own document and must keep the active recording mounted.
     if (link.target === "_blank" || !Object.hasOwn(studioRoutes, path)) return;
     event.preventDefault();
+    if (link.id === "synthesis-record-link") state.returnToScript = true;
+    else if (hash === "#record-title" || hash === "#compare-title") state.returnToScript = false;
     if (link.id === "synthesize-with-profile") {
       externalTts.reset();
       if (state.comparison) chooseComparison("");
@@ -1878,3 +1957,23 @@ setInterval(async () => {
     pollingNow = false;
   }
 }, 3000);
+
+/** Report only measured changes between matched controls and explicit sample warnings. */
+function renderCloneCheck(card, check) {
+  if (check.originalReferenceFallback) {
+    card.append(element("p", uiText("Использован исходный образец вместо сохранённой реплики")));
+  }
+  if (check.referenceIntrusions == null) {
+    card.append(element("p", uiText("Слова из образца не проверены"), {className: "muted"}));
+  } else if (check.referenceIntrusions > 0) {
+    card.append(element("p", uiText`Возможные вставки из образца · ${check.referenceIntrusions}`));
+  }
+  if (!check.previousJob) return;
+  const title = check.status === "regression"
+    ? uiText("Проверьте качество после обновления") : uiText("Сравнение с предыдущей версией");
+  const signed = new Intl.NumberFormat(uiLocale, {maximumFractionDigits: 3, signDisplay: "exceptZero"});
+  const voice = signed.format(check.cosineDelta);
+  const wer = signed.format(check.werDelta * 100);
+  card.append(element("p", title + " · " + check.previousRevision.slice(0, 8)),
+    element("p", uiText`Изменение сходства ${voice} · WER ${wer} п. п.`, {className: "muted"}));
+}

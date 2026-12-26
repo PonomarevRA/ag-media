@@ -155,11 +155,15 @@ def create_server(root, port, demo):
 
 def readiness(server, root):
     """Report the bound origin and actual core tools without loading or downloading models."""
+    from voice_studio.graph_service import select_backend
+
     port = server.server_port
     return {"schema": READY_SCHEMA, "pid": os.getpid(), "port": port,
             "origin": f"http://127.0.0.1:{port}", "data": str(root),
             "python": sys.executable, "instanceId": uuid4().hex, "capabilities": {
                 "nativeCore": True, "automaticDownloads": False,
+                # Selection is a startup decision. Each request still reports its actual backend.
+                "graphPlanner": select_backend(),
                 "ffmpeg": bool(shutil.which("ffmpeg")), "ffprobe": bool(shutil.which("ffprobe")),
                 "modelsBundled": False, "engines": "operator-provisioned"}}
 

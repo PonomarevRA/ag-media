@@ -5,17 +5,16 @@ import sys
 
 
 def _f5_engine(job):
-    """Check the CPU weight budget before importing the heavyweight F5 runtime."""
+    """Map supported CPU EMA checkpoints directly, retaining the affordable layers."""
     from voice_studio.core.weight_plan import supports_f5, worker_plan
 
     if supports_f5(job["device"], job["architecture"]):
         plan = worker_plan("f5", job["checkpoint"])
         if plan:
-            # The upstream loader briefly holds both initialized parameters and the EMA state.
-            # Map the complete state in place when even this temporary copy would not fit.
-            if plan.mode == "staged" or plan.budget < 2 * plan.full:
-                from voice_studio.synthesis.f5_windows import WindowedF5
-                return WindowedF5(job, plan)
+            # A full prefix needs no per-layer remapping. Direct assignment also
+            # avoids creating an initialized model alongside the checkpoint.
+            from voice_studio.synthesis.f5_windows import WindowedF5
+            return WindowedF5(job, plan)
 
     from f5_tts.api import F5TTS
 
@@ -23,10 +22,11 @@ def _f5_engine(job):
                  device=job["device"], vocoder_local_path=job["vocoder"])
 
 
-def synthesize(job):
-    """Generate a WAV from a trusted checkpoint and the recorded references."""
+def synthesize(job, engine=None):
+    """Render one WAV with fresh references, optionally reusing a local CPU F5 engine."""
     if job["model"] == "f5":
-        engine = _f5_engine(job)
+        if engine is None:
+            engine = _f5_engine(job)
         reference = job["references"][0]
         engine.infer(
             ref_file=reference["path"], ref_text=reference["text"],
@@ -55,4 +55,7 @@ def synthesize(job):
 
 
 if __name__ == "__main__":
-    synthesize(json.load(sys.stdin))
+    from voice_studio.synthesis.worker_watchdog import monitor_worker
+
+    with monitor_worker():
+        synthesize(json.load(sys.stdin))

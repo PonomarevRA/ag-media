@@ -128,3 +128,60 @@ class VisionTests(TestCase):
             self.assertEqual(len(stats), 6)
             self.assertEqual(len({s["pid"] for s in stats}), 1)
             self.assertTrue(any(s["clients"] == 2 and s["native_calls"] == 1 for s in stats))
+
+    def test_transient_labels_in_decoded_clip(self):
+        """Check two 40 ms labels against the source timeline after real video decoding."""
+        import cv2
+        import numpy as np
+        from voice_studio import hardware_profile, hardware_schedule
+        from voice_studio.model_manager import Plan
+        from voice_studio.vision import ocr_session, scene_ocr, video_scene
+
+        root = Path(self.enterContext(TemporaryDirectory(dir="/tmp")))
+        path = root / "labels.avi"
+        # Switch labels around both stream chunk boundaries. Blank frames are negatives.
+        labels = {3: "2459", 12: "7921"}
+        movie = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 25, (600, 128))
+        self.assertTrue(movie.isOpened())
+        try:
+            for index in range(16):
+                image = np.full((128, 600, 3), 255, dtype=np.uint8)
+                if index in labels:
+                    cv2.putText(image, labels[index], (80, 85), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 0), 3)
+                movie.write(image)
+        finally:
+            movie.release()
+        stream = cv2.VideoCapture(str(path))
+        jobs = []
+        try:
+            for index in range(16):
+                ok, image = stream.read()
+                self.assertTrue(ok)
+                target = root / f"frame-{index}.png"
+                self.assertTrue(cv2.imwrite(str(target), image))
+                # The fixture supplies an exhaustive frame clock, bypassing sample selection.
+                sample = dict(timeMs=index * 40, peak=True)
+                jobs.extend(video_scene.ocr_jobs(image, target, sample, {}))
+        finally:
+            stream.release()
+        self.enterContext(patch.dict(os.environ, AG_MEDIA_PILOT="1", AG_MEDIA_OCR_STREAM="1"))
+        os.environ.pop("AG_MEDIA_OCR_BATCH", None)
+        tuning = hardware_profile.Tuning(False, False, False, 4096, 2048, 2, 4, 192)
+        plan = Plan(12, 32768, 8192, 4, True, True)
+        self.enterContext(patch.object(hardware_profile, "read", return_value=tuning))
+        self.enterContext(patch.object(hardware_schedule.MANAGER, "plan", return_value=plan))
+        self.enterContext(patch.object(hardware_schedule.os, "getloadavg", return_value=(1, 1, 1)))
+        self.enterContext(patch.object(scene_ocr, "vision_binary", side_effect=AssertionError("Vision fallback")))
+        expected = {index * 40: label for index, label in labels.items()}
+        for free, width in ((16000, 12), (256, 4)):
+            with patch.object(hardware_schedule, "available_mib", return_value=free), ocr_session.scene_sessions():
+                schedule = ocr_session.ACTIVE.get().schedule
+                self.assertEqual(schedule.batch, width)
+                rows = scene_ocr.native_readings(jobs, schedule.workers, False, False)
+                self.assertEqual(len(rows), len(jobs))
+                actual = {}
+                for job, lines in zip(jobs, rows):
+                    self.assertIsNotNone(lines)
+                    if lines:
+                        actual[job[0]] = "".join(row["text"] for row in lines)
+                self.assertEqual(actual, expected)

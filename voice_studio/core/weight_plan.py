@@ -22,18 +22,41 @@ class WeightPlan:
     def check(self):
         """Reject impossible requests before starting a large allocation."""
         if self.mode == "blocked":
-            raise ValueError(f"Для поэтапной загрузки весов нужно от {self.minimum} МиБ, доступно {self.budget} МиБ.")
+            raise insufficient_memory(self.minimum, self.budget)
 
 
-def budget_mib():
-    """Leave room for other processes and activations, respecting caps even outside pilot mode."""
+def insufficient_memory(minimum, available):
+    """Return the same public failure from the launcher and the isolated worker."""
+    return ValueError(f"Для поэтапной загрузки весов нужно от {minimum} МиБ, доступно {available} МиБ.")
+
+
+def runtime_reserve_mib():
+    """Allow additional space per worker for longer takes and large activation buffers."""
+    value = os.getenv("AG_MEDIA_RUNTIME_RESERVE_MIB", "")
+    if len(value) <= 8 and value.isascii() and value.isdecimal():
+        return max(1024, int(value))
+    return 1024
+
+
+def weight_limit_mib(total):
+    """Apply configured ceilings to the physical or cgroup weight allowance."""
+    limit = resource_override("VOICE_MEMORY_MIB", total // 2)
+    return resource_override("AG_MEDIA_WEIGHT_MIB", limit)
+
+
+def memory_sample():
+    """Read process-visible capacity and current reclaimable memory in MiB."""
+    from voice_studio.core.synthesis_launch import planner
     from voice_studio.model_manager import available_mib
 
     total = host_memory_mib()
-    free = min(total, available_mib())
-    # The OS sample already includes active Studio workers. Keep at least 1 GiB spare.
-    usable = min(total // 2, max(0, free - 1024))
-    return resource_override("AG_MEDIA_WEIGHT_MIB", resource_override("VOICE_MEMORY_MIB", usable))
+    return total, min(total, available_mib(strict=planner() is not None))
+
+
+def budget_mib():
+    """Recheck physical memory and worker-specific ceilings before loading weights."""
+    total, free = memory_sample()
+    return min(weight_limit_mib(total), max(0, free - runtime_reserve_mib()))
 
 
 def supports_f5(device, architecture):
@@ -60,7 +83,7 @@ def preflight(model, path):
             plan.check()
 
 
-def catalog_plan(key, paths, budget):
+def catalog_plan(key, paths, budget=None):
     """Preview installed builtins only, without exposing local paths or loading a runtime."""
     if not paths or key not in {"f5", "omnivoice"}:
         return None
@@ -71,7 +94,15 @@ def catalog_plan(key, paths, budget):
             return None
     else:
         path = path.parent / "model.safetensors"
+    details = {}
     try:
+        if budget is None:
+            from voice_studio.core.synthesis_memory import preview
+
+            layout = calibrate(key, path, budget=0)
+            if layout is None:
+                return None
+            budget, details = preview(key, path, layout)
         plan = calibrate(key, path, budget)
     except (OSError, ValueError, RecursionError):
         # A partial install must not give a provider a staged recommendation.
@@ -79,7 +110,7 @@ def catalog_plan(key, paths, budget):
     if plan is None:
         return None
     return dict(mode=plan.mode, minimumMiB=plan.minimum, fullMiB=plan.full,
-                budgetMiB=plan.budget, retainedLayers=plan.retained, totalLayers=plan.layers)
+                budgetMiB=plan.budget, retainedLayers=plan.retained, totalLayers=plan.layers, **details)
 
 
 def _mib(size):
@@ -115,8 +146,11 @@ def fit(budget, shared, blocks, *, separate=0, retained_aux=0):
     return WeightPlan(mode, budget, full, minimum, kept, len(blocks))
 
 
-def _tensors(path):
-    """Read only the bounded safetensors index. Never deserialize model objects."""
+def tensor_spans(path):
+    """Yield name, byte size, dtype and absolute byte offset from a bounded safetensors index.
+
+    Exhaust the iterator before using any ranges so the final file size is checked.
+    """
     with path.open("rb") as stream:
         length = int.from_bytes(stream.read(8), "little")
         if not 2 <= length <= 4 * MIB:
@@ -136,10 +170,32 @@ def _tensors(path):
     for start, end, name, dtype in sorted(spans):
         if cursor != start or end <= start:
             raise ValueError("Overlapping or missing weights")
-        yield name, end - start, dtype
+        yield name, end - start, dtype, 8 + length + start
         cursor = end
     if cursor + 8 + length != path.stat().st_size:
         raise ValueError("Incomplete checkpoint")
+
+
+@lru_cache(maxsize=16)
+def _tensor_inventory(path, stamp):
+    """Cache names and payload size only after the entire index and file length agree."""
+    if not path.is_file():
+        raise ValueError("Expected a checkpoint file")
+    names = set()
+    total = 0
+    for name, size, _, _ in tensor_spans(path):
+        names.add(name)
+        total += size
+    if not names:
+        raise ValueError("Empty checkpoint")
+    return frozenset(names), total
+
+
+def tensor_inventory(path):
+    """Validate a local checkpoint header, invalidating cached results on replacement."""
+    info = path.stat()
+    stamp = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return _tensor_inventory(path, stamp)
 
 
 @lru_cache(maxsize=16)
@@ -148,7 +204,7 @@ def _layout(model, path, stamp):
     prefix = "llm.layers." if model == "omnivoice" else "ema_model.transformer.transformer_blocks."
     blocks = {}
     shared = 0
-    for name, size, dtype in _tensors(path):
+    for name, size, dtype, _ in tensor_spans(path):
         if not name.startswith(prefix):
             shared += size
             continue

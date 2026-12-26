@@ -95,12 +95,12 @@ def run(folder, device):
     """Bound memory to four outstanding five-minute PCM messages."""
     from voice_studio import service_pool
     service_pool.configure()
-    from ag_container.resident_batch import serve_batched
+    from voice_studio.inference_queue import serve
     owner = Decoder(folder, device)
     try:
-        serve_batched(folder, owner.dispatch, new_session=object, cost=lambda *_: 1, capacity=4,
-                      max_clients=4, max_bytes=LIMIT+HEADER.size, window_seconds=.025, stream_replies=True,
-                      idle_seconds=inference_pilot.idle_seconds())
+        serve(folder, owner.dispatch, serial=True, cost=lambda *_: 1, capacity=4,
+              max_clients=4, max_bytes=LIMIT+HEADER.size, window_seconds=.025,
+              idle_seconds=inference_pilot.idle_seconds())
     finally:
         owner.lib.ag_close()
 

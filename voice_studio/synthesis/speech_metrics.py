@@ -10,6 +10,7 @@ import sys
 from voice_paths import model_path
 from voice_studio.core.optional_runtime import runtime_environment, sherpa_ready
 from voice_studio.core.worker_process import worker_command
+from voice_studio.synthesis.clone_quality import intrusion_count
 from voice_studio.synthesis.engines import bounded_timeout, python_for, research_enabled
 from voice_studio.synthesis.russian_numbers import normalize_russian_numbers
 from voice_studio.speech.recognition import transcribe
@@ -54,12 +55,13 @@ def word_error_rate(expected, actual, *, language=None):
     return previous[-1] / len(reference)
 
 
-def measure(root, language, text, original, candidate, *, deadline=None, aliases=None):
-    """Return available measurements without making WAV playback depend on scoring."""
+def measure(root, language, text, original, candidate, *, deadline=None, aliases=None, prompt_texts=()):
+    """Reuse the same Whisper reading for WER and reference leakage when prompts are known."""
     metrics = {}
     try:
         transcript = transcribe(root, language, candidate.read_bytes(), deadline=deadline)
         rate = word_error_rate(text, transcript, language=language)
+        expanded = transcript
         if aliases is not None and rate is not None:
             metrics["whisper_literal_word_error_rate"] = rate
             expanded = aliases.recognized(transcript)
@@ -67,6 +69,10 @@ def measure(root, language, text, original, candidate, *, deadline=None, aliases
                 rate = min(rate, word_error_rate(text, expanded, language=language))
         if rate is not None:
             metrics["whisper_word_error_rate"] = rate
+        if prompt_texts:
+            count = intrusion_count(text, expanded, prompt_texts, language)
+            if count is not None:
+                metrics["reference_intrusions"] = count
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f"Whisper evaluation: {exc}", flush=True)
     try:

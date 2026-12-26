@@ -10,6 +10,7 @@ import textwrap
 from time import monotonic
 
 from voice_paths import temporary_directory
+from voice_studio.core.analysis_cancel import run_analysis_process
 from voice_studio.graph.media_graph_frame import FRAME_SLOT, image_dimensions, time_argument
 from voice_studio.speech.media_transcript import FORMATS
 from voice_studio.vision.video_export import ass_header, event, safe_text
@@ -75,11 +76,11 @@ def decode_frames(source, folder, times, end_ms, tile_width, timeout):
     picture_height = tile_width * 9 // 16
     scale = (f"scale={tile_width}:{picture_height}:force_original_aspect_ratio=decrease,"
              "setsar=1")
-    process = subprocess.run(
+    process = run_analysis_process(
         ["ffmpeg", "-hide_banner", "-v", "info", "-nostdin", "-y", "-copyts", "-start_at_zero",
          "-ss", time_argument(times[0]), "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
          "-max_pixels", "67108864", "-threads", "2", "-i", str(source),
-         "-to", time_argument(end_ms), "-map", "0:v:0", "-an", "-sn", "-filter_threads", "1",
+         "-to", time_argument(end_ms), "-map", "0:V:0", "-an", "-sn", "-filter_threads", "1",
          "-vf", f"{select},showinfo,{scale}", "-frames:v", str(len(times)),
          "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-threads:v", "1", "sample-%02d.png"],
         cwd=folder, capture_output=True, timeout=timeout, check=True,

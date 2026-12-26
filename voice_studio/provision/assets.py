@@ -46,6 +46,11 @@ class Asset:
         return ((self.size, self.sha), *self.compatible)
 
     @property
+    def resumable(self):
+        """Only direct Hub files have both a pinned transfer size and a trusted digest."""
+        return self.member is None and self.url.startswith("https://huggingface.co/")
+
+    @property
     def path(self):
         """Use the same external/legacy resolution as inference."""
         return model_path(*self.name.split("/"))
@@ -144,7 +149,7 @@ def check_existing(path, asset):
     raise ValueError(f"Existing file differs from the supported model: {asset.name}")
 
 
-def install_assets(assets, progress):
+def install_assets(assets, progress, *, before_publish=None):
     """Verify every model and share upstream archives within the installation."""
     mirror = ModelRelease()
     with TemporaryDirectory(prefix="studio-models-") as directory:
@@ -154,7 +159,31 @@ def install_assets(assets, progress):
             if path.exists() or path.is_symlink():
                 check_existing(path, asset)
                 continue
-            publish_asset(asset, path, mirror, Path(directory), archives, progress)
+            if asset.resumable:
+                publish_hub_asset(asset, path, progress, before_publish)
+            else:
+                publish_asset(asset, path, mirror, Path(directory), archives, progress)
+
+
+def publish_hub_asset(asset, path, progress, before_publish):
+    """Resume a checksum-specific prefix under the install lock and publish without overwrite."""
+    from voice_studio.mods.errors import ModError
+    from voice_studio.mods.model_source import fetch_pinned
+
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    partial = path.with_name(f".{path.name}-{asset.sha}.part")
+    try:
+        fetch_pinned(asset.url, partial, asset.size, asset.sha,
+                     lambda current, total: progress(asset.name, current, total))
+    except ModError as error:
+        raise ValueError(str(error)) from error
+    if before_publish:
+        before_publish()
+    try:
+        os.link(partial, path)
+    except FileExistsError:
+        check_existing(path, asset)
+    partial.unlink()
 
 
 def copy_upstream(asset, output, directory, archives, progress):

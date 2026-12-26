@@ -6,14 +6,52 @@ import os
 from pathlib import Path
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
 import subprocess
+import sys
 from threading import Lock
 from time import monotonic
 
 from voice_studio import inference_pilot as policy
 from voice_studio.core.analysis_cancel import check_cancelled
+from voice_studio.graph_resident import ResidentPlanner, sdk_root
 from voice_studio.task_graph import schedule, validate, MAX_LINE
 
 PROFILE = Path(__file__).resolve().with_name("docker-syscalls.json")
+
+
+def select_backend():
+    """Auto never probes Docker. A configured Linux root takes priority over the SDK."""
+    requested = os.getenv("AG_MEDIA_GRAPH_BACKEND", "auto")
+    if os.name != "posix":
+        return "local"
+    if requested != "auto":
+        return requested if requested in ("native", "resident", "docker") else "local"
+    if os.getenv("AG_MEDIA_PILOT") == "0":
+        return "local"
+    if sys.platform == "linux" and os.getenv("AG_MEDIA_CONTAINER_HOME"):
+        return "native"
+    return "resident" if sdk_root() else "local"
+
+
+def native_command():
+    """Run the prepared Linux container without a shell, an engine or a host interpreter."""
+    home = Path(os.getenv("AG_MEDIA_CONTAINER_HOME", ""))
+    if sys.platform != "linux" or not home.is_absolute():
+        raise OSError("Expected an absolute Linux container home")
+    binary = home / "ag-container"
+    root = home / "planner"
+    python = root / "usr/local/bin/python3"
+    script = root / "task_graph.py"
+    for path in (home, root, binary, root / "usr", root / "usr/local", python.parent, python, script):
+        if path.is_symlink() or path.stat().st_mode & 0o022:
+            raise PermissionError("Unsafe container installation")
+    for path in (binary, python):
+        if not path.is_file() or not os.access(path, os.X_OK):
+            raise OSError("Missing container executable")
+    expected = Path(__file__).with_name("task_graph.py").read_bytes()
+    if not script.is_file() or script.stat().st_size != len(expected) or script.read_bytes() != expected:
+        raise OSError("Container planner version mismatch")
+    return [str(binary), "--netns", "--timeout-ms", "900000", "--memory-mib", "96",
+            str(root), "/usr/local/bin/python3", "-I", "-B", "-S", "-u", "/task_graph.py"]
 
 
 def command():
@@ -28,7 +66,7 @@ def command():
 
 
 def exchange(child, payload, deadline):
-    """Poll nonblocking pipes so a frozen Docker client cannot hang Studio."""
+    """Poll nonblocking pipes so a frozen container cannot hang Studio."""
     line = bytearray()
     with DefaultSelector() as selector:
         selector.register(child.stdin, EVENT_WRITE)
@@ -75,16 +113,24 @@ def verify(graph, starts):
 
 
 class Planner:
-    """Serialize one numeric request per pipe. Busy callers compute locally without queuing."""
+    """Serialize numeric requests. Busy callers compute locally without queuing."""
 
     def __init__(self):
         """Start the service lazily, with a cooldown after failures."""
         self.lock = Lock()
         self.child = None
         self.retry_at = 0
+        self.verified = {}
+        self.backend = None
+        self.resident = None
 
     def close(self):
-        """EOF lets the planner exit normally and Docker remove its ephemeral container."""
+        """Release the private endpoint or send EOF to the external planner."""
+        self.verified.clear()
+        if self.resident is not None:
+            with suppress(OSError):
+                self.resident.close()
+            self.resident = None
         proc, self.child = self.child, None
         if proc is None:
             return
@@ -101,33 +147,60 @@ class Planner:
             with suppress(OSError):
                 proc.stdout.close()
 
+    def _request(self, backend, payload):
+        """Keep the SDK and the two pipe-based transports strictly separate."""
+        if backend == "resident":
+            if self.resident is None:
+                self.resident = ResidentPlanner()
+            return self.resident.request(payload)
+        if self.child and self.child.poll() is not None:
+            self.close()
+        cold = self.child is None
+        if cold:
+            args = native_command() if backend == "native" else command()
+            self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, bufsize=0)
+            os.set_blocking(self.child.stdin.fileno(), False)
+        result = exchange(self.child, payload, monotonic() + (5 if cold else .75))
+        return result, self.child.pid, cold
+
     def plan(self, graph):
-        """Return a feasible plan and identify the actual execution backend."""
+        """Verify the chosen service's answer and report the actual execution backend."""
         validate(graph)
-        if (os.getenv("AG_MEDIA_GRAPH_BACKEND") != "docker" or os.name != "posix"
-                or monotonic() < self.retry_at or not self.lock.acquire(False)):
+        check_cancelled()
+        backend = select_backend()
+        if not self.lock.acquire(False):
             return schedule(graph), "local"
         try:
+            if backend != self.backend:
+                self.close()
+                self.backend = backend
+                self.retry_at = 0
+            if backend == "local" or monotonic() < self.retry_at:
+                return schedule(graph), "local"
             payload = json.dumps(graph, separators=(",", ":")).encode() + b"\n"
             if len(payload) > MAX_LINE:
                 return schedule(graph), "local"
-            if self.child and self.child.poll() is not None:
-                self.close()
-            cold = self.child is None
-            if cold:
-                self.child = subprocess.Popen(command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                              stderr=subprocess.DEVNULL, bufsize=0)
-                os.set_blocking(self.child.stdin.fileno(), False)
-            result = exchange(self.child, payload, monotonic() + (5 if cold else .75))
+            # Only exact numeric plans are reusable. Never cache media, live tasks or failures.
+            if backend == "resident" and payload in self.verified:
+                policy.event("graph_cache", backend=backend, tasks=len(graph[1]))
+                return list(self.verified[payload]), "ag-container-resident-cache"
+            result, pid, cold = self._request(backend, payload)
+            check_cancelled()
             verify(graph, result)
-            policy.event("graph_service", cold=cold, pid=self.child.pid, tasks=len(result))
-            return result, "ag-container"
+            if backend == "resident":
+                if len(self.verified) >= 16:
+                    del self.verified[next(iter(self.verified))]
+                self.verified[payload] = tuple(result)
+            policy.event("graph_service", backend=backend, cold=cold, pid=pid, tasks=len(result))
+            return result, "ag-container-" + backend
         except BaseException as exc:
             self.close()
-            if not isinstance(exc, (ValueError, OSError, subprocess.SubprocessError, RecursionError)):
+            if not isinstance(exc, (ImportError, ValueError, OSError, subprocess.SubprocessError, RecursionError)):
                 raise
+            check_cancelled()
             self.retry_at = monotonic() + 30
-            policy.event("graph_fallback", reason=type(exc).__name__)
+            policy.event("graph_fallback", backend=backend, reason=type(exc).__name__)
             return schedule(graph), "local"
         finally:
             self.lock.release()

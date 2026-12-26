@@ -224,6 +224,12 @@ class MediaGraphMcpTests(IsolatedAsyncioTestCase):
         args = {"snapshot_id": snapshot}
         overview, _ = await self.graph_call(session, "overview", **args)
         self.assertEqual(overview["frameSize"], [160, 120])
+        hit, _ = await self.graph_call(session, "evidence", **args, query="Example sign", start_ms=240, end_ms=241)
+        evidence, = hit["matches"]
+        self.assertEqual((hit["status"], evidence["timeMs"], evidence["box"]), ("observed", 240, [.1, .1, .3, .2]))
+        linked, images = await self.graph_call(session, "frame", **evidence["frame"]["arguments"])
+        self.assertEqual((linked["snapshotId"], linked["timeMs"]), (snapshot, 240))
+        self.assertEqual(images[0].mimeType, "image/png")
         self.assertEqual(overview["nodesByCategory"]["ui"], 4)
         ui, _ = await self.graph_call(session, "timeline", **args, start_ms=200, end_ms=400, kind="ui")
         self.assertEqual([item["kind"] for item in ui["nodes"]],

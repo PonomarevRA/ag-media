@@ -166,3 +166,26 @@ test("installer reports the completed group once and never refreshes for failed 
   await qwen.children[1].click();
   assert.equal(completions, 2);
 });
+
+test("voice pack shows cumulative bytes and can pause or resume without losing selection", async t => {
+  const find = controls(t);
+  const actions = [];
+  const row = {id: "omnivoice", supported: true, ready: false, stage: "transfer",
+    artifact: "omnivoice/model.safetensors", received: 524288, total: 2097152};
+  const installer = mountModelInstall(find, async (_route, action) => {
+    if (!action) return {active: row.id, items: [row]};
+    actions.push(action);
+    return {active: null, items: [{...row, paused: true, error: "paused"}]};
+  }, () => assert.fail("Pausing is not a successful installation"));
+  await installer.open();
+  const item = find("model-install-list").children.find(r => r.children[0].children[2].id === "model-install-omnivoice");
+  const [, , status, progress] = item.children[0].children;
+  assert.match(status.textContent, /0.5 \/ 2.0 .*25%/);
+  assert.equal(progress.max, row.total);
+  assert.equal(progress.value, row.received);
+  assert.equal(item.children[1].disabled, false);
+  await item.children[1].click();
+  assert.equal(progress.hidden, true);
+  await item.children[1].click();
+  assert.deepEqual(actions, [{id: row.id, cancel: true}, {id: row.id}]);
+});

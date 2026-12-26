@@ -7,6 +7,12 @@ CONTENT_SECURITY_POLICY = "default-src 'self'; media-src 'self' blob:; img-src '
 WIKI_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY.replace("frame-ancestors 'none'", "frame-ancestors 'self'") + "; script-src 'none'; form-action 'none'; frame-src 'none'"
 
 STATIC = {
+    "/listening.css": ("listening.css", "text/css; charset=utf-8"),
+    "/listening.js": ("listening.js", "text/javascript; charset=utf-8"),
+    "/listening-history.js": ("listening-history.js", "text/javascript; charset=utf-8"),
+    "/trial-workspace.css": ("trial-workspace.css", "text/css; charset=utf-8"),
+    "/trial-workspace.js": ("trial-workspace.js", "text/javascript; charset=utf-8"),
+    "/trial-player.js": ("trial-player.js", "text/javascript; charset=utf-8"),
     "/vendor/header-language-switcher.js": ("vendor/header-language-switcher.js", "text/javascript; charset=utf-8"),
     "/vendor/header-language-switcher.css": ("vendor/header-language-switcher.css", "text/css; charset=utf-8"),
     "/vendor/language-switcher-core.js": ("vendor/language-switcher-core.js", "text/javascript; charset=utf-8"),

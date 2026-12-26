@@ -53,6 +53,13 @@ def scene_ocr_run(pilot, reserve):
         # retry_empty_ocr already charges each original request. Only coalesce the
         # corrected backend calls, with separate keys and no second quota.
         scope.corrected = SceneOCRWork(None, True, 0)
+    if enabled and not pilot and "AG_MEDIA_OCR_REUSE" not in os.environ:
+        from voice_studio.vision.ocr_session import ACTIVE
+        schedule = getattr(ACTIVE.get(), "schedule", None)
+        if schedule:
+            scope.capacity = schedule.cache
+            if scope.corrected:
+                scope.corrected.capacity = schedule.cache
     context = ACTIVE_SCENE_OCR if pilot else _UNMETERED
     token = context.set(scope)
     try:
@@ -101,6 +108,7 @@ class SceneOCRWork:
         self.normal_adaptive_crops = 0
         self.ocr_seconds = 0.0
         self.corrected = None
+        self.capacity = MAX_CACHE_ENTRIES
         self.cache = OrderedDict()
         self.inflight = {}
         self.batch_hits = self.cache_hits = self.joined = 0
@@ -267,7 +275,7 @@ class SceneOCRWork:
         """Retain only bounded entries with complete backend results."""
         if len(lines) > MAX_CACHE_LINES or sum(len(line.get("text", "")) for line in lines) > MAX_CACHE_TEXT:
             return
-        if len(self.cache) >= MAX_CACHE_ENTRIES:
+        if len(self.cache) >= self.capacity:
             self.cache.popitem(last=False)
         self.cache[key] = lines, statuses
 

@@ -5,6 +5,7 @@ const reasons = {
 };
 const outcomes = {
   promoted: uiText("Принят"), regression: uiText("Откат · предыдущий результат сохранён"),
+  review: uiText("Проверьте слова из образца"),
   unchanged: uiText("Без улучшения"), unscored: uiText("Оценка недоступна"), failed: uiText("Ошибка синтеза"), interrupted: uiText("Прервано"),
 };
 const number = (value, digits = 1) => value == null ? "—" : value.toLocaleString(uiLocale, {maximumFractionDigits: digits});

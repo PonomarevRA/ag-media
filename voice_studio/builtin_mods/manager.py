@@ -4,7 +4,7 @@ from pathlib import Path
 import stat
 import sys
 
-from voice_studio.core.weight_plan import budget_mib, catalog_plan
+from voice_studio.core.weight_plan import catalog_plan
 from voice_studio.core.media_resources import host_memory_mib, resource_override
 from voice_studio.app.first_run import missing_tools
 from voice_studio.mods import ModError
@@ -174,7 +174,10 @@ def _exclusion(row, language, budget):
     if language and row["group"] in {"tts", "asr"} and not row["languages"]:
         return "Поддержка языка не подтверждена"
     if "weightPlan" in row:
-        if row["weightPlan"]["mode"] == "blocked":
+        plan = row["weightPlan"]
+        if plan["mode"] == "blocked":
+            if plan["fullMiB"] == plan["minimumMiB"]:
+                return f"Для полной загрузки нужно {plan['fullMiB']} МиБ, доступно {plan['budgetMiB']} МиБ"
             return "Недостаточно памяти для одного блока"
     elif row["memoryMiB"] and row["memoryMiB"] > budget:
         return f"Размер весов превышает бюджет {budget} МиБ"
@@ -257,6 +260,21 @@ def _priority(row):
     return (not row["installed"], not row["selected"], row["memoryMiB"] or float("inf"), row["id"])
 
 
+def _weight_plan(provider, manifest, selections, memory_mib):
+    """Only forecast builtins whose actual checkpoint and auxiliary assets are known."""
+    key = provider.removeprefix("builtin.")
+    if key in {"f5", "omnivoice"}:
+        paths = manifest["availability"].get("files", [])
+        return catalog_plan(key, paths, memory_mib)
+    if key == "chatterbox" and selections.get("synthesis.tokenizer-resource") not in (None, "builtin.s3tokenizer"):
+        return None
+    if key in {"qwen", "chatterbox"}:
+        from voice_studio.core.full_weight_launch import catalog_plan as full_catalog
+
+        return full_catalog(key, memory_mib)
+    return None
+
+
 def enrich_catalog(compact, full, *, language=None, task=None, memory_mib=None, data_dir=None):
     """
     Return a new provider list with at most one suggestion per capability.
@@ -283,18 +301,13 @@ def enrich_catalog(compact, full, *, language=None, task=None, memory_mib=None, 
     providers = []
     states = {}
     best = {}
-    weight_budget = memory_mib
     slots = engines.MODELS if engines.research_enabled() else engines.commercial_voice.MODELS
     override = compact.get("selections", {}).get("synthesis.tts")
     for provider in compact["providers"]:
         metadata = _metadata(provider, manifests[provider["id"]], states, data_dir)
         row = dict(provider, **metadata, recommended=False)
-        if (row["origin"] == "builtin" and row["installed"] and row["compatible"] is not False
-                and row["id"] in {"builtin.f5", "builtin.omnivoice"}):
-            if weight_budget is None:
-                weight_budget = budget_mib()
-            paths = manifests[row["id"]]["availability"].get("files", [])
-            plan = catalog_plan(row["id"].removeprefix("builtin."), paths, weight_budget)
+        if row["origin"] == "builtin" and row["installed"] and row["compatible"] is not False:
+            plan = _weight_plan(row["id"], manifests[row["id"]], compact.get("selections", {}), memory_mib)
             if plan:
                 row["weightPlan"] = plan
         providers.append(row)

@@ -4,11 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
 from voice_studio.graph.media_graph_frame_cache import FrameCache
 from voice_studio.graph import media_graph_frame as frame
+from voice_studio.core.analysis_cancel import AnalysisCancelled, analysis_cancellation
 
 PNG = frame.PNG_HEADER + b'\0\0\0\rIHDR' + struct.pack('>II', 320, 180)
 
@@ -115,6 +117,22 @@ class RenderCacheTests(TestCase):
             frame.render_frame(self.source, 11, max_side=640)
             self.assertEqual(extract.call_count, 4)
 
+    def test_warm_pixels_need_no_scratch_and_still_honor_cancellation(self):
+        """A cancelled request cannot succeed just because its image is already cached."""
+        with patch.object(frame, "extract_frame", return_value=PNG):
+            frame.render_frame(self.source, 40)
+        with patch.object(frame, "temporary_directory", side_effect=AssertionError("disk access")), \
+                patch.object(frame, "frame_colors", return_value={"colors": [1]}) as colors:
+            self.assertEqual(frame.render_frame(self.source, 40), PNG)
+            for _ in range(2):
+                self.assertEqual(frame.render_frame(self.source, 40, include_palette=True), (PNG, {"colors": [1]}))
+            colors.assert_called_once()
+            event = Event()
+            with analysis_cancellation(event):
+                event.set()
+                with self.assertRaises(AnalysisCancelled):
+                    frame.render_frame(self.source, 40)
+
     def test_failed_decode_and_source_change_do_not_enter_cache(self):
         """
         Failure or changing-source decode leaves no reusable entry.
@@ -125,7 +143,7 @@ class RenderCacheTests(TestCase):
             with self.assertRaisesRegex(ValueError, 'decode failed'):
                 frame.render_frame(self.source, 10)
         self.assertFalse(self.cache.entries)
-        def changing_decode(*args):
+        def changing_decode(*args, **kwargs):
             """
             Simulate a changing source during decode.
 

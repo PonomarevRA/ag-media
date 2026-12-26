@@ -62,7 +62,7 @@ def select_frames(source, work, start_ms, end_ms, formats, *, native=False):
     options = ["-protocol_whitelist", "file,pipe", "-format_whitelist", formats]
     if start_ms:
         options += ["-ss", str(start_ms / 1000)]
-    options += ["-i", str(source), "-map", "0:v:0", "-an", "-sn", "-filter_threads", "2",
+    options += ["-i", str(source), "-map", "0:V:0", "-an", "-sn", "-filter_threads", "2",
                 "-t", str((end_ms - start_ms) / 1000), "-start_number", "0", "-threads:v", "2", "-q:v", "3"]
     if not native:
         ffmpeg([*options, "-vf", f"fps=4:start_time=0,{resize}", "-frames:v", "240", output], timeout=35)

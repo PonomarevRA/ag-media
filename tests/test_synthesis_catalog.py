@@ -1,5 +1,6 @@
 """Check the offline model inventory against the slots that accept a synthesis request."""
 
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -109,23 +110,85 @@ class SynthesisCatalogTests(unittest.TestCase):
         self.assertEqual(rows["builtin.omnivoice"]["synthesis"]["state"], "download")
         self.assertFalse(any(row["recommended"] for row in rows.values()))
 
-    def test_qwen_partial_installation(self):
-        """
-        Recheck the actual shard list after installing or removing a file in the same session.
-        """
+    @staticmethod
+    def checkpoint(path, name="layer"):
+        """Write a valid single-scalar safetensors fixture without ML dependencies."""
+        header = json.dumps({name: {"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}})
+        data = header.encode().ljust((len(header) + 7) // 8 * 8)
+        path.write_bytes(len(data).to_bytes(8, "little") + data + bytes(4))
+
+    def qwen_folder(self):
+        """Exercise the real installation probe on a miniature offline model."""
         self.ready.side_effect = self.native_ready
         self.enterContext(patch.object(engines.commercial_voice, "PYTHON", self.root / "python"))
         folder = self.root / "commercial" / "qwen"
         (folder / "speech_tokenizer").mkdir(parents=True)
-        (folder / "config.json").touch()
-        (folder / "speech_tokenizer/model.safetensors").touch()
-        (folder / "model.safetensors.index.json").write_text('{"weight_map":{"layer":"part.safetensors"}}')
+        for name in ("config.json", "tokenizer_config.json", "vocab.json", "speech_tokenizer/config.json"):
+            (folder / name).write_text('{"fixture":true}')
+        (folder / "merges.txt").write_text("a b")
+        self.checkpoint(folder / "speech_tokenizer/model.safetensors")
+        index = {"weight_map": {"layer": "part.safetensors"}, "metadata": {"total_size": 4}}
+        (folder / "model.safetensors.index.json").write_text(json.dumps(index))
+        return folder
+
+    def test_qwen_partial_installation(self):
+        """A broken or replaced checkpoint must change readiness in the same session."""
+        folder = self.qwen_folder()
         self.assertEqual(self.inventory()["builtin.qwen"]["synthesis"]["state"], "download")
         shard = folder / "part.safetensors"
         shard.touch()
+        self.assertFalse(self.inventory()["builtin.qwen"]["installed"])
+        self.checkpoint(shard)
         self.assertTrue(self.inventory()["builtin.qwen"]["recommended"])
+        for path in (shard, folder / "speech_tokenizer/model.safetensors", folder / "vocab.json"):
+            complete = path.read_bytes()
+            path.write_bytes(complete[:-1])
+            row = self.inventory()["builtin.qwen"]
+            self.assertFalse(row["installed"])
+            self.assertFalse(row["recommended"])
+            self.assertEqual(row["synthesis"]["action"], "download")
+            path.write_bytes(complete)
+            self.assertTrue(self.inventory()["builtin.qwen"]["recommended"])
         shard.unlink()
         row = self.inventory()["builtin.qwen"]
         self.assertTrue(row["artifactReady"])
         self.assertEqual(row["synthesis"]["state"], "download")
         self.assertFalse(row["recommended"])
+
+    def test_qwen_damaged_index_keeps_catalog_usable(self):
+        """Reject invalid mappings, missing tensors, incorrect totals and non-local parts."""
+        folder = self.qwen_folder()
+        self.checkpoint(folder / "part.safetensors")
+        self.checkpoint(folder.parent / "other.safetensors")
+        for mapping in (None, [], {}, {"layer": []}, {"layer": "../other.safetensors"},
+                        {"wrong": "part.safetensors"}):
+            with self.subTest(mapping=mapping):
+                (folder / "model.safetensors.index.json").write_text(json.dumps({"weight_map": mapping}))
+                self.assertFalse(self.native_ready("qwen"))
+                self.assertIn("builtin.omnivoice", self.inventory())
+        index = {"weight_map": {"layer": "part.safetensors"}, "metadata": {"total_size": 5}}
+        (folder / "model.safetensors.index.json").write_text(json.dumps(index))
+        self.assertFalse(self.native_ready("qwen"))
+
+    def test_chatterbox_requires_complete_tokenizer_weights(self):
+        """Reject truncated data even behind the installer's pinned snapshot symlink."""
+        voice = engines.commercial_voice
+        self.enterContext(patch.object(voice, "PYTHON", self.root / "python"))
+        folder = self.root / "commercial/chatterbox"
+        folder.mkdir(parents=True)
+        (folder / "config.json").write_text('{"fixture":true}')
+        (folder / "tokenizer.json").write_text('{"fixture":true}')
+        self.checkpoint(folder / "model.safetensors")
+        repo, revision = voice.REVISIONS["s3tokenizer"]
+        cache = folder.parent / "hub" / ("models--" + repo.replace("/", "--"))
+        snapshot = cache / "snapshots" / revision
+        snapshot.mkdir(parents=True)
+        (cache / "refs").mkdir()
+        (cache / "refs/main").write_text(revision)
+        (snapshot / "config.json").write_text('{"fixture":true}')
+        weights = folder.parent / "model.safetensors"
+        self.checkpoint(weights)
+        (snapshot / "model.safetensors").symlink_to(weights)
+        self.assertTrue(self.native_ready("chatterbox"))
+        weights.write_bytes(weights.read_bytes()[:-1])
+        self.assertFalse(self.native_ready("chatterbox"))

@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sqlite3
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 import webbrowser
 
 from voice_paths import ensure_temporary_root, temporary_directory, workspace_temp
@@ -28,7 +28,7 @@ from voice_studio.speech.recognition import recognize
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES, WHISPER_LANGUAGES
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_BYTES, compatibility_preview, transcribe_media, transcribe_stream
 from voice_studio.app.http_transport import LoopbackRequestHandler
-from voice_studio.app import interface_language
+from voice_studio.app import interface_language, listening
 from voice_studio.app.dub_comparison import AUDIO_ROUTE, comparison_audio, comparison_labels, public_comparisons
 from voice_studio.app.media_pipeline import transcribe_uploaded_media
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES
@@ -114,7 +114,9 @@ class Handler(LoopbackRequestHandler):
             self.end_headers()
 
     def do_GET(self):
-        """Serve the studio, model status or a known audio result."""
+        """
+        Serve the studio and local media, scoping listening data to the requested language.
+        """
         with self.request_scope() as allowed:
             if not allowed:
                 return
@@ -183,6 +185,13 @@ class Handler(LoopbackRequestHandler):
                 self.reply(200, {"languages": WHISPER_LANGUAGES})
             elif url.path == "/api/state":
                 self.reply(200, self.server.studio.state(self.language(parse_qs(url.query))))
+            elif url.path == "/api/listening-metrics":
+                query = parse_qs(url.query, keep_blank_values=True)
+                key = query.get("id", [None])[0]
+                self.reply(*listening.metrics(self.server.studio, self.language(query), key))
+            elif url.path == "/api/listening-history":
+                language = self.language(parse_qs(url.query, keep_blank_values=True))
+                self.reply(200, listening.history(self.server.studio, language))
             elif url.path == "/api/dub-comparison":
                 comparisons = public_comparisons(self.server.studio.root)
                 self.reply(200, {"comparison": next(iter(comparisons), None), "comparisons": comparisons})
@@ -198,6 +207,9 @@ class Handler(LoopbackRequestHandler):
                     self.file(path, "audio/wav", seekable=True)
                 else:
                     self.reply(404, {"error": "Дорожка сравнения недоступна."})
+            elif url.path == "/api/inference-queue":
+                from voice_studio.inference_queue import snapshot
+                self.reply(200, snapshot())
             elif url.path == "/api/analysis-status":
                 run_id = parse_qs(url.query).get("id", [None])[0]
                 self.reply(200, self.server.analysis_runs.status(run_id))
@@ -231,7 +243,7 @@ class Handler(LoopbackRequestHandler):
                 key = query.get("id", [None])[0]
                 jobs = self.server.studio.rows(
                     "SELECT id, model, status, seconds, error, word_error_rate, speaker_cosine, speaker_encoder, "
-                    "delivery_comparison, voice_sequence, external_tts, external_quality, spoken_text AS spokenText FROM jobs "
+                    "clone_check, delivery_comparison, voice_sequence, external_tts, external_quality, spoken_text AS spokenText FROM jobs "
                     "WHERE id=? AND language=? AND demo=? AND kind='synthesis'",
                     (key, self.language(query), int(self.server.studio.demo)))
                 if jobs:
@@ -239,6 +251,7 @@ class Handler(LoopbackRequestHandler):
                     job = jobs[0]
                     self.server.studio.unpack_external_job(job)
                     job["deliveryComparison"] = json.loads(job.pop("delivery_comparison") or "null")
+                    job["cloneCheck"] = json.loads(job.pop("clone_check") or "null")
                     job["voiceSequence"] = json.loads(job.pop("voice_sequence") or "null")
                     self.reply(200, {**job, **synthesis_provenance(self.server.studio.media, key)})
                 else:
@@ -520,8 +533,27 @@ class Handler(LoopbackRequestHandler):
         except (ValueError, TimeoutError, ModError) as exc:
             self.reply(400, {"error": str(exc)[:300]})
 
+    def render_video_upload(self, language, *, export):
+        """Stop this upload's preview/export child when the editor drops its HTTP request."""
+        with self.uploaded_media(overlay=export) as upload:
+            try:
+                with analysis_cancellation(Event(), connection=self.connection):
+                    if export:
+                        path, layer = upload
+                        output = path.with_name("technical.mp4")
+                        export_video(path, layer, output, language)
+                        self.file(output, "video/mp4", attachment="video-technical.mp4")
+                    else:
+                        preview = upload.with_suffix(".webm")
+                        compatibility_preview(upload, preview)
+                        self.file(preview, "video/webm")
+            except AnalysisCancelled:
+                self.close_connection = True
+
     def do_POST(self):
-        """Save a recording or perform a bounded workspace operation."""
+        """
+        Handle same-origin workspace changes, including bounded updates to listening history.
+        """
         url = urlsplit(self.path)
         if url.path.startswith("/api/ui-bridge/"):
             handle_bridge(self, url.path.rsplit("/", 1)[1])
@@ -542,6 +574,12 @@ class Handler(LoopbackRequestHandler):
             query = parse_qs(url.query, keep_blank_values=True)
             language = self.language(query, transcript=url.path in TRANSCRIPT_ROUTES)
             studio = self.server.studio
+            if url.path == "/api/listening-history":
+                if self.headers.get_content_type() != "application/json":
+                    self.reply(415, {"error": "Expected application/json."})
+                    return
+                self.reply(200, listening.update_history(studio, language, self.body(4096)))
+                return
             if url.path == "/api/analysis-cancel":
                 payload = json.loads(self.body(1024))
                 run_id = payload.get("id") if isinstance(payload, dict) else None
@@ -564,9 +602,12 @@ class Handler(LoopbackRequestHandler):
                 return
             if url.path == "/api/model-install":
                 payload = json.loads(self.body(1024))
-                if not isinstance(payload, dict) or set(payload) != {"id"}:
+                if isinstance(payload, dict) and set(payload) == {"id", "cancel"} and payload["cancel"] is True:
+                    self.server.model_installs.cancel(payload["id"])
+                elif isinstance(payload, dict) and set(payload) == {"id"}:
+                    self.server.model_installs.start(payload["id"])
+                else:
                     raise ValueError("Выберите набор моделей.")
-                self.server.model_installs.start(payload["id"])
                 self.reply(202, self.server.model_installs.inventory())
                 return
             if url.path.startswith('/api/mods/'):
@@ -626,17 +667,8 @@ class Handler(LoopbackRequestHandler):
                 with self.uploaded_media() as path:
                     self.reply(200, music_sample(path, path.parent, start_ms, FORMATS))
                 return
-            if url.path == "/api/video-preview":
-                with self.uploaded_media() as path:
-                    preview = path.with_suffix(".webm")
-                    compatibility_preview(path, preview)
-                    self.file(preview, "video/webm")
-                return
-            if url.path == "/api/video-export":
-                with self.uploaded_media(overlay=True) as (path, layer):
-                    output = path.with_name("technical.mp4")
-                    export_video(path, layer, output, language)
-                    self.file(output, "video/mp4", attachment="video-technical.mp4")
+            if url.path in {"/api/video-preview", "/api/video-export"}:
+                self.render_video_upload(language, export=url.path == "/api/video-export")
                 return
             if url.path in ("/api/video-dub", "/api/video-dub-preview"):
                 preview = url.path == "/api/video-dub-preview"

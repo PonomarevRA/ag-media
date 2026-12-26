@@ -1,14 +1,14 @@
 """Persist voice samples, queue model runs, and assemble approved audio."""
 
 from voice_studio.builtin_mods.synthesis import capture_synthesis
-from voice_studio.mod_runtime import builtin_provider, current_snapshot, mod_scope, submit_with_context
+from voice_studio.mod_runtime import builtin_provider, current_snapshot, is_replacement, mod_scope, submit_with_context
 
 from voice_studio.app.transcript_editor import TranscriptEditor
 from voice_studio.app.voice_library import library_counts, update_library
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from functools import lru_cache
+from functools import lru_cache, partial
 import hashlib
 import json
 import os
@@ -24,7 +24,7 @@ import wave
 from zipfile import ZipFile
 
 from voice_studio.synthesis.auto_synthesis import AutoSynthesis
-from voice_studio.synthesis import russian_references
+from voice_studio.synthesis import clone_quality, russian_references
 from voice_studio.synthesis import external_tts
 from voice_studio.synthesis.external_quality import join_phrases, prepare_take
 from voice_studio.synthesis.pronunciation import prepare_reading
@@ -42,7 +42,7 @@ from voice_studio.speech.recognition import SMALL_MODEL, ready as recognition_re
 from voice_studio.prosody.prosody import VERSION as PROSODY_VERSION
 from voice_studio.prosody.revolver import (VERSION as REVOLVER_VERSION, fragment_radius, fragment_trials, mark_lapshi,
                       review_words, synthesis_variants)
-from voice_studio.synthesis.speech_metrics import measure, speaker_encoder
+from voice_studio.synthesis.speech_metrics import measure, scoring_version, speaker_encoder
 from voice_studio.synthesis.accent_profiles import REFERENCE_METRIC, reference_language, saved_accent
 from voice_studio.synthesis.reference_enrollment import MAX_TAKES, check_references, delivery_comparison, inspect_take
 from voice_studio.synthesis.voice_sequence import render_voice_sequence
@@ -88,6 +88,9 @@ class Studio:
     """Single local workspace with SQLite state, WAV files, and one worker."""
 
     def __init__(self, root, demo=False):
+        """
+        Open the workspace at root and prepare its tables, including separate demo history.
+        """
         self.root = root.resolve()
         self.demo = demo
         self.media = self.root / "media"
@@ -112,6 +115,12 @@ class Studio:
               );
               CREATE TABLE IF NOT EXISTS checkpoints (
                 id TEXT PRIMARY KEY, model TEXT, language TEXT, profile INTEGER, path TEXT, config TEXT
+              );
+              CREATE TABLE IF NOT EXISTS listening_history (
+                id TEXT PRIMARY KEY, language TEXT NOT NULL, demo INTEGER NOT NULL,
+                ids TEXT NOT NULL, kind TEXT NOT NULL, winner TEXT,
+                position REAL NOT NULL, matched INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
               );
             """)
             recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
@@ -138,9 +147,11 @@ class Studio:
                                ("comparison_start", "INTEGER"), ("retry_focus", "INTEGER"), ("retry_stress", "INTEGER"),
                                ("batch_id", "TEXT"), ("accent_mode", "TEXT"), ("speaker_encoder", "TEXT"),
                                ("delivery_comparison", "TEXT"), ("voice_sequence", "TEXT"),
+                               ("clone_check", "TEXT"), ("clone_control", "TEXT"), ("clone_revision", "TEXT"),
                                ("external_tts", "TEXT"), ("external_quality", "TEXT"), ("spoken_text", "TEXT")):
                 if name not in columns:
                     db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
+            db.execute("CREATE INDEX IF NOT EXISTS clone_controls ON jobs(clone_control) WHERE clone_control IS NOT NULL")
             russian_references.initialize(db)
             for row in db.execute("SELECT run_id FROM jobs WHERE status IN ('queued', 'running')"):
                 self.tracking.interrupt(row["run_id"])
@@ -200,12 +211,13 @@ class Studio:
                                    demo,run_id,checkpoint_id,checkpoints.profile AS checkpoint_profile,
                                    comparison_id,seed,word_error_rate,speaker_cosine,speaker_encoder,jobs.variant,
                                    jobs.baseline_id,jobs.retry_focus,jobs.batch_id,jobs.delivery_comparison,jobs.voice_sequence,
-                                   jobs.external_tts,jobs.external_quality,jobs.spoken_text AS spokenText
+                                   jobs.external_tts,jobs.external_quality,jobs.spoken_text AS spokenText,jobs.clone_check
                             FROM jobs LEFT JOIN checkpoints ON jobs.checkpoint_id=checkpoints.id
                             WHERE jobs.language=? AND demo=? AND jobs.archived=0 ORDER BY jobs.rowid DESC""",
                          (language, int(self.demo)))
         for job in jobs:
             self.unpack_external_job(job)
+            job["cloneCheck"] = json.loads(job.pop("clone_check") or "null")
             if job["variant"] == "pilot-plain" and job["status"] == "done" and job["run_id"]:
                 job["listener_choice"] = self.tracking.client.get_run(job["run_id"]).data.tags.get(
                     "listener_stress_choice")
@@ -686,12 +698,30 @@ class Studio:
             if aliases:
                 options["aliases"] = aliases
             if model == "external":
-                submit_with_context(self.worker, self.run_synthesis, key, model, language, [], 0, None,
-                                    comparison_id, None, variant, phrases, external=external, **options)
+                options["external"] = external
+                args = ([], 0, None, comparison_id, None)
+            else:
+                args = (rows, profile, checkpoint, comparison_id, seed)
+            try:
+                future = submit_with_context(self.worker, self.run_synthesis, key, model, language,
+                                             *args, variant, phrases, **options)
+            except RuntimeError:
+                self.fail_unfinished_take(key, "Очередь синтеза недоступна. Повторите дубль.")
                 continue
-            submit_with_context(self.worker, self.run_synthesis, key, model, language, rows, profile,
-                                checkpoint, comparison_id, seed, variant, phrases, **options)
+            future.add_done_callback(partial(self.check_synthesis_exit, key))
         return keys
+
+    def check_synthesis_exit(self, key, future):
+        """Catch cancellation or errors before execute() could persist a terminal state."""
+        if future.cancelled():
+            self.fail_unfinished_take(key, "Синтез отменён до запуска.")
+        elif future.exception() is not None:
+            self.fail_unfinished_take(key, "Обработчик синтеза завершился с ошибкой. Повторите дубль.")
+
+    def fail_unfinished_take(self, key, message):
+        """Never overwrite a completed WAV if optional provenance reporting failed."""
+        self.write("""UPDATE jobs SET status='failed', error=? WHERE id=? AND kind='synthesis'
+                      AND status IN ('queued','running')""", (message, key))
 
     def synthesis_result(self, language, key):
         """Resolve a completed result in this workspace with available audio."""
@@ -850,7 +880,8 @@ class Studio:
                     if variant == "word-retry":
                         self.score_fragment(key, language, run_id)
                     else:
-                        self.score_comparison(key, language, comparison_id, run_id, deadline=deadline, aliases=aliases)
+                        self.score_comparison(key, language, comparison_id, run_id, deadline=deadline,
+                                              aliases=aliases, references=rows)
                 except Exception as exc:
                     print(f"Comparison score unavailable for {key}: {type(exc).__name__}", flush=True)
             self.tracking.finish(run_id, generated_in, duration)
@@ -879,27 +910,50 @@ class Studio:
             self.write("UPDATE jobs SET word_error_rate=? WHERE id=?", (rate, key))
         if job["comparison_id"] and job["retry_focus"] is not None:
             original = self.references(language, [job["comparison_id"]], include_evaluation=True)[0]
-            with self.fragment_scoring:
+            # Optional comparison must not block the serial synthesis queue indefinitely.
+            if not self.fragment_scoring.acquire(timeout=5):
+                return
+            try:
                 score = self.cached_fragment_score(language, key, job["text"], original["id"], original["text"],
                                                    job["comparison_start"], job["retry_focus"])
+            finally:
+                self.fragment_scoring.release()
             if score["cosine"] is not None:
                 encoder = speaker_encoder()
                 self.tracking.client.log_metric(run_id, f"{encoder}_context_cosine", score["cosine"])
                 self.write("UPDATE jobs SET speaker_cosine=?, speaker_encoder=? WHERE id=?",
                            (score["cosine"], encoder, key))
 
-    def score_comparison(self, key, language, comparison_id, run_id, *, deadline=None, aliases=None):
-        """Store optional word and speaker scores for an already generated WAV."""
-        text = self.rows("SELECT COALESCE(spoken_text,text) AS text FROM jobs WHERE id=?", (key,))[0]["text"]
+    def score_comparison(self, key, language, comparison_id, run_id, *, deadline=None, aliases=None, references=()):
+        """Store word and voice scores and compare a repeated control across pinned model revisions."""
+        job, = self.rows("""SELECT id, language, model, comparison_id, seed, variant, checkpoint_id, accent_mode,
+                                   COALESCE(spoken_text,text) AS text FROM jobs WHERE id=?""", (key,))
         options = {"deadline": deadline} if deadline else {}
         if aliases:
             options["aliases"] = aliases
-        metrics = measure(self.root, language, text, self.media / f"{comparison_id}.wav",
+        if references:
+            options["prompt_texts"] = [ref["text"] for ref in references]
+        metrics = measure(self.root, language, job["text"], self.media / f"{comparison_id}.wav",
                           self.media / f"{key}.wav", **options)
         encoder = "eres2net" if "eres2net_encoder_cosine" in metrics else "xtts"
         cosine = metrics.get(f"{encoder}_encoder_cosine")
         self.write("UPDATE jobs SET word_error_rate=?, speaker_cosine=?, speaker_encoder=? WHERE id=?",
                    (metrics.get("whisper_word_error_rate"), cosine, encoder if cosine is not None else None, key))
+        if references:
+            snapshot = current_snapshot()
+            provider = snapshot.selected("synthesis.tts", default="builtin." + job["model"])
+            revision = None
+            if builtin_provider(snapshot, "synthesis.tts", provider):
+                model = provider.removeprefix("builtin.")
+                revision = VOICE_REVISIONS[model][1] if model in MLX_VOICES else job["checkpoint_id"]
+            encoder_resource = (("speech.embedding-resource", "builtin.sherpa-embedding")
+                                if encoder == "eres2net" else
+                                ("speech.metric-resource", "builtin.xtts-speaker-encoder"))
+            if is_replacement("speech.asr", "builtin.whisper-base") or is_replacement(*encoder_resource):
+                # Unknown recognition or speaker encoder versions change the scoring scale.
+                revision = None
+            clone_quality.save_comparison(self, job, references, provider, revision,
+                                          (encoder, scoring_version()), metrics, cosine)
         for name, value in metrics.items():
             self.tracking.client.log_metric(run_id, name, value)
         prompt = self.rows("SELECT reference_prompt FROM recordings WHERE id=? AND language=?",
@@ -914,9 +968,12 @@ class Studio:
         """Render a baseline or bounded prosody variant and publish a validated WAV."""
         refs = [{"path": str(self.media / f"{row['id']}.wav"), "text": row["text"]}
                 for row in (rows[:1] if model in SINGLE_REFERENCE_ENGINES else rows[:5])]
+        used_prompts = set()
+        used_fallback = False
 
         def render(text, path, take_seed):
             """Run one normalized take using the requested engine and reference."""
+            nonlocal used_fallback
             raw = path.with_name(f"raw-{path.name}")
             if model == "external":
                 if not external or not self.external_enabled():
@@ -937,11 +994,15 @@ class Studio:
             try:
                 generate(model, {**job, "references": refs}, self.demo)
                 normalize(raw, path, deadline=deadline)
+                if refs:
+                    used_prompts.add(refs[0]["text"])
             except (OSError, ValueError, subprocess.SubprocessError):
                 if not refs or not refs[0].get("russianProfileReference"):
                     raise
                 generate(model, {**job, "references": [refs[0]["fallback"]]}, self.demo)
                 normalize(raw, path, deadline=deadline)
+                used_prompts.add(refs[0]["fallback"]["text"])
+                used_fallback = True
 
         def render_candidate(text, path, index, number):
             """Assign a reproducible independent seed to each numbered take."""
@@ -995,6 +1056,11 @@ class Studio:
                 with wave.open(str(output)) as audio:
                     seconds = audio.getnframes() / audio.getframerate()
                 publish_file(output, self.media / f"{key}.wav")
+                if (model == "omnivoice" and not self.demo and not comparison_id and used_prompts
+                        and snapshot.selected("synthesis.tts", default="builtin.omnivoice") == "builtin.omnivoice"
+                        and builtin_provider(snapshot, "synthesis.tts", "builtin.omnivoice")):
+                    text = " ".join(part for part, _ in phrases)
+                    self.check_clone_words(key, language, text, used_prompts, used_fallback, aliases, deadline)
                 if history and not prior and len(parts) == 1:
                     history.standalone(original, work / "raw-part-0.wav", phrases[0][0], work, deadline)
                     history.publish()
@@ -1011,6 +1077,23 @@ class Studio:
     def join_prosody_parts(parts, output):
         """Soften discontinuities while preserving built-in sentence timing."""
         join_phrases(parts, output, preserve_padding=True)
+
+    def check_clone_words(self, key, language, text, prompts, fallback, aliases, deadline):
+        """Check plain OmniVoice output locally without failing the job if Whisper is busy."""
+        count = None
+        try:
+            if recognition_ready() and not is_replacement("speech.asr", "builtin.whisper-base"):
+                end = min(deadline or float("inf"), monotonic() + 30)
+                audio = (self.media / f"{key}.wav").read_bytes()
+                heard = transcribe(self.root, language, audio, deadline=end)
+                if aliases:
+                    heard = aliases.recognized(heard)
+                count = clone_quality.intrusion_count(text, heard, prompts, language)
+        except Exception as exc:
+            # An optional post-render check must not invalidate an already published take.
+            print(f"Clone check unavailable for {key}: {type(exc).__name__}", flush=True)
+        check = dict(status="standalone", referenceIntrusions=count, originalReferenceFallback=fallback)
+        self.write("UPDATE jobs SET clone_check=? WHERE id=?", (json.dumps(check), key))
 
     def rate(self, language, key, score):
         """Persist a 1–5 listening score and send it to the related MLflow run."""

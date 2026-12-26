@@ -19,6 +19,39 @@ from voice_studio.core.worker_process import worker_command
 class InstallAssetTests(TestCase):
     """Keep partial and incompatible files out of the published model path."""
 
+    def test_hub_pack_resumes_across_installs_and_counts_verified_files(self):
+        """Pause before linking the second asset, then finish without another request."""
+        source = "https://huggingface.co/test/model/resolve/pinned/"
+        payloads = [b"one", b"second"]
+        pack = [assets.Asset(f"weights/{i}", source + str(i), len(data), sha256(data).hexdigest())
+                for i, data in enumerate(payloads)]
+        history = []
+
+        def report(stage, count=None, total=None, name=None):
+            """Request a pause on the final byte of the second file."""
+            if stage == "transfer":
+                history.append((count, total))
+                if count == total:
+                    raise jobs._Cancelled()
+
+        with TemporaryDirectory() as folder, patch.object(assets, "model_path", side_effect=Path(folder).joinpath), \
+                patch("voice_studio.mods.model_source.build_opener") as opener:
+            replies = []
+            for data in payloads:
+                reply = BytesIO(data)
+                reply.status, reply.headers = 200, {}
+                replies.append(reply)
+            opener.return_value.open.side_effect = replies
+            with self.assertRaises(jobs._Cancelled):
+                jobs.install_group_assets(pack, report)
+            self.assertEqual(pack[0].path.read_bytes(), payloads[0])
+            self.assertFalse(pack[1].path.exists())
+            self.assertEqual(history[-1], (9, 9))
+            jobs.install_group_assets(pack, lambda *_: None)
+            self.assertEqual(opener.return_value.open.call_count, 2)
+            self.assertEqual(pack[1].path.read_bytes(), payloads[1])
+            self.assertFalse(list(Path(folder).rglob("*.part")))
+
     def test_verified_download_becomes_available_and_is_reused(self):
         """A retry leaves the exact verified file and does not fetch it a second time."""
         payload = b"model fixture"

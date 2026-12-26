@@ -99,7 +99,7 @@ export function mountModelInstall(find, request, onComplete) {
 
   /** Explain dependencies, current file and measured download progress. */
   function describe(item, busy) {
-    if (item.ready) return uiText("Готово к работе");
+    if (item.ready && !busy) return uiText("Готово к работе");
     if (item.error) return apiText(item.error);
     if (!item.supported) {
       if (item.id === "mediapipe") return uiText("Нужен Mac с Apple Silicon либо Windows или Linux x64");
@@ -109,14 +109,17 @@ export function mountModelInstall(find, request, onComplete) {
       return uiText("Нужен Mac с Apple Silicon и macOS 26+");
     }
     if (!busy) return uiText("Можно установить");
-    if (item.stage !== "weights") return uiText("Установка зависимостей");
+    if (item.stage === "cancelling") return uiText("Приостанавливаем загрузку…");
+    if (item.stage === "publishing") return uiText("Сохранение модели…");
+    if (item.stage !== "weights" && item.stage !== "transfer") return uiText("Установка зависимостей");
     const status = uiText("Загрузка и проверка весов");
     const parts = [status];
-    if (item.artifact) parts.push(item.artifact.split("/").at(-1));
+    if (item.artifact) parts.push(item.stage === "transfer" ? item.artifact : item.artifact.split("/").at(-1));
     if (Number.isFinite(item.received)) {
       const count = (item.received / 1048576).toFixed(1);
       const total = item.total > 0 ? " / " + (item.total / 1048576).toFixed(1) : "";
       parts.push(count + total + " " + uiText("МиБ"));
+      if (item.total > 0) parts.push(Math.floor(100 * item.received / item.total) + "%");
     }
     return parts.join(" · ");
   }
@@ -129,8 +132,14 @@ export function mountModelInstall(find, request, onComplete) {
       const row = rows.get(item.id);
       if (!row) continue;
       const busy = active === item.id;
-      row.button.disabled = pending || Boolean(active) || item.ready || !item.supported;
-      row.button.textContent = uiText(item.ready ? "Установлено" : item.error ? "Повторить установку" : "Установить");
+      const canPause = busy && item.stage === "transfer";
+      row.button.disabled = pending || (!canPause && (Boolean(active) || item.ready || !item.supported));
+      let label = uiText("Установить");
+      if (canPause) label = uiText("Приостановить");
+      else if (item.ready) label = uiText("Установлено");
+      else if (item.paused) label = uiText("Продолжить загрузку");
+      else if (item.error) label = uiText("Повторить установку");
+      row.button.textContent = label;
       row.button.setAttribute("aria-label", `${row.button.textContent} · ${row.name.textContent}`);
       row.state.textContent = describe(item, busy);
       row.progress.hidden = !busy;
@@ -165,14 +174,15 @@ export function mountModelInstall(find, request, onComplete) {
 
   /** A fast install may already be complete before the first status response. */
   async function start(id) {
-    if (active || pending) return;
+    if (pending || (active && active !== id)) return;
+    const pause = active === id;
     pending = true;
     sequence++;
     for (const row of rows.values()) row.button.disabled = true;
     if (previewId) rows.get(previewId).preview.button.disabled = true;
-    notice.textContent = uiText("Начинаем установку…");
+    notice.textContent = pause ? uiText("Приостанавливаем загрузку…") : uiText("Начинаем установку…");
     try {
-      const report = await request("model-install", {id});
+      const report = await request("model-install", pause ? {id, cancel: true} : {id});
       pending = false;
       render(report, id);
     } catch (error) {

@@ -74,6 +74,11 @@ def build(repo, jobs, output, *, known=False):
     original = (repo / "src/whisper.cpp").read_bytes()
     patched = strip_unused_sort(original) if known else instrument(original)
     prefix = "known-" if known else "reuse-"
+    build_cpu(repo, jobs, output, prefix, patched)
+
+
+def build_cpu(repo, jobs, output, prefix, patched):
+    """Compile a reviewed replacement for whisper.cpp in an isolated CPU-only tree."""
     output.mkdir(parents=True, exist_ok=True)
     executable = "whisper-cli.exe" if os.name == "nt" else "whisper-cli"
     with tempfile.TemporaryDirectory(dir=output) as tmp:

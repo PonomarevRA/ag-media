@@ -71,13 +71,15 @@ export function mountTimelineSpectrogram(track, windows) {
   canvas.setAttribute("aria-hidden", "true");
   track.append(canvas);
   const context = canvas.getContext("2d");
+  // Detail reports can arrive out of order. Keep their original arrays immutable.
+  const ordered = [...windows].sort((a, b) => a.startMs - b.startMs);
   let previous = "";
   return (offset, width, lead, scale) => {
     if (!context || width <= 0 || scale <= 0) return;
-    const key = `${offset}:${width}:${lead}:${scale}`;
+    const backing = Math.min(4096, Math.ceil(width * Math.min(2, window.devicePixelRatio || 1)));
+    const key = `${offset}:${width}:${lead}:${scale}:${backing}`;
     if (key === previous) return;
     previous = key;
-    const backing = Math.min(4096, Math.ceil(width * Math.min(2, window.devicePixelRatio || 1)));
     canvas.style.left = `${offset}px`;
     canvas.style.width = `${width}px`;
     if (canvas.width !== backing || canvas.height !== BANDS) {
@@ -88,12 +90,16 @@ export function mountTimelineSpectrogram(track, windows) {
     const startMs = (offset - lead) / scale;
     const pixelsPerMs = scale * backing / width;
     const endMs = startMs + backing / pixelsPerMs;
-    for (const window of windows) {
-      const interval = spectrogramInterval(window, startMs, endMs);
+    let coveredUntil = startMs;
+    for (const window of ordered) {
+      // Clip repeated analysis windows on the source clock, before rounding to pixels.
+      if (window.startMs >= endMs || coveredUntil >= endMs) break;
+      const interval = spectrogramInterval(window, coveredUntil, endMs);
       if (!interval) continue;
       const tile = spectrumTile(window);
       if (!tile) continue;
       const [start, end] = interval;
+      coveredUntil = end;
       const samplesPerMs = window.columns / window.durationMs;
       context.drawImage(tile, (start - window.startMs) * samplesPerMs, 0, (end - start) * samplesPerMs, BANDS,
         (start - startMs) * pixelsPerMs, 0, (end - start) * pixelsPerMs, BANDS);

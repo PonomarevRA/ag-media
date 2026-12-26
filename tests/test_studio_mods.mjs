@@ -138,3 +138,13 @@ test("catalog distinguishes a staged working set from the checkpoint size", () =
   assert.match(text, /Загрузка по слоям.*1 из 22/);
   assert.doesNotMatch(modelFacts({weightPlan: {...weightPlan, mode: "blocked"}}), /Загрузка по слоям/);
 });
+
+test("catalog separates the runtime reserve from an indivisible checkpoint", () => {
+  const weightPlan = {mode: "blocked", minimumMiB: 1628, fullMiB: 1628, budgetMiB: 512, reserveMiB: 1024};
+  const text = modelFacts({weightPlan});
+  assert.match(text, /Недостаточно памяти для полной загрузки/);
+  assert.doesNotMatch(text, /одного блока/);
+  assert.match(text, /Резерв для работы 1024 МиБ/);
+  assert.match(text, /512 МиБ, минимум 1628 МиБ/);
+  assert.doesNotMatch(modelFacts({weightPlan: {...weightPlan, reserveMiB: undefined}}), /Резерв/);
+});

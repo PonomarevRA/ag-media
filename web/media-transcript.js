@@ -255,6 +255,9 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   let mediaUrl;
   let previewUpload;
   let originalUpload;
+  // A fresh signal per upload also separates repeated selections of the same File.
+  let videoRequests;
+  let pendingSdrExport;
   let exportingVideo = false;
   let stopCapture;
   let captureController;
@@ -341,18 +344,19 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     if ((!playback.error && !audioOnlyPlayback) || !previewUpload || !hasVideoAnalysis) return;
     const source = previewUpload;
     previewUpload = null;
-    const originalUrl = mediaUrl;
+    const {signal} = videoRequests;
     previewStatus.textContent = uiText("Подготавливаем совместимый предпросмотр…");
     previewStatus.hidden = false;
     try {
-      const file = await request("video-preview", source);
-      if (originalUrl !== mediaUrl) return;
+      const file = await request("video-preview", source, {signal});
+      if (signal.aborted) return;
+      const previewUrl = URL.createObjectURL(file);
       URL.revokeObjectURL(mediaUrl);
-      mediaUrl = URL.createObjectURL(file);
+      mediaUrl = previewUrl;
       playback.src = mediaUrl;
       previewStatus.textContent = uiText("Совместимый предпросмотр готов");
     } catch (error) {
-      if (originalUrl === mediaUrl) previewStatus.textContent = error.message;
+      if (!signal.aborted) previewStatus.textContent = error.message;
     }
   }
 
@@ -361,6 +365,9 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
 
   /** Free the last local media URL and reset the visible transcript. */
   function reset() {
+    videoRequests?.abort();
+    exportingVideo = videoExport.disabled = false;
+    previewUpload = null;
     if (disconnectFileAnalysis()) busy(false);
     images.clear();
     referenceComparison.reset();
@@ -379,7 +386,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     updateInspectorSource();
     if (mediaUrl) URL.revokeObjectURL(mediaUrl);
     mediaUrl = null;
-    previewUpload = null;
+    pendingSdrExport = null;
     originalUpload = null;
     stageSelection.setSource(null);
     stageSelection.setReport(null);
@@ -701,6 +708,10 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     updateOcrChecks(data);
     json.hidden = false;
     videoExport.hidden = data.analysisComplete === false || !originalUpload || !(videoEvidence?.timeline || playback.videoWidth);
+    if (!exportingVideo && data.videoColor) {
+      pendingSdrExport = null;
+      videoExportStatus.textContent = exportColorNotice(data.videoColor);
+    }
     result.hidden = false;
     inspector.syncCues(false, data.segments);
   }
@@ -712,25 +723,45 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     }
   });
 
+  /** Explain the output conversion independently of the monitor's playback capabilities. */
+  function exportColorNotice(color) {
+    if (!color.canToneMap) return uiText("Для HDR нужен источник BT.2020 с PQ или HLG и сборка FFmpeg с zscale и tonemap.");
+    return color.hdrTransfer === "PQ"
+      ? uiText("HDR PQ → SDR BT.709. MP4 и совместимый WebM не сохранят HDR.")
+      : uiText("HDR HLG → SDR BT.709. MP4 и совместимый WebM не сохранят HDR.");
+  }
+
   videoExport.onclick = async () => {
     if (!originalUpload || !exportData || exportingVideo) return;
     const source = originalUpload;
+    const {signal} = videoRequests;
+    const color = exportData.videoColor;
+    if (color && (!color.canToneMap || pendingSdrExport !== source)) {
+      videoExportStatus.textContent = exportColorNotice(color);
+      if (color.canToneMap) {
+        pendingSdrExport = source;
+        videoExportStatus.textContent += " " + uiText("Нажми ещё раз для экспорта в SDR.");
+      }
+      return;
+    }
+    pendingSdrExport = null;
     exportingVideo = videoExport.disabled = true;
     videoExportStatus.textContent = uiText("Собираем MP4 с техническим слоем…");
     try {
-      const file = await request("video-export", overlay.exportBody(source),
-                                 {language: exportData.language ?? currentLanguage()});
+      const file = await request("video-export", overlay.exportBody(source, color?.canToneMap === true),
+                                 {signal, language: exportData.language ?? currentLanguage()});
+      if (signal.aborted) return;
       const url = URL.createObjectURL(file);
       const link = document.createElement("a");
       link.href = url;
       link.download = source.name.replace(/\.[^.]+$/, "") + "-technical.mp4";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      if (source === originalUpload) videoExportStatus.textContent = uiText("MP4 готов");
+      if (!signal.aborted) videoExportStatus.textContent = uiText("MP4 готов");
     } catch (error) {
-      if (source === originalUpload) videoExportStatus.textContent = error.message;
+      if (!signal.aborted) videoExportStatus.textContent = error.message;
     } finally {
-      exportingVideo = videoExport.disabled = false;
+      if (!signal.aborted) exportingVideo = videoExport.disabled = false;
     }
   };
 
@@ -947,6 +978,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
       return;
     }
     reset();
+    videoRequests = new AbortController();
     mediaUrl = URL.createObjectURL(file);
     draftTitle = file.name;
     sourceName.textContent = file.name;

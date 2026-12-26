@@ -37,22 +37,42 @@ def session(path, threads):
     return attach(path, ort.InferenceSession(path, sess_options=options, providers=["CPUExecutionProvider"]))
 
 
-def read_pcm(wav):
-    """Return mono 16 kHz PCM as float32 in the same clock as the original WAV."""
-    with wave.open(wav, "rb") as stream:
-        if (stream.getnchannels(), stream.getsampwidth(), stream.getframerate()) != (1, 2, SAMPLE_RATE):
-            raise ValueError("GigaAM expects mono 16 kHz PCM16.")
-        if stream.getnframes() > SAMPLE_RATE * 15 * 60:
-            raise ValueError("GigaAM input exceeds the Studio WAV duration limit.")
-        return np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").astype(np.float32) / 32768
+def _validate_wav(stream):
+    """Check the input contract before loading a model or allocating the energy trace."""
+    if stream.getparams()[:3] != (1, 2, SAMPLE_RATE):
+        raise ValueError("GigaAM expects mono 16 kHz PCM16.")
+    if stream.getnframes() > SAMPLE_RATE * 15 * 60:
+        raise ValueError("GigaAM input exceeds the Studio WAV duration limit.")
 
 
-def speech_windows(audio):
+def _read_frames(stream, count):
+    """Convert a complete PCM16 block to float32, rejecting truncated recordings."""
+    raw = stream.readframes(count)
+    if len(raw) != count * 2:
+        raise ValueError("Incomplete GigaAM WAV input.")
+    samples = np.frombuffer(raw, dtype="<i2").astype(np.float32)
+    samples *= 1 / 32768
+    return samples
+
+
+def _scan_levels(stream):
+    """Keep only 10 ms energies across blocks, reusing short clips without a second read."""
+    length = stream.getnframes()
+    block = WINDOW_MS * (SAMPLE_RATE // 1000)
+    levels = np.empty(length // HOP_SAMPLES, dtype=np.float32)
+    for start in range(0, length, block):
+        audio = _read_frames(stream, min(block, length - start))
+        count = len(audio) // HOP_SAMPLES
+        frames = audio[:count * HOP_SAMPLES].reshape(-1, HOP_SAMPLES)
+        offset = start // HOP_SAMPLES
+        np.mean(frames * frames, axis=1, out=levels[offset:offset + count])
+        if length <= block:
+            return levels, audio
+    return levels, None
+
+
+def _window_bounds(levels, length_ms):
     """Prefer quiet cuts near 18 seconds and retain context across continuous speech."""
-    length_ms = len(audio) // 16
-    samples = len(audio) // HOP_SAMPLES * HOP_SAMPLES
-    frames = audio[:samples].reshape(-1, HOP_SAMPLES)
-    levels = np.mean(frames * frames, axis=1)
     quiet = np.pad(levels < .0001, (1, 1), constant_values=False)
     changes = np.diff(quiet.astype(np.int8))
     starts, stops = np.flatnonzero(changes == 1), np.flatnonzero(changes == -1)
@@ -74,10 +94,22 @@ def speech_windows(audio):
                 end = search_start + int(candidates[-1] + 8) * 10
         left = max(0, start - CONTEXT_MS)
         right = min(length_ms, end + CONTEXT_MS)
-        signal = audio[left * 16:right * 16]
+        yield left, start, end, right
+        start = end
+
+
+def speech_windows(stream):
+    """Read one speech window plus both context margins on the original millisecond clock."""
+    levels, short_clip = _scan_levels(stream)
+    per_ms = SAMPLE_RATE // 1000
+    for left, start, end, right in _window_bounds(levels, stream.getnframes() // per_ms):
+        if short_clip is None:
+            stream.setpos(left * per_ms)
+            signal = _read_frames(stream, (right - left) * per_ms)
+        else:
+            signal = short_clip[left * per_ms:right * per_ms]
         if np.max(np.abs(signal), initial=0) >= .003:
             yield left, start, end, signal
-        start = end
 
 
 class Decoder:
@@ -170,15 +202,16 @@ def pack_phrase(words):
 def transcribe(wav, encoder, advance, vocab, words, threads):
     """Load the model once and return requested timed rows on the source audio clock."""
     ort.disable_telemetry_events()
-    audio = read_pcm(wav)
-    model = Decoder(encoder, advance, vocab, max(1, min(8, int(threads))))
-    return decode_audio(audio, model, words == "1")
+    with wave.open(wav, "rb") as stream:
+        _validate_wav(stream)
+        model = Decoder(encoder, advance, vocab, max(1, min(8, int(threads))))
+        return decode_audio(stream, model, words == "1")
 
 
-def decode_audio(audio, model, words):
+def decode_audio(stream, model, words):
     """Keep window state, timestamps and output local to the current recording."""
     result = []
-    for left, start, end, window in speech_windows(audio):
+    for left, start, end, window in speech_windows(stream):
         result.extend(timed_words(model.decode(window), left, start, end))
     return {"transcription": result if words else phrase_rows(result), "result": {"language": "ru"}}
 
@@ -186,7 +219,9 @@ def decode_audio(audio, model, words):
 def reply(model, line):
     """Return one complete response and release request data before waiting again."""
     request = json.loads(line)
-    result = decode_audio(read_pcm(request["wav"]), model, request["words"])
+    with wave.open(request["wav"], "rb") as stream:
+        _validate_wav(stream)
+        result = decode_audio(stream, model, request["words"])
     print(json.dumps({"id": request["id"], "body": result}, allow_nan=False), flush=True)
 
 

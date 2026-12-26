@@ -7,6 +7,7 @@ import subprocess
 from voice_paths import temporary_directory
 from threading import BoundedSemaphore
 
+from voice_studio.core.analysis_cancel import check_cancelled, run_analysis_process
 from voice_studio.graph.media_graph_frame_cache import FrameCache
 from voice_studio.speech.media_transcript import FORMATS
 from voice_studio.vision.video_colors import frame_colors
@@ -44,22 +45,26 @@ def extract_frame(source, folder, at_ms, max_side, *, region=None):
         scale = (f"crop=w=max(1\\,min(iw-floor(iw*{x})\\,round(iw*{w})))"
                  f":h=max(1\\,min(ih-floor(ih*{y})\\,round(ih*{h})))"
                  f":x=floor(iw*{x}):y=floor(ih*{y}):exact=1," + scale)
-    # Accurate input seek skips old GOPs. image2 replaces the same file for each frame.
-    # The microsecond on the exclusive end includes a frame exactly at the requested time.
+    # Output -to rounds to stream ticks and can discard the exact boundary frame.
+    # Trim on a finer clock before scaling. end_pts is exclusive, so include t itself.
+    filters = f"settb=1/1000000000,trim=end_pts={at_ms * 1_000_000 + 1},{scale}"
+    # A reused scratch directory must not supply a previous seek's image on empty output.
+    output.unlink(missing_ok=True)
     for lookback_ms in (200, 2000, None):
         if lookback_ms is None:
             # Sparse video might hold one presentation frame for several seconds.
             seek = ["-ss", time_argument(at_ms), "-noaccurate_seek"]
         else:
             seek = ["-ss", time_argument(max(0, at_ms - lookback_ms))]
-        subprocess.run(
+        run_analysis_process(
             ["ffmpeg", "-v", "error", "-nostdin", "-y", "-copyts", "-start_at_zero", *seek,
              "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
              "-max_pixels", "67108864", "-threads", "2", "-i", str(source),
-             "-to", time_argument(at_ms, 1), "-map", "0:v:0", "-an", "-sn",
-             "-filter_threads", "1", "-vf", scale, "-pix_fmt", "rgb24", "-threads:v", "1",
+             "-map", "0:V:0", "-an", "-sn",
+             "-filter_threads", "1", "-vf", filters, "-pix_fmt", "rgb24", "-threads:v", "1",
              "-fps_mode", "passthrough", "-update", "1", str(output)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True,
+            # FFmpeg writes only to the file. EOF wakes communicate() without polling waitpid.
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15, check=True,
         )
         if output.is_file() and output.stat().st_size:
             return output.read_bytes()
@@ -135,7 +140,7 @@ def annotate_frame(folder, context, at_ms, png):
     """Paint the technical layer over the already selected source pixels."""
     width, height = image_dimensions(png)
     (folder / "technical.ass").write_text("".join(overlay_script(context, at_ms, width, height)), encoding="utf-8")
-    return subprocess.run(
+    return run_analysis_process(
         ["ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
          "-i", "frame.png", "-vf", "ass=technical.ass", "-frames:v", "1",
          "-pix_fmt", "rgb24", "-threads:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1"],
@@ -143,37 +148,38 @@ def annotate_frame(folder, context, at_ms, png):
     ).stdout
 
 
-def raw_frame(source, folder, at_ms, max_side, include_palette, region=None):
-    """
-    Reuse exact source pixels, leaving graph-specific decoration to the caller.
+def source_identity(source):
+    """Distinguish both in-place edits and replacements under the same path."""
+    info = source.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
-    Inputs source/folder name a resolved original and private request directory.
-    at_ms/max_side select source time/size; include_palette requests color measurements.
-    Result is (PNG bytes, palette or None). File/decode errors propagate to render_frame.
-    A changing source is never inserted; source verification remains the MCP caller's duty.
-    """
-    before = source.stat()
-    identity = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
-    key = (str(source), identity, at_ms, max_side)
-    if region is not None:
-        key += (tuple(region),)
+
+def raw_frame(source, folder, at_ms, max_side, include_palette, region=None):
+    """Reuse original pixels. Only overlays require a materialized PNG on a hit."""
+    check_cancelled()
+    before = source_identity(source)
+    key = (str(source), before, at_ms, max_side, tuple(region) if region else None)
     cached = RAW_FRAMES.get(key)
     if cached is None:
-        png = (extract_frame(source, folder, at_ms, max_side) if region is None
-               else extract_frame(source, folder, at_ms, max_side, region=region))
+        if folder is None:
+            with temporary_directory(prefix="voice-graph-frame-") as raw:
+                png = extract_frame(source, Path(raw), at_ms, max_side, region=region)
+        else:
+            png = extract_frame(source, folder, at_ms, max_side, region=region)
         image_dimensions(png)
         palette = None
     else:
         png, palette = cached
-        # libass reads the selected PNG from this request's private folder.
-        (folder / "frame.png").write_bytes(png)
-    if include_palette and palette is None:
+        if folder is not None:
+            (folder / "frame.png").write_bytes(png)
+        if not include_palette or palette is not None:
+            return png, palette if include_palette else None
+    if include_palette:
         palette = frame_colors(png)
-    after = source.stat()
-    current = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
-    if current == identity:
+    check_cancelled()
+    if source_identity(source) == before:
         RAW_FRAMES.put(key, png, palette)
-    return png, palette if include_palette else None
+    return png, palette
 
 
 def render_frame(source: Path, at_ms: int, *, max_side: int = 1280, context: dict | None = None,
@@ -201,14 +207,15 @@ def render_frame(source: Path, at_ms: int, *, max_side: int = 1280, context: dic
     if not FRAME_SLOT.acquire(blocking=False):
         raise ValueError("Screenshot renderer is busy. Try again.")
     try:
-        with temporary_directory(prefix="voice-graph-frame-") as raw:
-            folder = Path(raw)
-            png, palette = (raw_frame(source, folder, at_ms, max_side, include_palette) if region is None
-                            else raw_frame(source, folder, at_ms, max_side, include_palette, region))
-            if context is not None:
+        if context is None:
+            png, palette = raw_frame(source, None, at_ms, max_side, include_palette, region)
+        else:
+            with temporary_directory(prefix="voice-graph-frame-") as raw:
+                folder = Path(raw)
+                png, palette = raw_frame(source, folder, at_ms, max_side, include_palette)
                 png = annotate_frame(folder, context, at_ms, png)
-            image_dimensions(png)
-            return (png, palette) if include_palette else png
+                image_dimensions(png)
+        return (png, palette) if include_palette else png
     except (OSError, subprocess.SubprocessError) as exc:
         raise ValueError("Could not render a screenshot from the original file.") from exc
     finally:
@@ -216,7 +223,7 @@ def render_frame(source: Path, at_ms: int, *, max_side: int = 1280, context: dic
 
 
 def render_audio(source: Path, start_ms: int, duration_ms: int, stream_index: int | None = None) -> bytes:
-    """Decode at most ten seconds from an indexed source stream to a playable PCM WAV."""
+    """Decode up to ten seconds of PCM, preserving leading silence on the playback clock."""
     if not 1 <= duration_ms <= 10000 or not 0 <= start_ms < MAX_TIME_MS:
         raise ValueError("Вырезка звука должна укладываться в 10 секунд.")
     mapping = "0:a:0" if stream_index is None else f"0:{stream_index}"
@@ -225,11 +232,14 @@ def render_audio(source: Path, start_ms: int, duration_ms: int, stream_index: in
     try:
         with temporary_directory(prefix="voice-graph-audio-") as raw:
             target = Path(raw) / "clip.wav"
-            subprocess.run(
-                ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", time_argument(start_ms),
-                 "-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS,
-                 "-i", str(source), "-t", time_argument(duration_ms), "-map", mapping,
-                 "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(target)],
+            # WAV cannot store a stream offset. Fill the gap from the seek point to
+            # the first decoded sample. Share the demux seek policy with speech analysis.
+            from voice_studio.graph.media_graph_ingest import audio_window
+
+            run_analysis_process(
+                ["ffmpeg", "-v", "error", "-nostdin", "-y",
+                 *audio_window(source, start_ms, start_ms + duration_ms), "-map", mapping,
+                 "-ac", "1", "-af", "aresample=16000:async=1:first_pts=0", "-c:a", "pcm_s16le", str(target)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True,
             )
             payload = target.read_bytes()

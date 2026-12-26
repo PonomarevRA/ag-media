@@ -72,8 +72,11 @@ async function mountedHost(upload = true) {
     },
     mountAnalysisStageSelection: () => ({setSource() {}, setReport() {}, setBusy() {}, query: () => ({})})};
   let progress, finish, requested, retry;
-  const runs = [], cancellations = [];
+  const runs = [], cancellations = [], videoRequests = [], downloads = [];
   const request = (route, body, options) => {
+    if (route === "video-preview" || route === "video-export") {
+      return new Promise((resolve, reject) => videoRequests.push({route, options, resolve, reject}));
+    }
     if (route === "transcribe-chunk") return Promise.resolve({language: "ru", segments: [
       {startMs: 0, endMs: 1000, text: "Synthetic live cue"}], dialoguePauses: []});
     if (route === "analysis-cancel") {
@@ -88,7 +91,11 @@ async function mountedHost(upload = true) {
       runs.push({options, resolve});
     });
   };
-  const document = {getElementById: find, createElement: tag => new Element(tag),
+  const document = {getElementById: find, createElement(tag) {
+    const element = new Element(tag);
+    if (tag === "a") element.click = () => downloads.push(element.download);
+    return element;
+  },
     createTextNode: text => ({textContent: text}), activeElement: null};
   const context = createContext({document, console, Blob, URL, Event, AbortController,
     setTimeout, clearTimeout, performance, addEventListener() {},
@@ -113,7 +120,7 @@ async function mountedHost(upload = true) {
     find("media-upload").onchange();
   }
   return {host, find, progress: update => progress({partial: update}), finish: report => finish(report),
-    requested: () => requested, retry, runs, cancellations,
+    requested: () => requested, retry, runs, cancellations, videoRequests, downloads,
     chunk: () => emitChunk(new Blob(["synthetic"]), 0, 1000), stop: () => stopLiveCapture()};
 }
 
@@ -175,6 +182,8 @@ async function checkHost() {
   await checkLiveHost();
   await checkGeometryHost();
   await checkFileCancellation();
+  await checkVideoSwitch();
+  await checkHdrExport();
 }
 
 /** Live cues advance the same host epoch while repeated fresh-wrapper observations remain stable. */
@@ -278,6 +287,76 @@ async function checkFileCancellation() {
   await new Promise(setImmediate);
   assert.equal(f.host.currentTranscript().segments[0].text, "Third");
   assert.equal(f.host.currentTranscript().analysisComplete, false);
+}
+
+/** Even non-cooperative responses from a prior upload must not publish or unlock the next export. */
+async function checkVideoSwitch() {
+  const f = await mountedHost(false);
+  const input = f.find("media-upload");
+  const player = f.find("media-preview");
+  const button = f.find("media-video-export");
+  const file = Object.assign(new Blob(["fixture"], {type: "video/mp4"}), {name: "same.mp4"});
+  async function select() {
+    input.files = [file];
+    input.onchange();
+    f.finish({durationMs: 1000, language: "ru", srt: "", segments: [],
+      frameGeometry: {status: "ok", samples: [{timeMs: 100, edges: []}]}});
+    await new Promise(setImmediate);
+  }
+
+  await select();
+  player.error = {};
+  player.dispatchEvent(new Event("error"));
+  player.error = null;
+  const oldExport = button.onclick();
+  const [preview, first] = f.videoRequests;
+  assert.equal(preview.route, "video-preview");
+  assert.equal(first.route, "video-export");
+  await select();
+  const url = player.src;
+  assert.ok(preview.options.signal.aborted && first.options.signal.aborted);
+  assert.equal(button.disabled, false);
+  const newExport = button.onclick();
+  preview.resolve(new Blob(["late preview"]));
+  first.resolve(new Blob(["late export"]));
+  await oldExport;
+  assert.equal(player.src, url);
+  assert.deepEqual(f.downloads, []);
+  assert.equal(button.disabled, true);
+  f.videoRequests[2].reject(new Error("new request failed"));
+  await newExport;
+  assert.equal(button.disabled, false);
+  assert.equal(f.find("media-video-export-status").textContent, "new request failed");
+}
+
+/** HDR confirmation applies only to the current upload and never bypasses a missing converter. */
+async function checkHdrExport() {
+  const f = await mountedHost(false);
+  const input = f.find("media-upload");
+  const button = f.find("media-video-export");
+  const notice = f.find("media-video-export-status");
+  async function select(canToneMap) {
+    input.files = [Object.assign(new Blob(["hdr"], {type: "video/mp4"}), {name: "hdr.mp4"})];
+    input.onchange();
+    f.finish({durationMs: 1000, language: "ru", srt: "", segments: [], videoColor: {hdrTransfer: "PQ", canToneMap}});
+    await new Promise(setImmediate);
+  }
+  await select(true);
+  assert.match(notice.textContent, /HDR PQ.*SDR BT.709/);
+  await button.onclick();
+  assert.equal(f.videoRequests.length, 0);
+  await select(false);
+  await button.onclick();
+  await button.onclick();
+  assert.match(notice.textContent, /zscale/);
+  assert.equal(f.videoRequests.length, 0);
+  await select(true);
+  await button.onclick();
+  assert.equal(f.videoRequests.length, 0);
+  const accepted = button.onclick();
+  assert.equal(f.videoRequests[0].route, "video-export");
+  f.videoRequests[0].reject(new Error("fixture"));
+  await accepted;
 }
 
 if (process.argv.includes("--host-fixture")) await checkHost();

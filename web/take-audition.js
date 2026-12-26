@@ -1,4 +1,5 @@
 import {uiText} from "./i18n.js";
+import {mountListening} from "./listening.js";
 import {mountPlayer} from "./player.js";
 
 /**
@@ -75,7 +76,7 @@ export function takeLabel(job) {
  * Freeze the vote before revealing identities. Only a single winner offers
  * a separate, explicit action to replace the current list preview.
  */
-function mountVote(card, jobs, dialog, apply) {
+function mountVote(card, jobs, dialog, apply, record) {
   const vote = node("label", uiText("Какой дубль лучше?"), "select-field");
   const select = node("select");
   vote.append(select);
@@ -96,6 +97,7 @@ function mountVote(card, jobs, dialog, apply) {
   select.onchange = () => { reveal.disabled = !select.selectedIndex; };
   reveal.onclick = () => {
     const winner = jobs[select.selectedIndex - 1];
+    record(winner?.id || (select.selectedIndex === jobs.length + 1 ? "all" : "none"));
     result.hidden = false;
     result.append(node("p", uiText`Ваш выбор · ${select.value}`));
     for (const [index, job] of jobs.entries()) {
@@ -119,14 +121,17 @@ function mountVote(card, jobs, dialog, apply) {
  * Run one private listening round. The modal isolates the named list and the
  * other experiments. It creates no per-take players and writes no jobs.
  */
-function openRound(host, jobs, original, apply) {
+function openRound(host, jobs, original, apply, listening) {
   const dialog = node("dialog", "", "take-audition");
   dialog.id = "take-audition";
   const heading = node("h3", uiText("Сравнить вслепую"));
   heading.id = "take-audition-title";
   dialog.setAttribute("aria-labelledby", heading.id);
   const card = node("div", "", "dub-comparison-card");
+  card.dataset.agWidth = "fill";
   const tracks = node("div", "", "dub-comparison-tracks");
+  tracks.dataset.agWidth = "fill";
+  if (original) tracks.classList.add("has-reference");
   const audio = node("audio");
   audio.preload = "none";
   const loop = node("input");
@@ -134,52 +139,34 @@ function openRound(host, jobs, original, apply) {
   loop.onchange = () => { audio.loop = loop.checked; };
   const repeat = node("label", "", "inline-check");
   repeat.append(loop, uiText("Повторять фрагмент"));
-  const status = node("div");
-  status.setAttribute("role", "status");
+  const toolbar = node("div", "", "listen-tools");
   const mixed = jobs.some(job => job.profile !== jobs[0].profile ||
     job.externalTts?.voice !== jobs[0].externalTts?.voice);
   card.append(heading, node("p", jobs[0].text));
   if (mixed) card.append(node("p", uiText("Модель и голос"), "muted"));
-  card.append(tracks, audio, status, repeat);
-  mountVote(card, jobs, dialog, apply);
+  card.append(tracks, audio, repeat, toolbar);
   dialog.append(card);
   host.after(dialog);
   const player = mountPlayer(audio, uiText("Плеер дублей"));
-  let current;
-
-  /**
-   * Start each rendition at its own phrase boundary because durations vary.
-   */
-  function switchTrack(button, job, play) {
-    current = button;
-    status.textContent = "";
-    for (const item of tracks.children) item.setAttribute("aria-pressed", String(item === button));
-    player.setSource(`/media/${job.id}.wav`, job.seconds);
-    if (play) audio.play().catch(error => {
-      if (dialog.open && current === button && error.name !== "AbortError") {
-        status.textContent = uiText("Не удалось начать воспроизведение.");
-      }
-    });
-  }
-
-  /**
-   * Expose only the anonymous letter or the original in the blind controls.
-   */
+  const sources = [];
+  /** The original is audible but never offered as a vote or a generated take. */
   function addTrack(label, job) {
-    const button = node("button", label);
-    button.onclick = () => switchTrack(button, job, true);
-    tracks.append(button);
-    return button;
+    const row = node("div", "", "listen-row");
+    tracks.append(row);
+    sources.push({label, id: job.id, duration: job.seconds, audio, host: row});
   }
-
   if (original) addTrack(uiText("Исходник"), {id: original});
-  for (const [index, job] of jobs.entries()) {
-    const letter = "ABC"[index];
-    const button = addTrack(letter, job);
-    if (!index) switchTrack(button, job, false);
-  }
+  for (const [index, job] of jobs.entries()) addTrack("ABC"[index], job);
+  const transport = mountListening({
+    tracks: sources, toolbar, initial: original ? 1 : 0, request: listening.request,
+    load(track, position) { player.setSource("/media/" + track.id + ".wav", track.duration, position); },
+  });
+  mountVote(card, jobs, dialog, apply, winner => {
+    listening.save({...transport.state(), ids: jobs.map(job => job.id), kind: "audition", winner});
+  });
   dialog.onclose = () => {
     audio.pause();
+    transport.destroy();
     player.setSource(null);
     dialog.remove();
   };
@@ -191,7 +178,7 @@ function openRound(host, jobs, original, apply) {
  * Add quick and manual comparison without changing batch deletion eligibility.
  * Keep the active group stable across polling until a source disappears.
  */
-export function mountAudition(find, pause, apply, report) {
+export function mountAudition(find, pause, apply, report, listening) {
   const quick = node("button", uiText("Сравнить последние"));
   const manual = node("button", uiText("Сравнить вслепую"));
   const hint = node("span", uiText("Выберите 2–3 готовых дубля одной реплики."), "muted");
@@ -216,7 +203,7 @@ export function mountAudition(find, pause, apply, report) {
     const same = order.length === jobs.length && order.every(id => ids.has(id));
     if (!same) order = shuffleTakes(jobs).map(job => job.id);
     const ordered = order.map(id => available.get(id));
-    const dialog = openRound(quick, ordered, original, apply);
+    const dialog = openRound(quick, ordered, original, apply, listening);
     round = {dialog, original, jobs: ordered};
     dialog.addEventListener("close", () => {
       if (round?.dialog === dialog) round = undefined;

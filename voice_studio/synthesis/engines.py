@@ -12,9 +12,12 @@ import wave
 
 
 from voice_studio.core.analysis_cancel import run_analysis_process
+from voice_studio.core.synthesis_memory import worker_slot
+from voice_studio.core.weight_plan import supports_f5
 
 from voice_studio.core.worker_process import worker_command
-from voice_studio.synthesis import commercial_voice
+from voice_studio.synthesis.worker_watchdog import run_worker
+from voice_studio.synthesis import commercial_voice, qualification, resident
 
 from voice_paths import MODELS_DIR as MODEL_DIR, PROJECT_ROOT as ROOT, RUNTIME_DIR, ensure_temporary_root, model_path
 RESEARCH_MODELS = {"f5": "F5-TTS", "fish": "Fish Speech", "coqui": "Coqui XTTS"}
@@ -147,7 +150,7 @@ def normalize(source, output, duration_limit=90, sample_rate=24000, *, deadline=
 
 @model_provider('synthesis.tts', lambda model, *args, **kwargs: 'builtin.' + model)
 def generate(model, job, demo):
-    """Write raw candidate audio using the selected local engine."""
+    """Write a candidate WAV with optional CPU F5 reuse under the shared memory allowance."""
     output = Path(job["output"])
     deadline = job.pop("deadline", None)
     if demo:
@@ -196,21 +199,28 @@ def generate(model, job, demo):
         vocoder=str(vocoder) if vocoder_weights.is_file() else None,
         device=os.getenv(f"VOICE_{key}_DEVICE", "cpu"),
     )
-    if model == "f5":
-        from voice_studio.core.weight_plan import preflight, supports_f5
-        if supports_f5(job["device"], job["architecture"]):
-            preflight(model, job["checkpoint"])
+    weights = None
+    if model == "f5" and supports_f5(job["device"], job["architecture"]):
+        weights = job["checkpoint"]
     env = os.environ.copy()
     ensure_temporary_root()
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     env.setdefault("MPLCONFIGDIR", str(RUNTIME_DIR / "matplotlib"))
     env.setdefault("HF_HOME", str(RUNTIME_DIR / "huggingface"))
     env.setdefault("OMP_NUM_THREADS", "4")
-    process = subprocess.run(
-        worker_command(python_for(model), "voice_studio.workers.model_worker"),
-        input=json.dumps(job), text=True, timeout=bounded_timeout(deadline, 900), stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE, env=env,
-    )
+    deadline = monotonic() + bounded_timeout(deadline, 900)
+    job_json = json.dumps(job)
+    interpreter = python_for(model)
+    measured = qualification.read(model, interpreter, weights, job)
+    if resident.try_generate(model, interpreter, weights, env, job_json, deadline, measured=measured):
+        return
+    remaining = bounded_timeout(deadline, 900)
+    with worker_slot(model, weights, env, remaining, measured=measured) as (worker_env, timeout):
+        process = run_worker(
+            worker_command(interpreter, "voice_studio.workers.model_worker"),
+            model_name=MODELS[model], input=job_json, text=True, timeout=timeout, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE, env=worker_env,
+        )
     if process.returncode:
         # Keep local file paths and engine internals out of the browser.
         print(f"{MODELS[model]} failed: {process.stderr[-2000:]}", flush=True)

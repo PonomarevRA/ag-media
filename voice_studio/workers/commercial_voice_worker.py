@@ -35,4 +35,7 @@ def render(model_name, job):
 
 
 if __name__ == "__main__":
-    render(sys.argv[1], json.load(sys.stdin))
+    from voice_studio.synthesis.worker_watchdog import monitor_worker
+
+    with monitor_worker():
+        render(sys.argv[1], json.load(sys.stdin))

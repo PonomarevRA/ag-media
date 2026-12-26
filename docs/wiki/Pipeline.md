@@ -12,6 +12,10 @@
 
 ## Audio processing and comparison
 
+- In Synthesis, run two or more models. Click a waveform or move the slider with arrow keys. A and B start playback at the same time in seconds. Speech rates may differ. If a shorter take has ended, choose an earlier point or Restart.
+- Match volume attenuates louder speech to match the quietest active RMS level. Manual volume changes disable matching. Analysis can be unavailable for silent, long or unsupported recordings. Original WAV files and downloads stay unchanged.
+- Use Save or choose a model. Blind votes are saved when you reveal the takes. Comparison history in Synthesis stores up to 30 groups per workspace language. Saving again updates playback time and matching. Reopening preserves the current draft and leaves playback paused. Removing a history entry keeps all audio in the library.
+
 ![Reference, generated take, background and pause tracks on one clock.](assets/audio.svg)
 
 Compare at the same position. Pause markers are edit candidates that still need auditioning.

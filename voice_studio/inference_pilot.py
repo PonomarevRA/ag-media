@@ -29,10 +29,10 @@ def configure_studio():
     if active != "1":
         os.environ["AG_MEDIA_SHARED_DECODE"] = "0"
         return
+    os.environ.setdefault("AG_MEDIA_PILOT_HOME", str(application_data() / "Acceleration" / "v1"))
     from voice_studio import service_pool
     service_pool.configure()
     os.environ.setdefault("AG_MEDIA_SHARED_DECODE", "1")
-    os.environ.setdefault("AG_MEDIA_PILOT_HOME", str(application_data() / "Acceleration" / "v1"))
 
 
 def enabled():

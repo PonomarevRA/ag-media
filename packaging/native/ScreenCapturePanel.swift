@@ -717,19 +717,29 @@ final class ScreenCapturePanel: NSWindowController, NSWindowDelegate, NSTableVie
                 previewContainer.isHidden = true
             default: break
             }
-            let previewHandler: ((CGImage, Int) -> Void)? = previewContainer.isHidden ? nil :
-                { [weak self] image, stamp in self?.preview(image, stamp: stamp) }
+            // Callbacks already queued on the main thread can outlive a stopped recorder.
             let identity = current.transcript.session
+            let previewHandler: ((CGImage, Int) -> Void)? = previewContainer.isHidden ? nil :
+                { [weak self] image, stamp in
+                    guard let self, self.session?.transcript.session == identity else { return }
+                    self.preview(image, stamp: stamp)
+                }
             let ocr = !onlyAudio && liveText.state == .on ? makeScreenOCR(language: current.transcript.language, session: identity) : nil
             let recorder = ScreenCaptureRecorder(destination: current.media, system: sources.contains(.system),
                                                  microphone: sources.contains(.microphone), chunkFolder: current.chunkFolder,
                                                  withScreen: !onlyAudio,
                                                  screenOCR: ocr,
                                                  preview: previewHandler,
-                                                 meter: { [weak self] meter in self?.showMeter(meter) },
+                                                 meter: { [weak self] meter in
+                                                     guard let self, self.session?.transcript.session == identity else { return }
+                                                     self.showMeter(meter)
+                                                 },
                                                  chunk: { [weak self] chunk in
                                                      DispatchQueue.main.async { self?.enqueue(chunk, for: current.transcript.session) }
-                                                 }, failure: { [weak self] error in self?.captureFailed(error) })
+                                                 }, failure: { [weak self] error in
+                                                     guard let self, self.session?.transcript.session == identity else { return }
+                                                     self.captureFailed(error)
+                                                 })
             self.recorder = recorder
             try await recorder.start(target: target)
             phase = .recording

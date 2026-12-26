@@ -9,7 +9,7 @@ from threading import Lock
 
 from .discovery import MAX_PACKAGES, read_package
 from .errors import ModError
-from .model_source import checkpoint_source, copy_checkpoint
+from .model_source import checkpoint_source, copy_checkpoint, resume_import
 from .schema import identifier, json_bytes
 
 _IMPORT_SLOT = Lock()
@@ -102,7 +102,11 @@ def install_model(registry, *, id, capability, path=None, repo=None, revision=No
             artifacts = Path(work) / "_weights"
             artifacts.mkdir(mode=0o700)
             target = artifacts / ("model" + suffix)
-            digest, size = copy_checkpoint(source, target, sha256, progress=progress)
+            if isinstance(source, str):
+                cache = registry.data_dir / ".hub-transfer"
+                digest, size = resume_import(source, target, sha256, cache, progress)
+            else:
+                digest, size = copy_checkpoint(source, target, sha256, progress=progress)
             provenance = {"source": "local" if path is not None else source, "sha256": digest, "bytes": size}
             package = Path(work) / id
             weights = registry.data_dir / "weights" / id / target.name

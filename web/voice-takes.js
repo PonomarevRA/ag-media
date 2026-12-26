@@ -9,7 +9,7 @@ function canSelect(job) {
 }
 
 /** Own the current filtered selection and one playback transport for the takes list. */
-export function mountVoiceTakes(find, remove, comparisonAudio) {
+export function mountVoiceTakes(find, remove, comparisonAudio, listening) {
   const list = find("jobs");
   const toggle = find("takes-select-mode");
   const batch = find("takes-batch");
@@ -39,7 +39,8 @@ export function mountVoiceTakes(find, remove, comparisonAudio) {
     audio.pause();
     comparisonAudio.pause();
     find("dub-comparison-audio").pause();
-  }, useWinner, report);
+    listening.stop();
+  }, useWinner, report, listening);
 
   /**
    * Set the list transport without starting playback or changing the assembly.

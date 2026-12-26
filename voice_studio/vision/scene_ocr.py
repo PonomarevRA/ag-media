@@ -166,11 +166,14 @@ def merge_lines(lines, *, line_limit=24, keep_numbers=False, min_alnum=3):
 def stream_crops(sessions, binary, paths, deadline):
     """Keep completed OCR chunks if a native process stalls on a later crop."""
     results = []
-    for offset in range(0, len(paths), 12):
+    from voice_studio.vision.ocr_session import Sessions
+    schedule = sessions.schedule if isinstance(sessions, Sessions) else None
+    width = schedule.batch if schedule else 12
+    for offset in range(0, len(paths), width):
         now = monotonic()
         if now >= deadline:
             break
-        chunk = paths[offset:offset + 12]
+        chunk = paths[offset:offset + width]
         # Bound one stalled worker and leave time for an independent recovery process.
         rows = sessions.read(binary, chunk, min(deadline, now + 8))
         if rows is None:
@@ -312,6 +315,11 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
     cores = stage_threads(os.cpu_count() or 1)
     setting = os.getenv("VOICE_SCENE_OCR_WORKERS")
     workers = 2 if (setting == "2" and cores >= 4) or (setting is None and cores >= 8) else 1
+    if setting is None:
+        from voice_studio.vision.ocr_session import ACTIVE
+        schedule = getattr(ACTIVE.get(), "schedule", None)
+        if schedule:
+            workers = min(workers, schedule.workers)
     batches = [None] * len(jobs)
     stages = {}
     command = shutil.which("tesseract")

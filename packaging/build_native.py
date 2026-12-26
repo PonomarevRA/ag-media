@@ -14,6 +14,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+from zipfile import ZipFile
 
 
 def run(arguments):
@@ -38,6 +39,63 @@ def copy_agent_skills(source, destination):
         shutil.copy2(item, target)
 
 
+# This local input is excluded from Git and both source exports.
+SDK_WHEEL = "ag_container_sdk-0.2.0a8-py3-none-any.whl"
+OBSERVED_WHEEL = "ag_container_sdk-0.2.0a7-py3-none-any.whl"
+LEGACY_WHEEL = "ag_container_sdk-0.2.0a6-py3-none-any.whl"
+LEGACY_SHA256 = "1c95a8af1ee30f0a18dce938adfa2db762f15cb3f9c8fc3102465032b2ea02ad"
+OBSERVED_SHA256 = "68d70c6c3ef70b4f9806047010e0181126b7eb7a6c6644e5dd4760141ebb9102"
+SDK_SHA256 = "3658d1afb6ed1bc69cfdcf2aa06ca5dc1bf89daf090a85ca7f67dc780b15f983"
+LEGACY_MODULES = ("resident", "resident_batch", "adaptive", "adaptive_regions", "tensor_store")
+OBSERVED_MODULES = (*LEGACY_MODULES, "observed")
+SDK_MODULES = (*OBSERVED_MODULES, "launch")
+
+
+def sdk_wheel(source):
+    """Use the pinned local build input unless an explicit path or opt-out is supplied."""
+    override = os.getenv("AG_MEDIA_BUNDLE_SDK_WHEEL")
+    if override == "off":
+        return None
+    if override:
+        return Path(override)
+    directory = source.resolve() / "build" / "ag-container"
+    for filename in (SDK_WHEEL, OBSERVED_WHEEL, LEGACY_WHEEL):
+        path = directory / filename
+        if not path.exists() and not path.is_symlink():
+            continue
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("The local ag-container wheel must stay inside the build directory")
+        return path
+    return None
+
+
+def bundle_container_sdk(destination, wheel):
+    """Copy only the modules qualified for this private SDK revision."""
+    if not wheel:
+        return
+    path = Path(wheel)
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("Expected an absolute AG Media SDK wheel path")
+    with path.open("rb") as source:
+        digest = file_digest(source, "sha256").hexdigest()
+        releases = {
+            SDK_SHA256: ("0.2.0a8", SDK_MODULES),
+            OBSERVED_SHA256: ("0.2.0a7", OBSERVED_MODULES),
+            LEGACY_SHA256: ("0.2.0a6", LEGACY_MODULES),
+        }
+        if digest not in releases:
+            raise ValueError("Unexpected ag-container SDK wheel digest")
+        version, modules = releases[digest]
+        with ZipFile(source) as archive:
+            target = destination / "ag_container"
+            target.mkdir()
+            # The full client also imports the Linux/Docker command launcher.
+            (target / "__init__.py").write_text(f'"""AG Media private worker SDK {version}."""\n')
+            for module in modules:
+                filename = module + ".py"
+                (target / filename).write_bytes(archive.read("ag_container/" + filename))
+
+
 def copy_sources(source, destination):
     """Copy the finite application source/assets, excluding every data, engine and model directory."""
     destination.mkdir(parents=True)
@@ -55,6 +113,7 @@ def copy_sources(source, destination):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, target)
     copy_agent_skills(source, destination)
+    bundle_container_sdk(destination, sdk_wheel(source))
     for name in ("project.json", "THIRD-PARTY.md", "THIRD_PARTY_NOTICES.md", "LICENSE"):
         if (source / name).is_file():
             shutil.copy2(source / name, destination / name)
@@ -94,6 +153,8 @@ def copy_runtime(python, site_packages, destination):
             shutil.copytree(item, target, symlinks=False, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         elif item.is_file():
             shutil.copy2(item, target)
+    if (libraries / "ag_container").exists():
+        raise ValueError("Use clean site-packages and the explicit AG Media SDK wheel option")
     normalize_runtime(destination, runtime["version"], str(base))
     packages = []
     for distribution in importlib.metadata.distributions(path=[str(site_packages)]):
@@ -140,8 +201,24 @@ def sign_bundle(bundle):
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle])
 
 
+def build_nano_metal(source, resources, work):
+    """Build the optional NanoDet provider beside its shader for private macOS packages."""
+    relative = Path("voice_studio/vision/metal_nano")
+    provider = source / relative
+    target = resources / "studio" / relative
+    library = target / "build/libnano.dylib"
+    library.parent.mkdir(parents=True, exist_ok=True)
+    run(["xcrun", "--sdk", "macosx", "clang", "-arch", platform.machine(),
+         "-mmacosx-version-min=13.0", "-fmodules-cache-path=" + str(work / "clang-cache"),
+         "-O3", "-Wall", "-fobjc-arc", "-dynamiclib", "-framework", "Foundation",
+         "-framework", "Metal", provider / "engine.m", "-o", library])
+    shutil.copy2(provider / "prefix.metal", target / "prefix.metal")
+
+
 def build_accelerators(source, resources, work):
-    """Bundle the Metal probe and optionally build Whisper from a local, pinned source."""
+    """Bundle the Metal probe, private SDK provider and optional local Whisper build."""
+    if (resources / "studio/ag_container/resident.py").is_file():
+        build_nano_metal(source, resources, work)
     helpers = resources / "bin"
     helpers.mkdir(exist_ok=True)
     kernel = source / "voice_studio/vision/native/flow_gpu.swift"
@@ -153,6 +230,10 @@ def build_accelerators(source, resources, work):
         command = [sys.executable, "-B", source / "scripts/build_whisper_reuse.py", upstream, "--output", helpers]
         run(command)
         run([*command, "--known"])
+        static = os.getenv("AG_MEDIA_WHISPER_STATIC")
+        if static and (resources / "studio/ag_container/observed.py").is_file():
+            run([sys.executable, "-B", source / "scripts/build_whisper_batch.py", upstream,
+                 Path(static).resolve(strict=True), "--output", helpers])
         shutil.copy2(upstream / "LICENSE", helpers / "whisper-license.txt")
 
 

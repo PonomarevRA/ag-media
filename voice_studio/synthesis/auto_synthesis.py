@@ -1,6 +1,7 @@
 """Persist and run bounded synthesis trials with an immutable evaluation recording."""
 
 from contextlib import closing
+from functools import partial
 import json
 from math import isfinite
 from time import monotonic, time
@@ -70,6 +71,13 @@ class AutoSynthesis:
         """Report readiness of both local scoring components."""
         return not self.studio.demo and ready() and scorer_ready()
 
+    @staticmethod
+    def expire_waiting(db):
+        """Release the single auto-run slot if its budget expired behind another job."""
+        now = time()
+        db.execute("""UPDATE auto_runs SET status='stopped',reason='time_limit',finished=?
+                      WHERE status='queued' AND deadline<=?""", (now, now))
+
     def start(self, language, data):
         """Reserve a single active run after validating the evaluation and conditioning inputs."""
         studio = self.studio
@@ -94,6 +102,7 @@ class AutoSynthesis:
         deadline = created + minutes * 60
         with closing(studio.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self.expire_waiting(db)
             if db.execute("SELECT 1 FROM auto_runs WHERE status IN ('queued','running')").fetchone():
                 raise ValueError("Автосинтез уже выполняется.")
             studio.references(language, [row["id"] for row in rows])
@@ -102,8 +111,26 @@ class AutoSynthesis:
                           created,deadline,status,scoring_version) VALUES (?,?,?,?,?,?,?,?,?,?,'queued',?)""",
                        (key, language, int(studio.demo), original["text"], json.dumps([r["id"] for r in rows]),
                         original["id"], target, limit, created, deadline, scoring_version()))
-        studio.worker.submit(self.work, key, language, original, rows, plan, settings, target, limit, deadline)
+        try:
+            future = studio.worker.submit(self.work, key, language, original, rows, plan, settings,
+                                          target, limit, deadline)
+        except RuntimeError:
+            self.fail_waiting(key, "error")
+        else:
+            future.add_done_callback(partial(self.check_queue_exit, key))
         return key
+
+    def check_queue_exit(self, key, future):
+        """Close pending runs cancelled before the serial worker claimed them."""
+        if future.cancelled():
+            self.fail_waiting(key, "cancelled")
+        elif future.exception() is not None:
+            self.fail_waiting(key, "error")
+
+    def fail_waiting(self, key, reason):
+        """Mark a rejected or cancelled queue entry without touching an active attempt."""
+        self.studio.write("""UPDATE auto_runs SET status='stopped',reason=?,finished=?
+                             WHERE id=? AND status='queued'""", (reason, time(), key))
 
     def stop(self, language, key):
         """Request a stop after the current attempt, preserving the best available version."""
@@ -121,6 +148,10 @@ class AutoSynthesis:
         """Publish recent maps and their immutable edges, including removed audio."""
         studio = self.studio
         with closing(studio.connect()) as db:
+            # Most polls are read-only. Check before taking SQLite's write lock.
+            if db.execute("SELECT 1 FROM auto_runs WHERE status='queued' AND deadline<=?", (time(),)).fetchone():
+                with db:
+                    self.expire_waiting(db)
             # Both queries must observe the same winner and attempt rows during a promotion.
             db.execute("BEGIN")
             runs = [dict(row) for row in db.execute(
@@ -223,10 +254,18 @@ class AutoSynthesis:
                           VALUES (?,?,?,?,?,?,?,?,?)""",
                        (key, position, job, previous_job, best_id, time(), model, f"auto-{variant}", len(rows)))
             db.execute("UPDATE auto_runs SET status='running' WHERE id=?", (key,))
-        studio.run_synthesis(job, model, language, rows, 0, checkpoint, original["id"], seed,
-                             f"auto-{variant}", phrases, deadline=budget)
-        finished, = studio.rows("SELECT status,run_id,word_error_rate AS wer,speaker_cosine AS cosine FROM jobs WHERE id=?", (job,))
+        try:
+            studio.run_synthesis(job, model, language, rows, 0, checkpoint, original["id"], seed,
+                                 f"auto-{variant}", phrases, deadline=budget)
+        except Exception:
+            studio.fail_unfinished_take(job, "Обработчик автосинтеза завершился с ошибкой.")
+            raise
+        finished, = studio.rows("SELECT status,run_id,clone_check,word_error_rate AS wer,speaker_cosine AS cosine "
+                                "FROM jobs WHERE id=?", (job,))
         quality, outcome = assess(finished, incumbent) if finished["status"] == "done" else (None, "failed")
+        check = json.loads(finished.pop("clone_check") or "{}")
+        if outcome == "promoted" and check.get("referenceIntrusions"):
+            outcome = "review"
         with closing(studio.connect()) as db, db:
             db.execute("""UPDATE auto_attempts SET outcome=?,quality=?,cosine=?,wer=?,finished=? WHERE job_id=?""",
                        (outcome, quality, finished["cosine"], finished["wer"], time(), job))

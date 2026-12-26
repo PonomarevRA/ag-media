@@ -18,26 +18,51 @@ export function taskGroups(providers, task) {
   return groups;
 }
 
-/** Distinguish missing measurements from a negative compatibility or installation check. */
-export function modelFacts(item) {
-  const details = [];
-  if (item.installed == null) details.push(uiText("Установка не проверена"));
-  else details.push(uiText(item.installed ? "Установлена" : "Не установлена"));
-  if (item.compatible == null) details.push(uiText("Совместимость не проверена"));
-  else details.push(uiText(item.compatible ? "Совместима" : "Несовместима"));
-  if (item.sizeBytes == null) details.push(uiText("Размер неизвестен"));
-  else {
+/**
+ * Split catalog measurements so the trial can omit unavailable sizes and language lists.
+ * @param item A provider from mods/models. The budget is for weights only.
+ * @returns Localized status, local file size and weight estimates, with empty strings for missing data.
+ */
+export function modelMeasurements(item) {
+  const status = [];
+  if (item.installed == null) status.push(uiText("Установка не проверена"));
+  else status.push(uiText(item.installed ? "Установлена" : "Не установлена"));
+  if (item.compatible == null) status.push(uiText("Совместимость не проверена"));
+  else status.push(uiText(item.compatible ? "Совместима" : "Несовместима"));
+
+  let size = "";
+  if (item.sizeBytes != null) {
     const mib = (item.sizeBytes / 1048576).toLocaleString(uiLocale, {maximumFractionDigits: 2});
-    details.push(item.sizeBytes < 10486 ? uiText`${item.sizeBytes} Б` : uiText`${mib} МиБ`);
+    size = item.sizeBytes < 10486 ? uiText`${item.sizeBytes} Б` : uiText`${mib} МиБ`;
   }
-  if (item.memoryMiB != null && item.sizeBytes == null) details.push(uiText`Веса ≈ ${item.memoryMiB} МиБ`);
+  const weights = [];
+  // A pinned download estimate is useful before installation, but must not replace measured bytes.
+  if (item.memoryMiB != null && !size) weights.push(uiText`Веса ≈ ${item.memoryMiB} МиБ`);
   const plan = item.weightPlan;
   if (plan) {
-    details.push(uiText`Для весов доступно ${plan.budgetMiB} МиБ, минимум ${plan.minimumMiB} МиБ`);
     if (plan.mode === "staged") {
-      details.push(uiText`Загрузка по слоям, в памяти остаются ${plan.retainedLayers} из ${plan.totalLayers}`);
+      weights.push(uiText`Загрузка по слоям, в памяти остаются ${plan.retainedLayers} из ${plan.totalLayers}`);
+    } else if (plan.mode === "blocked") {
+      const fullOnly = plan.fullMiB > 0 && plan.minimumMiB === plan.fullMiB;
+      weights.push(fullOnly ? uiText("Недостаточно памяти для полной загрузки") : uiText("Недостаточно памяти для одного блока"));
+    } else if (plan.mode === "full") weights.push(uiText("Полная загрузка"));
+    if (Number.isSafeInteger(plan.reserveMiB) && plan.reserveMiB > 0) {
+      weights.push(uiText("Резерв для работы {0} МиБ", plan.reserveMiB));
     }
+    weights.push(uiText`Для весов доступно ${plan.budgetMiB} МиБ, минимум ${plan.minimumMiB} МиБ`);
   }
+  return {status: status.join(" · "), size, weights: weights.join(" · ")};
+}
+
+/**
+ * Include unknown measurements explicitly in the full settings catalog.
+ * @param item A single provider report, possibly with no known languages.
+ * @returns One line of details suitable for plain text.
+ */
+export function modelFacts(item) {
+  const {status, size, weights} = modelMeasurements(item);
+  const details = [status, size || uiText("Размер неизвестен")];
+  if (weights) details.push(weights);
   if (item.languages?.length > 5) details.push(uiText`Языков · ${item.languages.length}`);
   else if (item.languages?.length) details.push(item.languages.join(", "));
   return details.join(" · ");
@@ -89,7 +114,9 @@ function modelReason(reason) {
   for (const part of reason.split(" · ")) {
     const estimate = /^веса ≈ (\d+) МиБ при бюджете (\d+) МиБ$/.exec(part);
     const over = /^Размер весов превышает бюджет (\d+) МиБ$/.exec(part);
-    if (estimate) parts.push(uiText`Веса ≈ ${estimate[1]} МиБ при бюджете ${estimate[2]} МиБ`);
+    const full = /^Для полной загрузки нужно (\d+) МиБ, доступно (\d+) МиБ$/.exec(part);
+    if (full) parts.push(uiText("Для полной загрузки нужно {0} МиБ, доступно {1} МиБ", full[1], full[2]));
+    else if (estimate) parts.push(uiText`Веса ≈ ${estimate[1]} МиБ при бюджете ${estimate[2]} МиБ`);
     else if (over) parts.push(uiText`Размер весов превышает бюджет ${over[1]} МиБ`);
     else parts.push(uiText(part));
   }
@@ -106,11 +133,49 @@ function showInstaller(group) {
   row.querySelector("button").focus({preventScroll: true});
 }
 
-/** Apply a specific variant with the revision from the same model report. */
-function providerRow(item, revision, change, reveal, view) {
+/**
+ * Offer a trial of the current built-in model without changing the saved provider or variant.
+ * @param item A catalog provider, not necessarily a speech engine.
+ * @param language Active synthesis language, independent of the catalog's search filters.
+ * @param variants The persistent variant selector for this provider.
+ * @returns A comparison button or null if the model cannot be addressed independently.
+ */
+function trialButton(item, language, variants) {
+  if (item.capability !== "synthesis.tts" || item.origin !== "builtin" || !item.id.startsWith("builtin.")) return null;
+  // A present route is authoritative, even when its checkpoint is installed.
+  if (item.synthesis && (item.synthesis.state !== "ready" || !item.synthesis.slots?.includes(item.id.slice(8)))) return null;
+  if (!item.enabled || !item.installed || item.compatible === false || item.weightPlan?.mode === "blocked") return null;
+  if (item.languages?.length && !item.languages.includes(language)) return null;
+  const id = item.id.slice(8);
+  const button = label("button", uiText("Добавить к сравнению"));
+  button.type = "button";
+  button.dataset.trialModel = id;
+  button.setAttribute("aria-label", button.textContent + " · " + item.name);
+  // A trial request carries the engine ID only. Never imply it uses an unsaved variant.
+  variants.addEventListener("change", () => { button.disabled = variants.value !== item.modelId; });
+  button.addEventListener("click", () => {
+    window.dispatchEvent(new CustomEvent("ag-trial-model", {detail: {id}}));
+  });
+  return button;
+}
+
+/**
+ * Keep the explicit persistent provider action separate from the optional comparison control.
+ * @param item A single catalog entry with any selectable variants.
+ * @param revision Revision of the displayed inventory for optimistic concurrency.
+ * @param change Save an explicit provider or variant change.
+ * @param reveal Open a disabled mod for review.
+ * @param view Settings callbacks for testing an available provider.
+ * @param trialLanguage Active language, or null while an override prevents local comparisons.
+ * @returns A settings row with controls for the applicable actions.
+ */
+function providerRow(item, revision, change, reveal, view, trialLanguage = null) {
   const row = document.createElement("div");
   row.className = "catalog-row";
+  row.dataset.agWidth = "fill";
   const detail = document.createElement("div");
+  detail.dataset.agWidth = "content";
+  detail.dataset.agWidthMinEm = "7";
   detail.append(label("strong", item.name));
   if (item.recommended) detail.append(label("em", uiText("Рекомендуется")));
   if (item.selected) detail.append(label("em", uiText("Выбрана")));
@@ -137,9 +202,12 @@ function providerRow(item, revision, change, reveal, view) {
   }
   const action = label("button", uiText(item.enabled ? "По умолчанию" : "Открыть мод"));
   action.type = "button";
+  if (item.enabled && item.capability === "synthesis.tts") action.textContent = uiText("Для всех запусков");
   action.dataset.modsFocus = "catalog:" + item.capability + ":" + item.id;
   const install = item.enabled && item.installed === false && item.installGroup && item.compatible !== false;
-  action.disabled = !install && item.enabled && (item.compatible === false || item.installed === false);
+  // Opening a disabled mod and inspecting its installer both remain safe when weights are missing.
+  const unavailable = item.compatible === false || item.installed === false;
+  action.disabled = !install && item.enabled && unavailable;
   if (install) action.textContent = uiText("К установке");
   action.setAttribute("aria-label", action.textContent + " · " + item.name + " · " + item.capability);
   action.addEventListener("click", () => {
@@ -147,6 +215,10 @@ function providerRow(item, revision, change, reveal, view) {
     if (!item.enabled) return reveal(item.id);
     change("select", {capability: item.capability, id: item.id, modelId: variants.value || undefined, expectedRevision: revision});
   });
+  if (trialLanguage) {
+    const trial = trialButton(item, trialLanguage, variants);
+    if (trial) row.append(trial);
+  }
   row.append(action);
   return row;
 }
@@ -165,7 +237,10 @@ export function mountModelCatalog(find, request, change, reveal, view = {}) {
   if (importer.elements.repo) mountHubExamples(importer, find("hub-presets"));
   const trials = view.context && mountRecognizerTrials(find, request, view.context);
 
-  /** Keep opened tasks when the selection changes. */
+  /**
+   * Preserve open tasks and offer local trials only when no global TTS override is active.
+   * @param report The settings inventory and selections returned by the same revision.
+   */
   function render(report) {
     const open = new Set();
     for (const node of list.querySelectorAll("details[open]")) open.add(node.dataset.group);
@@ -180,6 +255,8 @@ export function mountModelCatalog(find, request, change, reveal, view = {}) {
       group.open = Boolean(criteria.task) || open.has(key);
       group.append(label("summary", uiText(title) + " · " + items.length));
       if (key === "tts") {
+        const override = report.selections?.["synthesis.tts"] || items.some(item => item.capability === "synthesis.tts" && item.selected);
+        const trialLanguage = override ? null : find("language").value || "ru";
         const families = [
           ["MLX Audio", items.filter(item => item.engineFamily === "mlx-audio")],
           [uiText("Другие провайдеры"), items.filter(item => item.engineFamily !== "mlx-audio" && item.capability === "synthesis.tts")],
@@ -188,7 +265,7 @@ export function mountModelCatalog(find, request, change, reveal, view = {}) {
         for (const [family, members] of families) {
           if (!members.length) continue;
           group.append(label("h4", family));
-          for (const item of members) group.append(providerRow(item, report.revision, change, reveal, view));
+          for (const item of members) group.append(providerRow(item, report.revision, change, reveal, view, trialLanguage));
         }
       } else {
         for (const item of items) group.append(providerRow(item, report.revision, change, reveal));

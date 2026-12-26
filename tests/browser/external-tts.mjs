@@ -41,6 +41,7 @@ try {
           const {externalTts, text} = route.request().postDataJSON();
           jobs.push({externalTts, text, spokenText: "эй пи ай", id: "00000000000000000000000000000001", kind: "synthesis",
             comparison_id: "archived", seed: null, model: "external", status: "done", seconds: 1.1});
+          return route.fulfill({json: {ids: [jobs.at(-1).id]}});
         }
         if (key === "state") return route.fulfill({json: {...fixtures.state, engines, jobs}});
         return route.fulfill({json: fixtures[key] ?? {}});
@@ -106,6 +107,9 @@ try {
     assert.equal(payload.profile, 0);
     assert.deepEqual(payload.prosody, {tone: "question", pauses: true, sequence: false, stress: false});
     assert.deepEqual(payload.externalTts, {model: "model-1", voice: "voice-1", speed: 1.15, instructions: "спокойно"});
+    await page.waitForSelector("#trial-panel .trial-take");
+    assert.equal(new URL(page.url()).hash, "#compare-title");
+    await page.click('[data-workspace-link="results"]');
     await page.click("#jobs .take-details-toggle");
     const details = await page.innerText("#jobs .take-details-body");
     assert(details.includes(locale === "ru" ? "Темп ×1,15" : "Speed ×1.15"));
@@ -119,7 +123,12 @@ try {
     await page.waitForSelector("#engines .engine");
     assert(await page.isHidden("#external-tts-source"));
     assert(await page.isHidden("#external-tts-options"));
-    assert(await page.isVisible("#synthesis-local-profile"));
+    // This fixture has no local recordings. The merged flow offers a first
+    // recording instead of a disabled profile selector after the API is removed.
+    assert.equal(await page.inputValue("#external-tts-mode"), "local");
+    assert(await page.isVisible("#synthesis-record-link"));
+    assert(await page.isVisible("#synthesis-local-models"));
+    assert(await page.isHidden("#synthesis-local-profile"));
     assert((await page.innerText("#jobs")).includes("voice-1"));
     assert(!calls.includes("external-tts-catalog"));
     await page.click("#pronunciation-options > summary");

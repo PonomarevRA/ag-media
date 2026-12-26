@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from functools import cache
-import os
 import platform
 import subprocess
 import sys
@@ -10,8 +9,7 @@ from threading import Lock, Thread
 
 from voice_paths import MODELS_DIR, dependency_path
 from voice_studio.app.first_run import missing_tools, prepare_tools
-from voice_studio.core.optional_runtime import runtime_environment, runtime_ready, sherpa_ready
-from voice_studio.core.worker_process import worker_command
+from voice_studio.core.optional_runtime import runtime_ready, sherpa_ready
 from voice_studio.core.workspace_lock import workspace_lock
 from voice_studio.provision.assets import (DEPTH_ANYTHING, DUB_BACKGROUND, GIGAAM, LIGHT_ASD,
                                            MEDIAPIPE, SOUNDS, SPEAKERS, VISION, install_assets)
@@ -113,16 +111,36 @@ def install_group(key, group, progress):
         progress("runtime")
         install_runtime(group.runtime)
     if group.voice:
-        progress("weights")
-        env = runtime_environment("mlx")
-        env.update(HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HF_HUB_DISABLE_TELEMETRY="1")
-        env.pop("HF_TOKEN", None)
-        subprocess.run(worker_command(sys.executable, "voice_studio.synthesis.setup_commercial_voices", key),
-                       env=env, check=True, timeout=3600 if key == "omnivoice" else 1800)
+        from .voice_weights import install_voice
+
+        install_voice(key, progress)
         if key == "qwen":
             install_initial_background(progress)
     else:
-        install_assets(group.assets, lambda name, received, total: progress("weights", received, total, name))
+        install_group_assets(group.assets, progress)
+
+
+def install_group_assets(assets, progress):
+    """Count a fixed Hub pack cumulatively, keeping archive transfers on their own scale."""
+    offsets = {}
+    total = 0
+    for asset in assets:
+        if asset.resumable:
+            offsets[asset.name] = total
+            total += asset.size
+
+    def report(name, received, size):
+        """Separate transfers that can safely pause from non-resumable dependencies."""
+        if name in offsets:
+            progress("transfer", offsets[name] + received, total, name)
+        else:
+            progress("weights", received, size, name)
+
+    install_assets(assets, report, before_publish=lambda: progress("publishing"))
+
+
+class _Cancelled(RuntimeError):
+    """Stop before publication while preserving verified files and resumable prefixes."""
 
 
 class ModelInstalls:
@@ -131,6 +149,7 @@ class ModelInstalls:
     def __init__(self):
         self._state = {}
         self._active = None
+        self._cancel = False
         self._lock = Lock()
 
     def inventory(self):
@@ -155,17 +174,30 @@ class ModelInstalls:
                 return
             if self._active:
                 raise ValueError("Дождитесь завершения текущей установки.")
+            self._cancel = False
             self._active = key
             self._state[key] = {"stage": "runtime"}
         Thread(target=self._run, args=(key, group), name=f"model-install-{key}", daemon=True).start()
 
+    def cancel(self, key):
+        """Pause a matching resumable transfer only while it is safe to interrupt."""
+        with self._lock:
+            if not isinstance(key, str) or key != self._active or self._state[key]["stage"] != "transfer":
+                raise ValueError("Загрузка уже завершена.")
+            self._cancel = True
+            self._state[key]["stage"] = "cancelling"
+
     def _run(self, key, group):
         """Publish stage updates and release the slot after either result."""
         def progress(stage, received=None, total=None, artifact=None):
+            """Observe cancellation under the lock protecting the publication boundary."""
             with self._lock:
+                if self._cancel:
+                    raise _Cancelled()
                 self._state[key] = {"stage": stage, "received": received, "total": total, "artifact": artifact}
 
         error = None
+        paused = False
         try:
             guard = dependency_path("model-install")
             guard.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -173,6 +205,9 @@ class ModelInstalls:
                 install_group(key, group, progress)
             if not group_ready(key, group):
                 raise ValueError("Проверка готовности модели после установки не прошла.")
+        except _Cancelled:
+            paused = True
+            error = "Загрузка приостановлена. Скачанные данные сохранены."
         except BlockingIOError:
             error = "Установка уже выполняется в другом окне студии."
         except (subprocess.SubprocessError, OSError, ValueError) as exc:
@@ -183,5 +218,5 @@ class ModelInstalls:
             error = "Установка прервалась. Повторите попытку."
         finally:
             with self._lock:
-                self._state[key] = {"error": error} if error else {}
+                self._state[key] = {"error": error, "paused": paused} if error else {}
                 self._active = None

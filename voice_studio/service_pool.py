@@ -14,13 +14,18 @@ _lock = Lock()
 
 
 def _requested(kind, env):
-    """Require explicit opt-in and the local Unix socket transport."""
-    return (os.name == "posix" and env.get("AG_MEDIA_PILOT") == "1"
-            and env.get(_FLAGS[kind]) == "1")
+    """Prepare shared endpoints for explicit or locally qualified services only."""
+    if os.name != "posix" or env.get("AG_MEDIA_PILOT") != "1":
+        return False
+    if _FLAGS[kind] in env or kind == "asd":
+        return env.get(_FLAGS[kind]) == "1"
+    from voice_studio import hardware_profile
+    profile = hardware_profile.read()
+    return bool(profile and getattr(profile, kind))
 
 
 def enabled(kind):
-    """Keep the normal Studio pipeline when the operator has not enabled a lane."""
+    """Check endpoint eligibility. Automatic clients also recheck load before inference."""
     return _requested(kind, os.environ)
 
 
@@ -49,6 +54,8 @@ def directory(kind, profile_string):
     """Use separate queues for incompatible weights, options and application instances."""
     if kind not in _FLAGS or not isinstance(profile_string, str) or not profile_string:
         raise ValueError("Expected a service and a nonempty execution profile")
+    if kind in ("ocr", "whisper") and os.getenv("AG_MEDIA_OBSERVED_QUEUE") == "1":
+        profile_string = "observed-v1/" + profile_string
     digest = sha256(profile_string.encode()).hexdigest()[:32]
     path = _root(os.environ) / f"{kind}-{digest}"
     if len(os.fsencode(path / "gpu.sock")) > 103:
@@ -81,20 +88,27 @@ def prepare(env):
         from voice_studio.inference_pilot import event
         event("service_pool_unavailable", reason=type(error).__name__)
         for name in _FLAGS.values():
-            if name in env:
-                env[name] = "0"
+            env[name] = "0"
     return env
 
 
 def configure():
     """Bind the endpoint before concurrent uploads or worker creation."""
+    # The graph service can run without enabling any experimental model lane.
+    from voice_studio import inference_queue
+    if os.name == "posix" and (inference_queue.enabled() or
+                              os.getenv("AG_MEDIA_GRAPH_BACKEND", "auto") in ("auto", "resident")):
+        from voice_studio.graph_resident import sdk_root
+        root = sdk_root()
+        if root is not None and str(root) not in sys.path:
+            sys.path.insert(0, str(root))
+    inference_queue.configure()
     if not any(enabled(kind) for kind in _FLAGS):
         return
     env = prepare(dict(os.environ))
     if not any(_requested(kind, env) for kind in _FLAGS):
         for flag in _FLAGS.values():
-            if flag in os.environ:
-                os.environ[flag] = "0"
+            os.environ[flag] = "0"
         return
     os.environ[_ROOT] = env[_ROOT]
     sdk = _sdk(env)

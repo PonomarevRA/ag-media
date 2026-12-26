@@ -24,8 +24,8 @@ class Plan:
     gpu: bool
 
 
-def available_mib():
-    """Estimate reclaimable physical memory, falling back to host capacity if unknown."""
+def available_mib(*, strict=False):
+    """Return zero on missing telemetry for optional work, capacity for legacy callers."""
     try:
         if sys.platform == "darwin":
             raw = subprocess.check_output(["/usr/bin/vm_stat"], text=True, timeout=1)
@@ -37,7 +37,7 @@ def available_mib():
             return host_limits.memory()[1]
     except (OSError, ValueError, IndexError, TypeError, subprocess.SubprocessError):
         pass
-    return host_memory_mib()
+    return 0 if strict else host_memory_mib()
 
 
 @dataclass
@@ -149,9 +149,11 @@ class ModelManager:
         return allowed
 
     @contextmanager
-    def lease(self, name, mib, close):
-        """Yield permission to retain a model, otherwise let its caller run one-shot."""
-        allowed = self._admit(name, mib, close, self.plan().resident_mib)
+    def lease(self, name, mib, close, *, until_exit=False):
+        """Account for a managed model. An owner with its own idle timer releases on exit."""
+        from voice_studio.hardware_schedule import detached_reserve
+        limit = max(0, self.plan().resident_mib - detached_reserve())
+        allowed = self._admit(name, mib, close, limit)
         try:
             yield allowed
         finally:
@@ -159,7 +161,9 @@ class ModelManager:
                 with self.lock:
                     entry = self.entries[name]
                     entry.users -= 1
-                    if not entry.users:
+                    if not entry.users and until_exit:
+                        del self.entries[name]
+                    elif not entry.users:
                         entry.idle_since = monotonic()
                         timer = Timer(policy.idle_seconds(), self._expire, (name, entry, entry.idle_since))
                         entry.timer = timer

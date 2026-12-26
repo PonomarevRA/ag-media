@@ -57,7 +57,7 @@ function wav() {
 async function fixture(page, jobs, writes) {
   const state = {engines: {}, profiles: [], jobs, recordings: [{id: jobs[0].comparison_id, text: jobs[0].text, seconds: 1}],
     checkpoints: [], heldOut: [], examples: [], trainers: [], testText: "Тест."};
-  const responses = {state, "transcript-materials": {items: [], nextOffset: null},
+  const responses = {state, "listening-history": {items: []}, "transcript-materials": {items: [], nextOffset: null},
     mods: {mods: []}, "mods/pipeline": {nodes: [], dependencies: {}, revision: "test"}};
   await page.route("**/*", async route => {
     const request = route.request();
@@ -95,7 +95,7 @@ test("blind selection, playback, reveal, undo and non-winning vote in Chromium",
     assert.deepEqual(await tracks.allTextContents(), ["Исходник", "A", "B", "C"]);
     assert.doesNotMatch(await dialog.ariaSnapshot(), /private-/);
     assert(await dialog.evaluate(item => item.scrollWidth <= item.clientWidth + 1));
-    await dialog.locator('input[type="checkbox"]').check();
+    await dialog.locator('input[type="checkbox"]:not(.listen-match)').check();
     await tracks.nth(2).click();
     await page.waitForFunction(() => {
       const audio = document.querySelector("#take-audition audio");
@@ -139,5 +139,5 @@ test("blind selection, playback, reveal, undo and non-winning vote in Chromium",
     await dialog.waitFor({state: "detached"});
     assert.match(await page.innerText("#takes-feedback"), /Сравнение закрыто/);
     assert.deepEqual(errors, []);
-    assert.deepEqual(writes, []);
+    assert.deepEqual(writes, ["/api/listening-history", "/api/listening-history"]);
   });

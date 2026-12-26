@@ -1331,7 +1331,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   return {
     /** Draw the pin only beside its measured time, leaving the exported overlays untouched. */
     setInspection(target) { inspected = target; paint(); },
-    exportBody(source) {
+    exportBody(source, toneMap = false) {
       if (!video.videoWidth || !Number.isFinite(video.duration)) {
         throw new Error(uiText("Дождись загрузки предпросмотра."));
       }
@@ -1341,6 +1341,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
       const plan = previewExportPlan(ctx, evidence, phrases, sceneFrames, sceneCuts ?? (cuts.length ? cuts : inferredCuts),
                                      Math.round(width), Math.round(height), duration, textFrames, panelFrames, objectClips,
                                      toggle.checked ? graphicRows.concat(changeToggle?.checked ? changeRows : []) : []);
+      if (toneMap === true) plan.toneMap = true;
       return packMedia(source, plan);
     },
     /** Use the monitor renderer on a frozen source frame and return its nearby UI geometry. */

@@ -116,6 +116,16 @@ def checked_source(record):
     return source_verification(record)[0]
 
 
+def describe_track(row):
+    """Expose optional container hints while keeping stable track IDs for selection."""
+    data = json.loads(row["data"])
+    track = {"id": row["id"], "kind": row["kind"], "streamIndex": data.get("index")}
+    for key in ("trackName", "language", "hdrTransfer"):
+        if data.get(key):
+            track[key] = data[key]
+    return track
+
+
 def describe_source(record, tracks):
     """Expose the stored original and its graph tracks without returning filesystem IDs."""
     path = Path(record["path"])
@@ -131,10 +141,7 @@ def describe_source(record, tracks):
         except ValueError:
             status = "signature-changed"
     return {"kind": "local-file", "path": str(path), "sha256": record["sha256"],
-            "status": status, "verification": verification, "tracks": [
-                {"id": row["id"], "kind": row["kind"], "streamIndex": json.loads(row["data"]).get("index")}
-                for row in tracks
-            ]}
+            "status": status, "verification": verification, "tracks": [describe_track(row) for row in tracks]}
 
 
 def face_chunks(samples):
@@ -201,6 +208,14 @@ def brief(row):
         if "score" in facts:
             result["score"] = facts["score"]
     return result
+
+
+def search_phrase(query):
+    """Quote a literal contiguous phrase for both search and timed observations."""
+    words = re.findall(r"[^\W_]+", query[:300], flags=re.UNICODE)
+    if not words:
+        raise ValueError("Введи слово или фразу для поиска.")
+    return '"' + " ".join(words) + '"'
 
 
 def node_kind_filter(kind):
@@ -335,10 +350,7 @@ class MediaGraphStore:
     def search(self, identity, query, kind=None, limit=25, after=0):
         """Find a literal word or contiguous phrase in labels, with no raw FTS syntax."""
         page_limit(limit, after)
-        words = re.findall(r"[^\W_]+", query[:300], flags=re.UNICODE)
-        if not words:
-            raise ValueError("Введи слово или фразу для поиска.")
-        phrase = '"' + " ".join(words) + '"'
+        phrase = search_phrase(query)
         with self.database(identity) as db:
             predicate, arguments = node_kind_filter(kind)
             rows = db.execute(f"""

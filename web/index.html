@@ -15,6 +15,8 @@
   <link rel="stylesheet" href="/image-analysis.css">
   <link rel="stylesheet" href="/vendor/header-language-switcher.css">
   <link rel="stylesheet" href="/dub-chat.css">
+  <link rel="stylesheet" href="/trial-workspace.css">
+  <link rel="stylesheet" href="/listening.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -905,6 +907,7 @@
     <section class="panel compare" data-ag-width="fill" aria-labelledby="compare-title">
       <div class="voice-workspace-heading">
         <h2 id="compare-title" class="studio-panel-title" tabindex="-1">Синтез дублей</h2>
+        <a class="voice-action-link" href="/#jobs-title" data-studio-link>Все дубли</a>
         <a id="synthesis-catalog" class="voice-action-link" href="/settings#catalog-title" data-studio-link>Каталог моделей</a>
       </div>
       <div class="synthesis-grid" data-ag-width="fill">
@@ -917,6 +920,12 @@
             </select>
             <span class="muted" id="synthesis-mode-info"></span>
           </label>
+          <div class="voice-field" id="synthesis-start" data-ag-width="fill" hidden>
+            <strong>Добавь образец голоса</strong>
+            <p class="muted">Запиши голос или загрузи аудио. После сохранения вернись к этому тексту.</p>
+            <a id="synthesis-record-link" class="voice-action-link" href="/#record-title" data-studio-link>Записать или загрузить аудио</a>
+            <a id="synthesis-profile-link" class="voice-action-link" href="/#samples-title" data-studio-link hidden>Выбрать из записей</a>
+          </div>
           <div class="voice-field" id="synthesis-local-profile" data-ag-width="content" data-ag-width-min-em="7">
             <label for="synthesis-voice-profile">Голос для синтеза</label>
             <select id="synthesis-voice-profile" aria-describedby="synthesis-voice-summary" disabled></select>
@@ -926,9 +935,10 @@
           </div>
           <div id="synthesis-local-models" data-ag-width="fill">
             <div class="voice-workspace-heading">
-              <h3 id="synthesis-model-title">Модель синтеза</h3>
-              <label class="inline-check"><input id="synthesis-compare" type="checkbox" autocomplete="off"> Сравнить модели</label>
+              <h3 id="synthesis-model-title">Модели</h3>
+              <label class="inline-check trial-compare"><input id="synthesis-compare" type="checkbox" autocomplete="off"> Сравнить модели</label>
             </div>
+            <div id="trial-model-summary" class="muted" role="status"></div>
             <div id="engines" class="engines" role="group" aria-labelledby="synthesis-model-title" data-ag-width="fill"></div>
             <div id="synthesis-downloads" class="synthesis-downloads" hidden></div>
             <a id="synthesis-install" class="voice-action-link" href="/settings#model-install-title" data-studio-link hidden>Открыть установку моделей</a>
@@ -982,12 +992,17 @@
             <textarea id="test-text" rows="5" maxlength="500" aria-describedby="synthesis-count"></textarea>
           </div>
           <div class="synthesis-actions" data-ag-width="fill">
-            <button id="synthesize" class="primary" aria-describedby="synthesis-hint" disabled>Сгенерировать дубли</button>
             <button id="synthesis-preview" type="button" aria-describedby="synthesis-probe-text synthesis-hint" disabled>Озвучить начало</button>
-            <a id="synthesis-profile-link" class="voice-action-link" href="/#samples-title" data-studio-link hidden>К профилю</a>
+            <button id="synthesize" class="primary" aria-describedby="synthesis-hint" disabled>Озвучить весь текст</button>
           </div>
           <p id="synthesis-hint" class="muted" role="status"></p>
           <p id="synthesis-probe-text" class="muted" hidden></p>
+          <p id="trial-feedback" class="muted" role="status"></p>
+          <details id="listen-history" data-ag-width="fill" hidden>
+            <summary>История сравнений</summary>
+            <div></div>
+          </details>
+          <section id="trial-panel" tabindex="-1" aria-label="Результаты запуска" data-ag-width="fill" hidden></section>
           <details id="voice-model-options" class="voice-options">
             <summary>Исходная запись и повторы</summary>
             <div class="comparison-choices" data-ag-width="fill">
@@ -1037,6 +1052,13 @@
             <p id="prosody-notes" class="muted" role="status"></p>
           </details>
         </div>
+      </div>
+      <div id="trial-processing" data-ag-width="fill" hidden>
+        <div class="trial-head">
+          <h3 tabindex="-1" id="trial-editor-title">Обработка копии</h3>
+          <button id="trial-back" type="button">К результатам</button>
+        </div>
+        <p class="muted">Оригинал сохранён в дублях. Скачай копию до смены дорожки, нового запуска или закрытия страницы.</p>
       </div>
       <a id="stress-jump" class="voice-action-link" href="/#stress-title" data-studio-link hidden>Ударение «у лапши́»</a>
     </section>
@@ -1131,7 +1153,7 @@
           </div>
           <section class="deck-playlist" data-ag-width="fill" aria-labelledby="playlist-title" hidden>
             <h4 id="playlist-title" class="deck-faceplate">Дорожки A/B</h4>
-            <div class="deck-timeline-axis" aria-hidden="true"><div id="track-ruler"></div></div>
+            <div class="deck-timeline-axis" data-ag-width="fill" aria-hidden="true"><div id="track-ruler"></div></div>
             <ul id="track-list" class="studio-list" role="list" aria-labelledby="playlist-title"></ul>
             <label class="inline-check deck-spectrum-switch"><input id="track-spectrum" type="checkbox" checked> Частотный спектр</label>
             <p class="deck-scale">Уровень в дБFS · начало полосы в Гц</p>
@@ -1177,7 +1199,7 @@
               <span id="eq-status" class="muted" role="status"></span>
             </div>
             <div id="eq-result" class="actions" hidden>
-              <a id="eq-download" class="download" download="voice-processed.wav">Скачать WAV</a>
+              <a id="eq-download" class="download" download="voice-processed.wav">Скачать копию WAV</a>
               <button id="eq-remove" type="button">Убрать копию</button>
             </div>
           </div>

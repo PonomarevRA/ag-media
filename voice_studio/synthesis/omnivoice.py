@@ -93,8 +93,49 @@ def reference(job):
     return path, refs[0]["text"].strip()
 
 
-def render(job):
-    """Encode the reference once and reuse it across the whole requested take."""
+def _prepare_model(engine, resident):
+    """Restore the same-seed MLX state or load a fresh model under the child memory plan."""
+    import mlx.core as mx
+    from mlx_audio.tts.utils import load_model
+    from voice_paths import model_path
+    from voice_studio.core.weight_plan import worker_plan
+
+    if engine is not None:
+        model, state = engine
+        # MLX 0.32 exposes a read-only sequence of mutable arrays.
+        for current, saved in zip(mx.random.state, state, strict=True):
+            current[:] = saved
+        return model, engine, None
+
+    directory = model_path("commercial", "omnivoice", "config.json").parent
+    weights = directory / "model.safetensors"
+    plan = worker_plan("omnivoice", weights)
+    if plan.mode == "staged":
+        # The encoder is discarded after the prompt. This model can only render one take.
+        mx.set_cache_limit(16 * 1024 ** 2)
+        return load_model(directory, lazy=True), None, (weights, plan)
+
+    model = load_model(directory)
+    if resident:
+        # Save the point just after model initialization, before reading the prompt.
+        engine = model, tuple(mx.random.state)
+    return model, engine, None
+
+
+def _clear_prompt_caches(model, estimator):
+    """Decline reuse if this tokenizer or estimator lacks a known cache reset."""
+    backend = getattr(model.text_tokenizer, "backend_tokenizer", None)
+    clear_words = getattr(getattr(backend, "model", None), "_clear_cache", None)
+    clear_characters = getattr(getattr(estimator, "_get_char_weight", None), "cache_clear", None)
+    if clear_words is None or clear_characters is None:
+        return False
+    clear_words()
+    clear_characters()
+    return True
+
+
+def render(job, *, resident=False, engine=None):
+    """Encode fresh prompt tokens and optionally return the full model for same-seed reuse."""
     path, transcript = reference(job)
     parts = list(phrases(job["text"]))
     steps = STEPS[job.get("omniQuality", "quality")]
@@ -103,32 +144,21 @@ def render(job):
     import soundfile as sf
     from mlx_audio.tts.models.omnivoice.duration import RuleDurationEstimator
     from mlx_audio.tts.models.omnivoice.utils import create_voice_clone_prompt
-    from mlx_audio.tts.utils import load_model
-    from voice_paths import model_path
-    from voice_studio.core.weight_plan import worker_plan
 
     samples, rate = sf.read(path, dtype="float32", always_2d=True)
     if len(samples) < rate * 0.35 or not np.isfinite(samples).all() or np.max(np.abs(samples)) < 1e-4:
         raise ValueError("Для OmniVoice нужен слышимый образец речи.")
     mx.random.seed(job["seed"])
 
-    directory = model_path("commercial", "omnivoice", "config.json").parent
-    weights = directory / "model.safetensors"
-    plan = worker_plan("omnivoice", weights)
-    if plan.mode == "staged":
-        # This renderer owns a short-lived process. Avoid a second copy in the allocator cache.
-        mx.set_cache_limit(16 * 1024 ** 2)
-        model = load_model(directory, lazy=True)
-    else:
-        model = load_model(directory)
+    model, engine, staged = _prepare_model(engine, resident)
     if model.audio_tokenizer is None or model.text_tokenizer is None:
         raise ValueError("Не удалось загрузить токенизаторы OmniVoice.")
     tokens = create_voice_clone_prompt(str(path), tokenizer=model.audio_tokenizer, ref_text=transcript)
     if tokens.shape[0] == 0:
         raise ValueError("Не удалось извлечь голос из образца.")
-    if plan.mode == "staged":
+    if staged:
         from voice_studio.synthesis.omni_windows import after_prompt
-        after_prompt(model, tokens, weights, plan)
+        after_prompt(model, tokens, *staged)
     estimator = RuleDurationEstimator()
     russian_dub = job.get("omniRussianDub", False) and job["language"] == "ru"
     prompt = job["references"][0]
@@ -154,3 +184,5 @@ def render(job):
         raise ValueError("OmniVoice вернула тишину.")
     wave /= max(1.0, peak / 0.98)
     sf.write(job["output"], wave, model.sample_rate, subtype="PCM_16")
+    if engine is not None and _clear_prompt_caches(model, estimator):
+        return engine

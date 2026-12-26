@@ -663,6 +663,14 @@
           "text": "Проверка и обработка звука"
         },
         {
+          "type": "list",
+          "items": [
+            "В разделе «Синтез» запустите две или больше моделей. Нажмите на волну или переместите курсор стрелками. Кнопки A и B воспроизводят другой дубль с той же секунды. При разном темпе слова могут расходиться. Если дубль короче, выберите более раннюю позицию или «С начала».",
+            "«Выровнять громкость» приглушает более громкую речь до уровня тихой по активному RMS. Ручная регулировка отменяет выравнивание. Для тишины, неподдерживаемого формата и длинных записей анализ может быть недоступен. WAV и экспорт остаются без изменений.",
+            "Нажмите «В историю» или выберите модель. В слепом сравнении дублей выбор сохраняется при показе версий. «История сравнений» в разделе «Синтез» хранит до 30 наборов на язык в рабочем пространстве. Повторное сохранение обновляет позицию и режим громкости. Открытие сохраняет черновик и оставляет плеер на паузе. Удаление записи из истории оставляет дубли в библиотеке."
+          ]
+        },
+        {
           "type": "image",
           "asset": "audio.svg",
           "alt": "Две условные звуковые дорожки, фон и паузы с общей шкалой.",
@@ -756,6 +764,14 @@
         {
           "type": "h2",
           "text": "Audio processing and comparison"
+        },
+        {
+          "type": "list",
+          "items": [
+            "In Synthesis, run two or more models. Click a waveform or move the slider with arrow keys. A and B start playback at the same time in seconds. Speech rates may differ. If a shorter take has ended, choose an earlier point or Restart.",
+            "Match volume attenuates louder speech to match the quietest active RMS level. Manual volume changes disable matching. Analysis can be unavailable for silent, long or unsupported recordings. Original WAV files and downloads stay unchanged.",
+            "Use Save or choose a model. Blind votes are saved when you reveal the takes. Comparison history in Synthesis stores up to 30 groups per workspace language. Saving again updates playback time and matching. Reopening preserves the current draft and leaves playback paused. Removing a history entry keeps all audio in the library."
+          ]
         },
         {
           "type": "image",
@@ -1467,6 +1483,22 @@
     "studio-model-catalog.js": {
       "ru": "Управляет выбором моделей и состоянием каталога студии.",
       "en": "Manages model selection and Studio catalog state."
+    },
+    "listening.js": {
+      "ru": "Синхронизирует переключение дублей по времени, рисует волны и регулирует громкость плеера.",
+      "en": "Switches takes at a shared playback time, draws waveforms and adjusts monitoring levels."
+    },
+    "listening-history.js": {
+      "ru": "Сохраняет и восстанавливает сравнения в рабочем пространстве без копирования звука.",
+      "en": "Saves and restores workspace comparisons without duplicating audio."
+    },
+    "trial-player.js": {
+      "ru": "Воспроизводит пробы одного запуска и перемешивает их для слепого сравнения.",
+      "en": "Plays takes from one run and shuffles them for blind comparison."
+    },
+    "trial-workspace.js": {
+      "ru": "Связывает выбор модели и текущие пробы с обработкой копии звука на экране синтеза.",
+      "en": "Connects model selection and current takes to non-destructive audio processing in synthesis."
     },
     "synthesis-setup.js": {
       "ru": "Согласует настройки синтеза с доступными локальными голосами.",

@@ -17,6 +17,7 @@ from time import monotonic
 
 from voice_paths import model_path, temporary_directory
 from voice_studio.synthesis.engines import bounded_timeout, normalize
+from voice_studio.speech import whisper_staged
 from voice_studio.speech.whisper_assets import whisper_base_model, whisper_cli
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES
 from voice_studio.audio.pauses import annotate, quiet_spans
@@ -79,9 +80,10 @@ def detect_whisper_language(wav, output, model=None, threads=4, *, require_confi
     if not ready(model) or not acquire_for_analysis(LOCK, 15):
         return None
     prefix = output.with_name(output.name + "-language")
-    command = [str(current_cli()), "-m", str(model), "-f", str(wav), "-l", "auto", "-dl",
-               "-d", "30000", "-ng", "-t", str(threads), "-oj", "-of", str(prefix)]
     try:
+        binary = whisper_staged.binary(model) if whisper_staged.requested() else current_cli()
+        command = [str(binary), "-m", str(model), "-f", str(wav), "-l", "auto", "-dl",
+                   "-d", "30000", "-ng", "-t", str(threads), "-oj", "-of", str(prefix)]
         run = run_analysis_process(command, check=True, timeout=30, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.PIPE if require_confidence else subprocess.DEVNULL)
         result = read_whisper_output(prefix).get("result")
@@ -377,15 +379,18 @@ def _try_cpu_candidate(binary, backend, command, job, model, language, deadline)
         return _whisper_attempt(command, job, deadline)
 
 
-def _resident_whisper(jobs, language, options, model, threads, timeout, wait, on_window, device, deadline):
-    """Admit concurrent known-language uploads only when the standard backend is CPU."""
+def _resident_whisper(jobs, language, options, model, threads, timeout, wait, on_window, device, deadline,
+                      *, scheduled=False):
+    """Keep the admission decision for scheduled clips and tune legacy requests as before."""
     from voice_studio.speech.whisper_client import attempt, eligible
     if not eligible(jobs, language, options, model, threads, timeout, on_window):
         return None
     if (_known_candidate(language, model, options, threads)
             or _metal_candidate(jobs, language, options, model, threads, on_window)):
         return None
-    tuned = _hindi_threads(jobs, language, options, model, threads, on_window, timeout) or threads
+    tuned = threads
+    if not scheduled:
+        tuned = _hindi_threads(jobs, language, options, model, threads, on_window, timeout) or threads
     if device == "cpu":
         return attempt(jobs[0], model, language, options, tuned, device, deadline, wait)
     if device != "metal" or not MANAGER.plan().gpu or not MANAGER.gpu_slot.acquire(blocking=False):
@@ -396,26 +401,76 @@ def _resident_whisper(jobs, language, options, model, threads, timeout, wait, on
         MANAGER.gpu_slot.release()
 
 
+def _staged_whisper(jobs, language, options, model, threads, timeout, wait, on_window):
+    """Serialize a validated CPU run. An eager retry would defeat the requested memory policy."""
+    if len(jobs) != 1 or on_window is not None or timeout is None:
+        raise whisper_staged.unavailable("Поддерживается один файл с заданным временем ожидания.")
+    if options not in ([], ["-nt"], ["-sow", "-ml", "1"]):
+        raise whisper_staged.unavailable("Поддерживается только распознавание речи без перевода.")
+    if not acquire_for_analysis(LOCK, wait):
+        raise ValueError("Whisper уже обрабатывает запись. Попробуй ещё раз.")
+    try:
+        deadline = monotonic() + timeout
+        check_cancelled()
+        binary = whisper_staged.binary(model)
+        command = [str(binary), "-m", str(model), "-l", language, "-oj", *options, "-ng", "-t", str(threads)]
+        expected = None if language == "auto" else language
+        try:
+            result = _whisper_attempt(command, jobs[0], deadline, require_language=True, expected_language=expected)
+        except (BrokenPipeError, ConnectionResetError):
+            raise
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            check_cancelled()
+            raise whisper_staged.unavailable("Не удалось получить корректный ответ за отведённое время.") from error
+        inference_pilot.event("whisper_selected", backend="cpu-staged", model=model.name)
+        return result
+    finally:
+        LOCK.release()
+
+
+def _hardware_route(jobs, language, options, model, threads, timeout, on_window):
+    """Return a binding schedule only for the calibrated offline CPU contract."""
+    if "AG_MEDIA_WHISPER_BATCH" in os.environ:
+        return None
+    if (timeout != 600 or language != "hi" or model != MODEL or threads != 4
+            or options != ["-sow", "-ml", "1"] or len(jobs) != 1 or on_window is not None):
+        return None
+    if (os.getenv("AG_MEDIA_WHISPER_DEVICE", "cpu") != "cpu" or os.getenv("VOICE_WHISPER_MODEL")
+            or os.getenv("VOICE_WHISPER_CLI") or os.getenv("VOICE_RESOURCE_PROFILE")
+            or os.getenv("AG_WHISPER_KNOWN") == "1" or os.getenv("VOICE_ASR_PARALLEL") == "0"):
+        return None
+    from voice_studio.hardware_schedule import current
+    return current("whisper")
+
+
 @model_provider('speech.asr', whisper_mod)
 def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_window=None):
-    """Use the bounded resident service for compatible inputs, otherwise serialize CLI calls."""
+    """Give explicit staged loading priority over resident, Metal and ordinary CLI routes."""
     model = MODEL if model is None else model
+    if whisper_staged.requested():
+        return _staged_whisper(jobs, language, options, model, threads, timeout, wait, on_window)
     if not ready(model):
         raise ValueError("Локальная модель Whisper недоступна.")
     shadow = None
     deadline = None
-    if os.getenv("AG_MEDIA_WHISPER_BATCH") == "1" and timeout == 600:
+    schedule = _hardware_route(jobs, language, options, model, threads, timeout, on_window)
+    batch = os.getenv("AG_MEDIA_WHISPER_BATCH") == "1"
+    if schedule is not None:
+        # Four can be a measured width as well as the legacy default. Keep its origin on retry.
+        batch, threads = schedule.whisper, schedule.threads
+    if batch and timeout == 600:
         deadline = monotonic() + timeout
         try:
             device = os.getenv("AG_MEDIA_WHISPER_DEVICE", "cpu")
             shadow = _resident_whisper(jobs, language, options, model, threads, timeout, wait,
-                                       on_window, device, deadline)
+                                       on_window, device, deadline, scheduled=schedule is not None)
         except subprocess.TimeoutExpired as error:
             raise ValueError("Whisper не смог расшифровать запись.") from error
         if shadow is not None and device == "cpu":
             inference_pilot.event("whisper_selected", backend="cpu-resident", model=model.name)
             return [shadow]
-    results = _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_window, deadline)
+    results = _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_window, deadline,
+                             scheduled=schedule is not None)
     if shadow is not None:
         # Metal changes some timestamps and words. Keep this an observation-only lane.
         equal = all(shadow.get(k) == results[0].get(k) for k in ("result", "transcription"))
@@ -430,8 +485,8 @@ def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_wi
     return results
 
 
-def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_window, deadline):
-    """Preserve the CLI's serialized retry and window semantics within the original deadline."""
+def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_window, deadline, *, scheduled=False):
+    """Preserve the original deadline and any scheduled CPU width on direct and fallback CLI calls."""
     if deadline is not None:
         remaining = max(0, deadline - monotonic())
         wait = min(wait, remaining) if wait is not None else remaining
@@ -456,9 +511,10 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
                 backend = "cpu-known-sampler"
             if candidate is not None:
                 return _try_cpu_candidate(candidate, backend, command, jobs[0], model, language, started + timeout)
-        tuned = _hindi_threads(jobs, language, options, model, threads, on_window, budget)
-        if tuned is not None:
-            return _hindi_attempt(args, tuned, command, jobs[0], started + timeout)
+        if not scheduled:
+            tuned = _hindi_threads(jobs, language, options, model, threads, on_window, budget)
+            if tuned is not None:
+                return _hindi_attempt(args, tuned, command, jobs[0], started + timeout)
         binary = _metal_candidate(jobs, language, options, model, threads, on_window) if timeout is not None else None
         if binary is not None and MANAGER.plan().gpu and MANAGER.gpu_slot.acquire(blocking=False):
             try:

@@ -529,7 +529,7 @@ button.studio-icon.studio-quiet-action:hover:not(:disabled) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-:root[data-design-profile="retro"] :is(#synthesize, .media-import.primary) {
+:root[data-design-profile="retro"] :is(.synthesis-actions button.primary, .media-import.primary) {
   color: var(--instrument-ink);
   background: var(--instrument-screen);
   border: 1px solid #d2914d;
@@ -537,10 +537,10 @@ button.studio-icon.studio-quiet-action:hover:not(:disabled) {
   border-radius: 4px;
   box-shadow: inset 0 1px #fff9e5, 0 2px 0 #080604;
 }
-:root[data-design-profile="retro"] :is(#synthesize:not(:disabled), .media-import:has(input:not(:disabled))):hover {
+:root[data-design-profile="retro"] :is(.synthesis-actions button.primary:not(:disabled), .media-import:has(input:not(:disabled))):hover {
   background: var(--accent-hover);
 }
-:root[data-design-profile="retro"] #synthesize:active:not(:disabled) {
+:root[data-design-profile="retro"] .synthesis-actions button.primary:active:not(:disabled) {
   box-shadow: inset 0 2px 4px #65401e70;
 }
 :root[data-design-profile="retro"] #record {

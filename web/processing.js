@@ -3,7 +3,8 @@ import {apiText, uiText} from "./i18n.js";
 /** Bind deck tracks, EQ controls and a downloadable processed copy. */
 export class ProcessingPanel {
   /** Wire controls once and resolve track choices as audio becomes available. */
-  constructor(deck, getLanguage) {
+  constructor(deck, getLanguage, onBusyChange = () => {}) {
+    this.onBusyChange = onBusyChange;
     this.deck = deck;
     this.getLanguage = getLanguage;
     this.panel = document.querySelector("#processing");
@@ -21,6 +22,7 @@ export class ProcessingPanel {
     this.result = this.panel.querySelector("#eq-result");
     this.download = this.panel.querySelector("#eq-download");
     this.pending = false;
+    this.submitting = false;
     this.revision = 0;
     this.controls.forEach(control => {
       control.oninput = () => this.updateLevels();
@@ -39,6 +41,17 @@ export class ProcessingPanel {
     this.auto.onclick = () => this.render(true);
     this.panel.querySelector("#eq-remove").onclick = () => this.dropResult();
     this.updateLevels();
+  }
+
+  /** Select a decoded take explicitly, even if its reference was decoded last. */
+  focusSource(id, reference) {
+    if (!this.deck.rows.get(id)?.samples) throw new Error(uiText("Аудио недоступно"));
+    if (this.source.value !== id || (this.appliedReference && this.appliedReference !== reference)) {
+      this.dropResult();
+    }
+    this.sourceChoice = id;
+    this.referenceChoice = reference || "";
+    this.syncTracks();
   }
 
   /** Keep selections stable as tracks finish decoding or are removed. */
@@ -85,9 +98,15 @@ export class ProcessingPanel {
     drawEqResponse(this.curve, settings.slice(0, 3), settings[3]);
   }
 
+  /** Lock both EQ actions while a new run might replace the tracks, including during re-decoding. */
+  setSubmitting(submitting) {
+    this.submitting = submitting;
+    this.updateButtons();
+  }
+
   /** Keep actions available only when their input tracks are ready. */
   updateButtons() {
-    this.apply.disabled = this.pending || !this.source.value;
+    this.apply.disabled = this.pending || this.submitting || !this.source.value;
     this.auto.disabled = this.apply.disabled || !this.reference.value || this.reference.value === this.source.value;
     this.source.disabled = this.pending;
     this.reference.disabled = this.pending || this.reference.options.length < 2;
@@ -109,8 +128,10 @@ export class ProcessingPanel {
 
   /** Process the selected WAV locally and add the copy to A/B playback. */
   async render(auto) {
+    if (this.submitting || this.pending) return;
     this.dropResult();
     this.pending = true;
+    this.onBusyChange();
     this.updateButtons();
     const revision = this.revision, language = this.getLanguage();
     const id = this.source.value, reference = this.reference.value;
@@ -146,6 +167,7 @@ export class ProcessingPanel {
     } finally {
       this.pending = false;
       this.updateButtons();
+      this.onBusyChange();
     }
   }
 }

@@ -18,7 +18,7 @@ def frame_at(source, formats, time_ms, *, native=False):
     encoded = subprocess.check_output(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file,pipe",
          "-format_whitelist", formats, "-ss", f"{time_ms / 1000:.3f}", "-i", source,
-         "-map", "0:V:0" if native else "0:v:0", "-an", "-frames:v", "1",
+         "-map", "0:V:0", "-an", "-frames:v", "1",
          *encoding, "-f", "image2pipe", "pipe:1"],
         stderr=subprocess.DEVNULL, timeout=4,
     )

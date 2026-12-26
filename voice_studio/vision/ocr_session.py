@@ -68,12 +68,17 @@ class Sessions:
 
     def __init__(self, executor):
         """Use one warm child for sequential batches and a second only on overlap."""
+        from voice_studio.hardware_schedule import current
+        self.schedule = current("ocr") if "AG_MEDIA_OCR_BATCH" not in os.environ else None
         self.remote = None
-        if service_pool.enabled("ocr"):
+        if service_pool.enabled("ocr") and (self.schedule is None or self.schedule.ocr):
             from voice_studio.vision.ocr_batch import Remote
             self.remote = Remote()
         self.executor = executor
-        self.lanes = [Lane(), Lane()]
+        workers = 2
+        if self.schedule and "VOICE_SCENE_OCR_WORKERS" not in os.environ:
+            workers = self.schedule.workers
+        self.lanes = [Lane() for _ in range(workers)]
         self.ready = LifoQueue()
         for lane in self.lanes:
             self.ready.put(lane)

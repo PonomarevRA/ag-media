@@ -173,7 +173,7 @@ class Dispatcher:
 
 def serve(folder, workers):
     """Use the local, verified Swift helper. The socket accepts no executable paths."""
-    from ag_container.resident_batch import serve_batched
+    from voice_studio.inference_queue import serve as run_queue
     from voice_studio.vision.ocr_session import Lane
     binary = pilot.bundled_helper(Path(__file__).with_name("native") / "scene_ocr.swift", "scene-ocr")
     if not binary or workers not in (1, 2):
@@ -182,8 +182,8 @@ def serve(folder, workers):
     with ThreadPoolExecutor(workers) as io, ThreadPoolExecutor(workers) as pool:
         dispatcher = Dispatcher(folder, binary, lanes, pool, io)
         try:
-            serve_batched(folder, dispatcher, new_session=dict, cost=cost, capacity=workers * LIMIT,
-                          max_clients=4, max_bytes=2048, window_seconds=.002, idle_seconds=pilot.idle_seconds())
+            run_queue(folder, dispatcher, serial=False, cost=cost, capacity=workers * LIMIT,
+                      max_clients=4, max_bytes=2048, window_seconds=.002, idle_seconds=pilot.idle_seconds())
         finally:
             for lane in lanes:
                 lane.close()

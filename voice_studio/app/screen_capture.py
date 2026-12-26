@@ -173,6 +173,8 @@ def recording_paths(root, identity, *, allow_audio=False):
 def save_clean_audio(root, identity):
     """Publish a separate AAC file atomically, retaining one synchronized track per recorded input."""
     from tempfile import TemporaryDirectory
+    from voice_studio.app.capture_archive import clean_track_metadata
+    from voice_studio.core.analysis_cancel import check_cancelled
     from voice_studio.synthesis.engines import ffmpeg
 
     media, transcript = recording_paths(root, identity, allow_audio=True)
@@ -195,13 +197,20 @@ def save_clean_audio(root, identity):
                 effect = f"aresample=48000:async=1:first_pts=0,{noise_filter(folder, level or 1)}"
                 sources = info.get("sources")
                 filters = ["-af", f"{effect},{VOICE_LEVEL}"]
-                if isinstance(sources, list) and sources in (["microphone"], ["system", "microphone"]):
+                maps = ["-map", "0:a"]
+                if sources is not None:
+                    if sources not in (["system"], ["microphone"], ["system", "microphone"], ["microphone", "system"]):
+                        raise ValueError("Неверные источники звука записи.")
+                    maps = []
                     filters = []
                     for index, name in enumerate(sources):
+                        maps.extend(["-map", f"0:a:{index}"])
+                        filters.extend(clean_track_metadata(index, name))
                         level_filter = MIC_LEVEL if name == "microphone" else VOICE_LEVEL
                         filters.extend([f"-filter:a:{index}", f"{effect},{level_filter}"])
-                ffmpeg(["-protocol_whitelist", "file", "-f", "mov", "-i", str(media), "-map", "0:a",
+                ffmpeg(["-protocol_whitelist", "file", "-f", "mov", "-xerror", "-i", str(media), *maps,
                         *filters, "-c:a", "aac", "-b:a", "96k", "clean.m4a"], cwd=folder, timeout=1800)
+            check_cancelled()
             (folder / "clean.m4a").replace(output)
     return {"saved": output.is_file(), **({"fallback": True} if fallback else {})}
 

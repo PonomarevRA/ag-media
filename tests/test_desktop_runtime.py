@@ -69,6 +69,7 @@ class DesktopRuntimeTests(unittest.TestCase):
             environment = dict(os.environ)
             environment["VOICE_RELEASE_REPOSITORY"] = "unconfigured"
             environment["VOICE_DESKTOP_CAPTURE_TOKEN"] = "native-capture-test-token"
+            environment["AG_MEDIA_GRAPH_BACKEND"] = "local"
             environment.update({"VOICE_TEMP_DIR": str(root / "temp"), "VOICE_MODELS_DIR": str(root / "models"),
                                 "VOICE_DEPENDENCIES_DIR": str(root / "dependencies"), "PYTHONDONTWRITEBYTECODE": "1"})
             child = subprocess.Popen([sys.executable, "-I", "-B", "-c", BOOTSTRAP, str(ROOT), "--data", str(root / "workspace"),
@@ -80,6 +81,7 @@ class DesktopRuntimeTests(unittest.TestCase):
                 self.assertEqual(status["pid"], child.pid)
                 self.assertNotEqual(status["port"], occupied.getsockname()[1])
                 self.assertFalse(status["capabilities"]["automaticDownloads"])
+                self.assertEqual(status["capabilities"]["graphPlanner"], "local")
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
                 with opener.open(status["origin"] + "/api/desktop-instance", timeout=5) as response:
                     self.assertEqual(json.load(response)["instanceId"], status["instanceId"])

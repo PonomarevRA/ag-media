@@ -94,20 +94,115 @@ use `control` or `trial` without updating the history. To disable individual
 features, set `AG_MEDIA_SCENE_OVERLAP=0`, `AG_MEDIA_FRAME_SHARE=0`,
 `AG_MEDIA_GEOMETRY_EXTRA=0` or `AG_MEDIA_SCENE_WARMUP=0`.
 
-The task planner runs locally by default. The optional ag-container service
-receives only numeric task graphs. Model execution stays on the host.
-From the repository root, with the local `ag-container-lab:local` image
-and Docker available, run the following commands.
+## Running without Docker
+
+Studio and the adaptive pilot use `AG_MEDIA_GRAPH_BACKEND=auto`. No engine
+probe, VM, image pull or Docker installation is part of automatic startup.
+A Studio user does not need an SDK checkout when the desktop package includes
+the private worker modules. Models, weights, FFmpeg and accelerator support
+retain their own requirements.
+
+| Mode | What runs | Where it works |
+|---|---|---|
+| `auto` | Use a configured native runtime first on Linux, otherwise the resident SDK if available, otherwise the built-in planner. | All desktop hosts |
+| `resident` | A trusted Python worker from the ag-container SDK over a private Unix socket. | macOS and Linux with the SDK |
+| `native` | The Linux ag-container executable with a dedicated read-only root, network namespace and 96 MiB address-space limit per payload process. | Qualified Linux hosts only |
+| `local` | Studio's in-process numeric scheduler. | All desktop hosts, including Windows |
+| `docker` | The original, separately prepared Linux image. | Explicit selection on a host with a local Unix engine socket |
+
+The planner only receives numbers for dependencies, estimated durations and
+CPU, memory and GPU capacity. Models and media processing stay on the host.
+The resident process runs as the current user. It cannot provide Linux
+container isolation and must only run built-in trusted work. No mode accepts
+scripts or commands over the planning channel. Do not use the scheduler
+as an isolation boundary for arbitrary code. Experimental model queues
+are separate opt-ins and retain their previous defaults.
+
+A busy planner, oversized message, invalid response, missing service or
+deadline can select `local`. Service failures trigger a 30-second cooldown.
+Studio checks dependencies and capacity before accepting a plan. It retains
+at most 16 verified numeric graphs in memory for the resident mode. A cache
+hit is labelled `ag-container-resident-cache`. The worker retires after five
+idle seconds. A new graph can restart it. Set `AG_MEDIA_PILOT_EVENTS` to a
+private file for `graph_service`, `graph_cache` and `graph_fallback` events.
+Windows stays local for graph scheduling. Setting `AG_MEDIA_PILOT=0` also
+keeps automatic planning in process.
+
+### Build and verify a private desktop package
+
+The standard local desktop build uses ag-container automatically when the
+pinned wheel is staged in this checkout. Provision the private 0.2.0a8 wheel
+from ag-container on the build machine. End users need no wheel or setup.
+
+```sh
+mkdir -p build/ag-container
+cp "$AG_CONTAINER_HOME/dist/ag_container_sdk-0.2.0a8-py3-none-any.whl" build/ag-container/
+```
+
+The new wheel includes the resource planner for supported speech models.
+If absent, a pinned 0.2.0a7 wheel retains monitoring and the previous launch logic.
+A pinned 0.2.0a6 wheel remains supported without queue monitoring. The builder never searches the home
+directory, sibling repositories or package indexes. A mismatched digest fails
+the build. An absolute `AG_MEDIA_BUNDLE_SDK_WHEEL` overrides the local path.
+Set it to `off` for a standalone build even on a prepared machine. Public
+source exports omit the private wheel and remain standalone by default.
+The desktop source copier checks the pinned SHA-256 and
+copies only the resident, batching, observation, launch and adaptive modules selected for that version. On macOS the private
+build also compiles the opt-in NanoDet Metal provider with its matching shader.
+Using this provider still requires the optional ONNX environment. Use clean
+site-packages. Keep SDK builds private. Do not add SDK files to public exports.
+The desktop readiness response exposes `capabilities.graphPlanner` for the
+selected mode. An actual plan request is needed to rule out runtime fallback.
+
+Run this check from the Studio source directory. Supply the directory
+containing the packaged `voice_studio` and `ag_container` packages.
+A requested service must handle **both** plans or the check exits nonzero.
+
+```sh
+python3 -I -B runtime/check.py resident --studio "/path/to/Contents/Resources/studio"
+```
+
+For a source checkout instead, set `AG_CONTAINER_SDK` to the absolute
+`sdk/python` directory and run `sh runtime/check.sh resident`.
+Use `sh runtime/check.sh local` for the reference. The expected start
+times are `[30, 0, 40]` and `[0]`. Use Python 3.12 or later.
+
+### Native Linux runtime without Docker
+
+Prepare an empty destination on the target host under a trusted parent.
+Build the binary with the ag-container Makefile. Run as a dedicated
+unprivileged user without supplementary groups. The kernel must allow
+unprivileged user, PID, mount, IPC, UTS and network namespaces and seccomp.
+Use a trusted CPython installation and the system ELF loader. Keep the
+runtime tree under the operator's control. The native resource limits
+do not reproduce Docker's outer cgroup memory and process caps.
+
+```sh
+make -C "$AG_CONTAINER_HOME" ag-container
+export AG_MEDIA_CONTAINER_HOME="$HOME/ag-media-planner-v1"
+python3 -I -B runtime/prepare_linux.py "$AG_CONTAINER_HOME/ag-container" "$AG_MEDIA_CONTAINER_HOME"
+sh runtime/check.sh native
+```
+
+The preparer copies the trusted interpreter, standard library Python
+sources, linked libraries and Studio planner. It refuses to replace
+an existing destination and runs both checks inside the actual container
+before publishing. Build a fresh directory when the interpreter, system
+libraries or `voice_studio/task_graph.py` change. If the host disallows
+namespaces, use the resident SDK for trusted tasks.
+
+### Optional Docker comparison
+
+Only for the original lab with a prebuilt `ag-container-lab:local` image.
 
 ```sh
 docker build --network=none --pull=false -f runtime/Dockerfile -t ag-media-graph:pilot .
-sh runtime/check.sh
+sh runtime/check.sh docker
 ```
 
-Expect `[30,0,40]` and `[0]`. Set `AG_MEDIA_GRAPH_BACKEND=docker` before
-starting Studio. If needed set `AG_MEDIA_DOCKER_SOCKET` to the absolute
-path of the local socket. Missing resources or a failed plan fall back
-to the in-process scheduler. Rebuild the image when task_graph.py changes.
+Set `AG_MEDIA_GRAPH_BACKEND=docker` to run this comparison in Studio.
+Override `AG_MEDIA_DOCKER_SOCKET` only for a trusted local engine.
+Rebuild the image after changing `task_graph.py`.
 
 ## Runtime v8
 
@@ -166,8 +261,8 @@ but the whole analysis did not consistently finish sooner. See the
 
 ### Optional shared inference services
 
-Use ag-container SDK 0.2.0a4 with `AG_CONTAINER_SDK` pointing to its
-`sdk/python` directory. The Studio pilot supports separate opt-ins for
+Use the bundled SDK or set `AG_CONTAINER_SDK` to the absolute
+`sdk/python` directory of ag-container SDK 0.2.0a6. The Studio pilot supports separate opt-ins for
 `AG_MEDIA_GPU_BATCH`, `AG_MEDIA_GPU_BRIDGE` and `AG_MEDIA_GPU_NMS` on
 compatible NanoDet paths. Set `AG_MEDIA_ASD_BATCH=1` to group compatible
 Light-ASD tracks or `AG_MEDIA_OCR_BATCH=1` to pool macOS Vision helpers.
@@ -178,6 +273,85 @@ whisper.cpp 1.8.3 and a static Metal build. Set `AG_MEDIA_WHISPER_BATCH=1`
 and `AG_MEDIA_WHISPER_DEVICE=cpu`. Each clip has its own decoder state.
 Metal only runs as a comparison and keeps the stock transcript. Full
 two-video processing regressed in the pilot, so these flags default to off.
+
+## Machine-local calibration
+
+The optional macOS pilot qualifies the bundled Apple Vision helper, the
+offline Hindi Whisper Base CPU word pass and OmniVoice. It requires the
+same local SDK and model assets as [the observed services trial](../experiments/adaptive/OBSERVED.md).
+Run the three modes on the **same** prepared Studio tree, with the same
+video and authorized reference, an empty private output directory, and
+the isolated environment described there. Keep the default three uploads
+per mode. The speech-only option refers to the resident service and still
+runs the entire analysis.
+
+```sh
+umask 077
+lab=experiments/adaptive
+AG_MEDIA_PILOT_EVENTS="$OUT/control.events" "$PYTHON" -B "$lab/bench_observed.py" "$PILOT" "$VIDEO" "$REF" "$OUT/control.json"
+AG_MEDIA_PILOT_EVENTS="$OUT/resident.events" "$PYTHON" -B "$lab/bench_observed.py" "$PILOT" "$VIDEO" "$REF" "$OUT/resident.json" --resident
+AG_MEDIA_PILOT_EVENTS="$OUT/tts.events" "$PYTHON" -B "$lab/bench_observed.py" "$PILOT" "$VIDEO" "$REF" "$OUT/tts.json" --tts-only
+"$PYTHON" -B "$lab/calibrate_hardware.py" "$PILOT" "$OUT/control.json" "$OUT/resident.json" "$OUT/tts.json" "$OUT/hardware-v1.json"
+AG_MEDIA_PILOT_EVENTS="$OUT/auto.events" "$PYTHON" -B "$lab/bench_observed.py" "$PILOT" "$VIDEO" "$REF" "$OUT/auto.json" --hardware "$OUT/hardware-v1.json"
+"$PYTHON" -B "$lab/check_hardware.py" "$OUT/control.json" "$OUT/auto.json"
+```
+
+The calibrator compares fresh events and reports (under 24 hours old),
+normalized evidence, speech timing and PCM. It excludes the first upload
+from speed comparisons. A measured route must improve the median paired
+ratio by at least 5% and win a majority of warm trials. The two analysis
+queues were measured together, so they qualify together only if both stages
+and full latency improve over TTS alone. The optional `--legacy-host-only`
+import accepts older trial files carrying only the local host prefix.
+Those files cannot attest to the runtime version used for the original run.
+
+To enable a verified profile, set `AG_MEDIA_PILOT_HOME` to the private
+directory containing `hardware-v1.json` before starting Studio. Keep the lane
+flags and `AG_MEDIA_OBSERVED_QUEUE` unset. Explicit lane flags take priority.
+Set `AG_MEDIA_HARDWARE=off` to disable profile use. Missing, malformed,
+expired (30 days), replaced-binary and other-machine profiles leave the
+ordinary pipeline in place. Profiles contain numerical limits, booleans, a
+timestamp and a runtime digest. Benchmark files stay private.
+
+Studio samples headroom and load at each stage. Pressure reduces OCR chunks,
+workers and exact-crop cache capacity. Sustained CPU saturation also reduces
+Whisper threads. The manager reserves a measured whole-tree envelope for
+eligible detached queues and accounts for automatic TTS through its idle
+lifetime. Idle synthesis can be released early. In-flight takes keep their
+original deadline and memory safeguards. Admission estimates do not enforce
+an operating-system RSS limit.
+
+## Observed resident services
+
+With the private 0.2.0a7 SDK on POSIX, set `AG_MEDIA_OBSERVED_QUEUE=1`
+before starting Studio. This enables the eligible Whisper Base, OCR and
+synthesis workers. An explicit zero for `AG_MEDIA_WHISPER_BATCH`,
+`AG_MEDIA_OCR_BATCH` or `AG_MEDIA_RESIDENT_TTS` still disables that lane.
+Unset the master switch to keep the existing independent controls.
+A standalone installation or an older SDK keeps the previous defaults.
+For macOS packaging supply `AG_MEDIA_WHISPER_SOURCE` and
+`AG_MEDIA_WHISPER_STATIC` for the optional v1.8.3 resident adapter.
+Without it the ordinary speech route remains available.
+
+The local Studio route `GET /api/inference-queue` returns `enabled` and
+a `lanes` object with `whisper`, `ocr` and `tts`. Each lane exposes
+active request numbers scoped to a worker epoch, queued/running counts,
+completion and error totals, and cumulative queue and compute milliseconds.
+A configured lane can be idle or unsupported for a particular job. Check
+actual completions and fallback events before drawing performance conclusions.
+Polling reads private snapshots and does not start a model or reset its idle timer.
+
+Each Whisper and OCR profile retains the AGC1 limit of four clients. A
+Whisper group runs serially with individual decoder state. OCR keeps
+ordered crop batches. TTS uses one FIFO queue per host, with up to eight
+outstanding requests including the active take. The TTS epoch describes
+the admission queue. Model reloads inside it are logged separately.
+A successful handler reply does not certify that every crop was legible,
+that a client received the result or that downstream validation succeeded.
+The counters contain no audio, text, filenames or model results.
+
+See [the local benchmark](../experiments/adaptive/OBSERVED.md) for the
+comparison protocol, measured results and limits.
 
 ## Calibrating speech synthesis on low-memory machines
 
@@ -191,8 +365,18 @@ Positive integer values of `VOICE_MEMORY_MIB` and `AG_MEDIA_WEIGHT_MIB` can
 lower this allowance. Set the latter in the environment of the Studio process
 to exercise a tighter weight budget. It does not require pilot logging.
 
-* **Full** keeps every layer. On CPU, when F5 initialization would require
-  space for a second copy, the loader maps the EMA weights directly.
+One Studio process shares the weight allowance across its concurrent CPU F5
+and OmniVoice launches. Each worker reserves up to its full weights plus
+1024 MiB for runtime and activations. Increase the latter with
+`AG_MEDIA_RUNTIME_RESERVE_MIB` for larger working buffers. The scheduler
+checks both the space available at the first launch and the current OS
+sample. It allows a smaller staged plan when possible. If the remaining
+space is insufficient, a worker waits within the original synthesis timeout
+and checks again on release. Separate Studio processes and direct worker
+invocations rely on the OS sample and have no shared reservation ledger.
+
+* **Full** keeps every layer. On supported CPU F5 checkpoints, the loader
+  maps all EMA weights directly, avoiding a second copy during initialization.
 * **Staged** keeps fixed tensors, a prefix and room for any remaining block.
   Every pass still runs every layer, in order. Slower storage can increase
   latency because cold weights are read again. No model files are rewritten.

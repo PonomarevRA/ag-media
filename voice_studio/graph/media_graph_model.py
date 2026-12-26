@@ -246,7 +246,8 @@ class MediaGraph:
         suffix = str(index) if type(index) is int else "0"
         key = f"{kind}:{suffix}"
         data = compact_source_data(stream or {}, ("index", "codec", "codec_name", "language", "channels",
-                                                    "sample_rate", "width", "height"))
+                                                    "sample_rate", "width", "height", "trackName", "hdrTransfer",
+                                                    "startMs", "durationMs"))
         label = f"{self.names[kind]} {index}" if type(index) is int else self.names[kind]
         self.node(key, kind, label, (0, self.duration), data)
         return key

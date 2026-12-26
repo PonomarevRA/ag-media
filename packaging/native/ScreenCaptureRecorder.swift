@@ -199,7 +199,7 @@ final class ScreenCaptureRecorder: NSObject, SCStreamOutput, SCStreamDelegate,
             audio.expectsMediaDataInRealTime = true
             let title = AVMutableMetadataItem()
             title.identifier = .commonIdentifierTitle
-            title.value = source.rawValue as NSString
+            title.value = (source == .system ? "System audio (original)" : "Microphone (original)") as NSString
             audio.metadata = [title]
             guard writer.canAdd(audio) else { throw CaptureFailure.audioFormat }
             writer.add(audio)
