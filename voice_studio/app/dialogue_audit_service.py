@@ -18,7 +18,7 @@ from voice_paths import ensure_temporary_root, workspace_temp
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES, MAX_SOURCE_MS
 from voice_studio.core.media_resources import run_bounded_batch_stage
 from voice_studio.core.storage_cache import use_cache
-from voice_studio.graph.media_graph_ingest import probe_source, FORMATS
+from voice_studio.core.media_source import probe_source, FORMATS
 from voice_studio.graph.media_graph_store import signature
 from voice_studio.speech.dialogue_audit import AuditOptions, stable_hash
 from voice_studio.speech.native_turn_bounds import audit_native_dialogue

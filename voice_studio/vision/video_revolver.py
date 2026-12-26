@@ -261,9 +261,10 @@ def vision_environment(module, imports):
     if resident or (module == "voice_studio.vision.video_scene" and environment.get("AG_MEDIA_PILOT") == "1"
             and environment.get("AG_CONTAINER_ADAPTIVE") in ("auto", "on", "off")):
         # Only a local SDK path from the operator environment may extend this isolated worker.
-        sdk = Path(environment.get("AG_CONTAINER_SDK", ""))
-        if sdk.is_absolute() and (sdk / "ag_container/adaptive.py").is_file():
-            environment["PYTHONPATH"] += os.pathsep + str(sdk)
+        from voice_studio.core.container_sdk import worker_path
+        sdk = worker_path(environment, "adaptive")
+        if sdk and sdk not in environment["PYTHONPATH"].split(os.pathsep):
+            environment["PYTHONPATH"] += os.pathsep + sdk
     if module in {"voice_studio.vision.video_scene", "voice_studio.vision.background_scene"}:
         from voice_studio import service_pool
         if service_pool.enabled("ocr"):

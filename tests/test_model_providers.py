@@ -190,7 +190,7 @@ def run(payload, settings):
             for prompt in ("mov", "truncated"):
                 with self.assertRaises(ModExecutionError):
                     synthesize_media(self.root, "video", prompt, 200)
-            with patch("voice_studio.graph.media_graph_ingest.probe_source",
+            with patch("voice_studio.core.media_source.probe_source",
                        return_value={"kind": "video", "durationMs": 120001}):
                 with self.assertRaisesRegex(ModExecutionError, "exceeds"):
                     synthesize_media(self.root, "video", "long", 200)

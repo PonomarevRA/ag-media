@@ -50,7 +50,7 @@ def signature():
              pilot.accelerator_dir() / "whisper-batch.dylib", runtime_path("mlx") / ".studio-ready"]
     paths.extend(model_path("commercial", "omnivoice", name) for name in ARTIFACTS)
     stamps = []
-    from voice_studio.graph_resident import sdk_root
+    from voice_studio.core.container_sdk import sdk_root
     sdk = sdk_root()
     if sdk is not None:
         paths.extend(sdk / "ag_container" / name for name in ("resident.py", "resident_batch.py"))
@@ -58,6 +58,7 @@ def signature():
         info = path.stat()
         stamps.append((info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns))
     code = ("hardware_profile.py", "hardware_schedule.py", "model_manager.py", "service_pool.py",
+            "core/container_sdk.py", "core/service_endpoints.py", "inference_queue.py",
             "vision/scene_ocr.py", "vision/scene_ocr_reuse.py", "vision/ocr_session.py",
             "vision/ocr_batch.py", "speech/recognition.py", "speech/whisper_client.py",
             "speech/whisper_service.py", "synthesis/resident.py", "synthesis/omnivoice.py")

@@ -10,7 +10,7 @@ from voice_paths import temporary_directory
 from voice_studio.graph.media_graph_frame import FRAME_SLOT, image_dimensions, time_argument
 from voice_studio.graph.media_graph_interval_frames import FRAME_PTS, TIME_BASE
 from voice_studio.graph.media_graph_store import checked_source
-from voice_studio.speech.media_transcript import FORMATS
+from voice_studio.core.media_source import FORMATS
 from voice_studio.vision.video_activity_chunks import iou
 from voice_studio.vision.video_revolver import VISION, run_worker
 

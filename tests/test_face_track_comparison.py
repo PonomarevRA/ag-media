@@ -60,7 +60,7 @@ class FaceComparisonTests(TestCase):
         """An evidence anchor must stay attached to the source bytes it was measured on."""
         views = [{"time_ms": 40, "box": BOX}]
         with patch("voice_studio.graph.media_graph_store.identify", return_value={"sha256": "ca" * 32}), \
-                patch("voice_studio.graph.media_graph_ingest.probe_source") as probe:
+                patch("voice_studio.core.media_source.probe_source") as probe:
             with self.assertRaisesRegex(ValueError, "SHA-256"):
                 compare_face_tracks("/clips/fixture.mp4", views, views, "ab" * 32)
         probe.assert_not_called()

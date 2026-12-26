@@ -5,12 +5,12 @@ import os
 from time import perf_counter
 
 from voice_paths import model_path
+from voice_studio.core.model_artifacts import (
+    DEPTH_BYTES as MODEL_BYTES, DEPTH_PARTS as MODEL_PARTS, DEPTH_SHA256 as MODEL_SHA256,
+)
 from voice_studio.core.optional_runtime import runtime_ready
 
 
-MODEL_PARTS = ("vision", "depth-anything-v2-small-q4f16.onnx")
-MODEL_SHA256 = "eca72971aea64216d767c70c534160de53b5435b588d362bac6dbd5a73f9bf1e"
-MODEL_BYTES = 19_126_267
 # The existing GigaAM environment supplies ONNX Runtime and NumPy independently of its speech weights.
 RUNTIME = "gigaam"
 

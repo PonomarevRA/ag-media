@@ -1,5 +1,6 @@
 """Extract local media audio and return segment timestamps and SRT subtitles."""
 
+from voice_studio.core.media_source import FORMATS, probe_source
 from voice_studio.mod_runtime import analysis_run, current_snapshot, execution_scope, is_replacement, submit_with_context
 from voice_studio.mods import ModError
 from voice_studio.vision.video_color import FIELDS as COLOR_FIELDS, color_notice, probe_color, render_color
@@ -55,7 +56,6 @@ from voice_studio.graph.media_graph_model import object_layers
 
 MAX_MEDIA_BYTES = 200 * 1024 * 1024
 MAX_MEDIA_SECONDS = 15 * 60
-FORMATS = "wav,matroska,webm,mov,mp3,ogg,flac,aac,aiff,avi,mpegts"
 CAPTURE_WAV_FORMAT = b"\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00"
 
 
@@ -180,7 +180,6 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
 
         empty = {"segments": [], "text": "", "srt": "", "language": language or "auto", "durationMs": 0}
         if selection.selective:
-            from voice_studio.graph.media_graph_ingest import probe_source
             empty["durationMs"] = probe_source(source)["durationMs"]
             # Restore previously computed optional layers even when their flags are now off.
             visual = visual or "visual" in cache.manifest["layers"]

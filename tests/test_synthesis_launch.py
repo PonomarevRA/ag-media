@@ -8,9 +8,9 @@ from types import SimpleNamespace
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from voice_studio import graph_resident, hardware_profile, model_manager
+from voice_studio import hardware_profile, model_manager
 from voice_studio.builtin_mods import manager
-from voice_studio.core import synthesis_launch, synthesis_memory, weight_plan
+from voice_studio.core import container_sdk, synthesis_launch, synthesis_memory, weight_plan
 from voice_studio.core.host_limits import MIB
 from voice_studio.synthesis import engines, qualification, resident
 
@@ -26,7 +26,7 @@ class LegacyTests(TestCase):
     def test_old_bundle_never_resolves_an_unrelated_sdk(self):
         """An adjacent SDK lacking launch.py must not pick up a global new one."""
         with TemporaryDirectory() as root, patch.dict(os.environ, AG_MEDIA_PILOT="1"), \
-                patch.object(graph_resident, "sdk_root", return_value=Path(root)):
+                patch.object(container_sdk, "sdk_root", return_value=Path(root)):
             self.assertIsNone(synthesis_launch.planner())
             with patch.object(weight_plan, "budget_mib", return_value=123):
                 self.assertEqual(synthesis_memory.preview("f5", None, None), (123, {}))
@@ -59,7 +59,7 @@ class AutomaticTests(TestCase):
             VOICE_F5_CHECKPOINT=str(self.path), VOICE_CPU_BUDGET="1",
         ), clear=True))
         root = Path(launch.__file__).resolve().parents[1]
-        self.enterContext(patch.object(graph_resident, "sdk_root", return_value=root))
+        self.enterContext(patch.object(container_sdk, "sdk_root", return_value=root))
         self.assertIs(synthesis_launch.planner(), launch)
         self.pool = synthesis_memory._WorkerPool()
         self.enterContext(patch.object(synthesis_memory, "_POOL", self.pool))

@@ -5,11 +5,11 @@ from bisect import bisect_left, bisect_right
 from math import isfinite
 import re
 
+from voice_studio.core.model_artifacts import EXPRESSION_SHA256 as MODEL_SHA256
 from voice_studio.vision.static_face_evidence import annotate_static_faces, valid_signature
 
 LABELS = ("angry", "disgust", "fearful", "happy", "neutral", "sad", "surprised")
 MODEL_ID = "opencv-zoo-mobilefacenet-2022july"
-MODEL_SHA256 = "4f61307602fc089ce20488a31d4e4614e3c9753a7d6c41578c854858b183e1a9"
 SAMPLE_STEP_MS = 480
 THRESHOLD = .6
 INTERVIEW_PROMPT = re.compile(

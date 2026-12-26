@@ -3,6 +3,7 @@
 from voice_studio.builtin_mods.synthesis import capture_synthesis
 from voice_studio.mod_runtime import builtin_provider, current_snapshot, is_replacement, mod_scope, submit_with_context
 
+from voice_studio.app.studio_database import initialize_database
 from voice_studio.app.transcript_editor import TranscriptEditor
 from voice_studio.app.voice_library import library_counts, update_library
 
@@ -89,7 +90,15 @@ class Studio:
 
     def __init__(self, root, demo=False):
         """
-        Open the workspace at root and prepare its tables, including separate demo history.
+        Open the voice workspace and recover unfinished jobs before starting new work.
+
+        Args:
+            root: Workspace directory under the caller's exclusive control.
+            demo: Use demo synthesis and its separate job history when true.
+
+        Raises:
+            OSError: The media directory could not be created.
+            sqlite3.Error: The workspace database could not be initialized.
         """
         self.root = root.resolve()
         self.demo = demo
@@ -98,66 +107,11 @@ class Studio:
         self.tracking = Tracking(self.root)
         self.worker = ThreadPoolExecutor(max_workers=1)
         self.fragment_scoring = Lock()
-        with closing(self.connect()) as db, db:
-            db.executescript("""
-              CREATE TABLE IF NOT EXISTS recordings (
-                id TEXT PRIMARY KEY, language TEXT, text TEXT, seconds REAL,
-                prompt_number INTEGER, created TEXT DEFAULT CURRENT_TIMESTAMP
-              );
-              CREATE TABLE IF NOT EXISTS jobs (
-                id TEXT PRIMARY KEY, kind TEXT, model TEXT, status TEXT, language TEXT, text TEXT,
-                refs TEXT, demo INTEGER, run_id TEXT, seconds REAL, score INTEGER, error TEXT,
-                profile INTEGER, checkpoint_id TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP
-              );
-              CREATE TABLE IF NOT EXISTS profiles (
-                version INTEGER PRIMARY KEY AUTOINCREMENT, language TEXT, refs TEXT,
-                created TEXT DEFAULT CURRENT_TIMESTAMP
-              );
-              CREATE TABLE IF NOT EXISTS checkpoints (
-                id TEXT PRIMARY KEY, model TEXT, language TEXT, profile INTEGER, path TEXT, config TEXT
-              );
-              CREATE TABLE IF NOT EXISTS listening_history (
-                id TEXT PRIMARY KEY, language TEXT NOT NULL, demo INTEGER NOT NULL,
-                ids TEXT NOT NULL, kind TEXT NOT NULL, winner TEXT,
-                position REAL NOT NULL, matched INTEGER NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-              );
-            """)
-            recording_columns = {row["name"] for row in db.execute("PRAGMA table_info(recordings)")}
-            if "prompt_number" not in recording_columns:
-                db.execute("ALTER TABLE recordings ADD COLUMN prompt_number INTEGER")
-            if "evaluation_only" not in recording_columns:
-                db.execute("ALTER TABLE recordings ADD COLUMN evaluation_only INTEGER NOT NULL DEFAULT 0")
-            if "reference_prompt" not in recording_columns:
-                db.execute("ALTER TABLE recordings ADD COLUMN reference_prompt TEXT")
-            if "archived" not in recording_columns:
-                db.execute("ALTER TABLE recordings ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
-            profile_columns = {row["name"] for row in db.execute("PRAGMA table_info(profiles)")}
-            if "reference_report" not in profile_columns:
-                db.execute("ALTER TABLE profiles ADD COLUMN reference_report TEXT")
-            if "name" not in profile_columns:
-                db.execute("ALTER TABLE profiles ADD COLUMN name TEXT NOT NULL DEFAULT ''")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
-            if "checkpoint_id" not in columns:
-                db.execute("ALTER TABLE jobs ADD COLUMN checkpoint_id TEXT")
-            if "archived" not in columns:
-                db.execute("ALTER TABLE jobs ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
-            for name, kind in (("comparison_id", "TEXT"), ("seed", "INTEGER"),
-                               ("word_error_rate", "REAL"), ("speaker_cosine", "REAL"), ("variant", "TEXT"), ("baseline_id", "TEXT"),
-                               ("comparison_start", "INTEGER"), ("retry_focus", "INTEGER"), ("retry_stress", "INTEGER"),
-                               ("batch_id", "TEXT"), ("accent_mode", "TEXT"), ("speaker_encoder", "TEXT"),
-                               ("delivery_comparison", "TEXT"), ("voice_sequence", "TEXT"),
-                               ("clone_check", "TEXT"), ("clone_control", "TEXT"), ("clone_revision", "TEXT"),
-                               ("external_tts", "TEXT"), ("external_quality", "TEXT"), ("spoken_text", "TEXT")):
-                if name not in columns:
-                    db.execute(f"ALTER TABLE jobs ADD COLUMN {name} {kind}")
-            db.execute("CREATE INDEX IF NOT EXISTS clone_controls ON jobs(clone_control) WHERE clone_control IS NOT NULL")
-            russian_references.initialize(db)
-            for row in db.execute("SELECT run_id FROM jobs WHERE status IN ('queued', 'running')"):
-                self.tracking.interrupt(row["run_id"])
-            db.execute("""UPDATE jobs SET status='failed', error='Работа прервана при перезапуске.'
-                          WHERE status IN ('queued', 'running')""")
-
+        initialize_database(
+            self.connect,
+            initialize_prompts=russian_references.initialize,
+            interrupt=self.tracking.interrupt,
+        )
         self.automatic = AutoSynthesis(self)
         self.transcripts = TranscriptEditor(self.connect)
 

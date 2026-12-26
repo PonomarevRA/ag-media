@@ -12,7 +12,7 @@ from time import monotonic
 from voice_paths import temporary_directory
 from voice_studio.core.analysis_cancel import run_analysis_process
 from voice_studio.graph.media_graph_frame import FRAME_SLOT, image_dimensions, time_argument
-from voice_studio.speech.media_transcript import FORMATS
+from voice_studio.core.media_source import FORMATS
 from voice_studio.vision.video_export import ass_header, event, safe_text
 
 MAX_SAMPLES = 8

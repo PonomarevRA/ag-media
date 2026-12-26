@@ -36,7 +36,7 @@ def validated_views(views, start, end):
 
 def compare_face_tracks(file_path, left, right, expected_sha256=None):
     """Decode the selected source frames and compare only the marked portions."""
-    from voice_studio.graph.media_graph_ingest import FORMATS, probe_source
+    from voice_studio.core.media_source import FORMATS, probe_source
     from voice_studio.graph.media_graph_store import identify, signature
 
     identity = identify(file_path, max_bytes=MAX_UPLOAD_BYTES)

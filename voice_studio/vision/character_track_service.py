@@ -172,7 +172,7 @@ def track_source_character(file_path, anchor_ms, box, duration_ms, *,
                            search_scope="window", reference_views=None, distractor_views=None,
                            profile_kind="appearance"):
     """Track a local box or search an anchored profile across the source video."""
-    from voice_studio.graph.media_graph_ingest import FORMATS, probe_source
+    from voice_studio.core.media_source import FORMATS, probe_source
     from voice_studio.graph.media_graph_store import identify, signature
 
     path = Path(file_path).expanduser()

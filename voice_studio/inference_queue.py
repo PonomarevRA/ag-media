@@ -8,7 +8,8 @@ import re
 import stat
 from tempfile import NamedTemporaryFile
 
-from voice_studio import inference_pilot, service_pool
+from voice_studio import inference_pilot
+from voice_studio.core import container_sdk, service_endpoints
 
 _SWITCH = "AG_MEDIA_OBSERVED_QUEUE"
 _FLAGS = {"ocr": "AG_MEDIA_OCR_BATCH", "whisper": "AG_MEDIA_WHISPER_BATCH",
@@ -29,14 +30,8 @@ def configure():
     if not enabled():
         return
     try:
-        from voice_studio.graph_resident import sdk_root
-        root = sdk_root()
-        if root is None or not (root / "ag_container/observed.py").is_file():
-            raise ImportError("Observed SDK unavailable")
-        from ag_container import observed
-        if Path(observed.__file__).resolve() != root / "ag_container/observed.py":
-            raise ImportError("Unexpected SDK")
-        service_pool._root(os.environ)
+        observed = container_sdk.component(container_sdk.sdk_root(), "observed")
+        service_endpoints.root(os.environ)
     except (ImportError, ValueError, OSError):
         os.environ[_SWITCH] = "0"
         inference_pilot.event("observed_queue_unavailable")
@@ -99,7 +94,7 @@ def _regular(path):
 def _live(directory):
     """Ignore stale counters when the server released its lifetime lock or crashed."""
     import fcntl
-    service_pool._private(directory)
+    service_endpoints.require_private(directory)
     with _regular(directory / "server.lock") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -147,10 +142,10 @@ def snapshot():
     if active:
         if _tts is not None:
             _add(lanes["tts"], _tts.snapshot())
-        root = os.getenv("AG_MEDIA_SERVICE_ROOT")
+        root = os.getenv(service_endpoints.ROOT_ENV)
         if root:
             try:
-                folders = list(service_pool._private(Path(root)).iterdir())
+                folders = list(service_endpoints.require_private(Path(root)).iterdir())
             except (OSError, ValueError):
                 folders = []
             for directory in folders:

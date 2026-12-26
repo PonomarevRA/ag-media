@@ -110,7 +110,7 @@ for _lane in _LANES.values():
 
 def _strong(pcm, *, microphone=False):
     """Apply the existing strong filter in memory, maintaining the input sample clock."""
-    from voice_studio.app.screen_capture import MIC_LEVEL, VOICE_LEVEL, noise_filter
+    from voice_studio.audio.capture_filters import MIC_LEVEL, VOICE_LEVEL, noise_filter
 
     with temporary_directory() as folder:
         level = MIC_LEVEL if microphone else VOICE_LEVEL

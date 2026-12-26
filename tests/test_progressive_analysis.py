@@ -257,7 +257,7 @@ class ProgressiveAnalysisTests(TestCase):
                                          revolver=checkpoint, publish=publish)
                 return reports, final
 
-            with patch('voice_studio.graph.media_graph_ingest.probe_source', return_value=media), \
+            with patch('voice_studio.speech.media_transcript.probe_source', return_value=media), \
                     patch.object(media_transcript, "audio_offset", return_value=0), \
                     patch.object(media_transcript, "transcribe_wav") as speech, \
                     patch.object(media_transcript, "review_scene", side_effect=scene) as review:

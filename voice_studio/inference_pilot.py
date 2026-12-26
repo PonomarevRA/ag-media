@@ -113,9 +113,9 @@ def profile():
 
 def giga_stamp():
     """Key thread tuning by the installed ONNX model metadata."""
-    from voice_studio.speech.gigaam import MODEL_FILES
+    from voice_studio.core.model_artifacts import GIGAAM_FILES
     stamps = []
-    for name in MODEL_FILES:
+    for name in GIGAAM_FILES:
         stat = model_path("gigaam-v4", name).stat()
         stamps.append([stat.st_size, stat.st_mtime_ns])
     return stamps

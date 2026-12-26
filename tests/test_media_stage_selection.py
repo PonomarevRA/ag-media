@@ -108,7 +108,7 @@ class StageSelectionTests(TestCase):
             source = root / 'source.mp4'
             source.write_bytes(b'fixture')
             stack.enter_context(patch('voice_studio.graph.media_stage_cache.analysis_fingerprint', return_value='revision'))
-            stack.enter_context(patch('voice_studio.graph.media_graph_ingest.probe_source', return_value={'durationMs': 1000}))
+            stack.enter_context(patch('voice_studio.speech.media_transcript.probe_source', return_value={'durationMs': 1000}))
             stack.enter_context(patch(module + 'audio_offset', return_value=0))
             decode = stack.enter_context(patch(module + 'ffmpeg', side_effect=lambda args, **kwargs: Path(args[-1]).write_bytes(b'pcm')))
             base = {'segments': [{'startMs': 0, 'endMs': 200, 'text': 'hello'}], 'text': 'hello',

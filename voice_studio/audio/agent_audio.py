@@ -16,7 +16,7 @@ from voice_studio.audio.voice_quality import measure_dialogue, recommended_modes
 from voice_studio.synthesis.dub_background import PYTHON, RATE
 from voice_studio.synthesis.engines import ffmpeg
 from voice_paths import model_path, publish_directory, temporary_directory
-from voice_studio.graph.media_graph_ingest import probe_source
+from voice_studio.core.media_source import probe_source
 from voice_studio.core.media_resources import batch_media_job, stage_threads
 from voice_studio.core.worker_process import worker_command
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_SECONDS, audio_offset, transcribe_wav

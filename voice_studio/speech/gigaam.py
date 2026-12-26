@@ -9,6 +9,7 @@ from threading import Lock
 from voice_paths import model_path
 from voice_studio.model_manager import MANAGER
 from voice_studio.core.analysis_cancel import acquire_for_analysis, analysis_check_output
+from voice_studio.core.model_artifacts import GIGAAM_FILES as MODEL_FILES
 from voice_studio.core.optional_runtime import runtime_environment, runtime_ready
 from voice_studio.core.worker_process import worker_command
 from voice_studio.speech.gigaam_resident import RESIDENT
@@ -17,7 +18,6 @@ from voice_studio.speech.gigaam_resident import RESIDENT
 GIGAAM_ID = "builtin.gigaam-v4"
 GIGAAM_CAPABILITY = "speech.asr.ru"
 GIGAAM_MODEL = "gigaam-v4-rnnt-int8"
-MODEL_FILES = ("v4_rnnt_encoder.int8.onnx", "v4_rnnt_advance.onnx", "v4_rnnt_e2e_vocab.txt")
 SLOT = Lock()
 
 

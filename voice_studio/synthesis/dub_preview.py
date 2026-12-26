@@ -3,7 +3,7 @@
 from time import monotonic
 import wave
 
-from voice_studio.graph.media_graph_ingest import SPEECH_WINDOW_MS, input_window, probe_source
+from voice_studio.core.media_source import SPEECH_WINDOW_MS, input_window, probe_source
 from voice_studio.mod_runtime import mod_scope
 from voice_studio.synthesis import video_dub as dub
 from voice_studio.synthesis.dub_voice_profiles import MAX_CLIP_MS, MIN_CLIP_MS

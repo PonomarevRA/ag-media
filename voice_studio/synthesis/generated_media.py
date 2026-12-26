@@ -16,7 +16,7 @@ MP4_BRANDS = {b"isom", b"avc1", b"mp41", b"mp42", b"M4V ", b"dash", b"MSNV",
 
 def _inspect_output(path, kind):
     """Require one regular host-named output of the requested container and stream type."""
-    from voice_studio.graph.media_graph_ingest import probe_source
+    from voice_studio.core.media_source import probe_source
 
     if path.is_symlink() or not path.is_file():
         raise ModExecutionError("Provider did not create the requested media file")

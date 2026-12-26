@@ -9,7 +9,7 @@ from threading import BoundedSemaphore
 
 from voice_studio.core.analysis_cancel import check_cancelled, run_analysis_process
 from voice_studio.graph.media_graph_frame_cache import FrameCache
-from voice_studio.speech.media_transcript import FORMATS
+from voice_studio.core.media_source import FORMATS
 from voice_studio.vision.video_colors import frame_colors
 from voice_studio.vision.video_export import ass_header, event, safe_text
 

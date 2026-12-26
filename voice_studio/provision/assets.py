@@ -12,8 +12,10 @@ from urllib.request import urlopen
 
 from voice_paths import model_path
 from voice_studio.provision.model_release import ARCHIVE_NAME, ModelRelease, copy_bounded
-from voice_studio.vision.depth_anything import MODEL_BYTES as DEPTH_BYTES, MODEL_PARTS as DEPTH_PARTS, MODEL_SHA256 as DEPTH_SHA256
-from voice_studio.vision.facial_expressions import MODEL_SHA256
+from voice_studio.core.model_artifacts import (
+    DEPTH_BYTES, DEPTH_PARTS, DEPTH_SHA256, EXPRESSION_SHA256 as MODEL_SHA256,
+    GIGAAM_ADVANCE, GIGAAM_ENCODER, GIGAAM_VOCAB,
+)
 
 
 SHERPA = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
@@ -92,11 +94,11 @@ DUB_BACKGROUND = (
 )
 GIGAAM_SOURCE = "https://huggingface.co/TypeWhisper/gigaam-v4-onnx/resolve/9ae7c36c908bf7386913b447f6d9d6d2e856d3f8"
 GIGAAM = (
-    Asset("gigaam-v4/v4_rnnt_encoder.int8.onnx", f"{GIGAAM_SOURCE}/v4_rnnt_encoder.int8.onnx",
+    Asset(f"gigaam-v4/{GIGAAM_ENCODER}", f"{GIGAAM_SOURCE}/{GIGAAM_ENCODER}",
           241509989, "539acb92a0c5e996d16e30d14317171060a56ddc0005ff1feb1abbe2b32c6ae9"),
-    Asset("gigaam-v4/v4_rnnt_advance.onnx", f"{GIGAAM_SOURCE}/v4_rnnt_advance.onnx",
+    Asset(f"gigaam-v4/{GIGAAM_ADVANCE}", f"{GIGAAM_SOURCE}/{GIGAAM_ADVANCE}",
           12754722, "2bda88eafc6272315b7d4fb452e60967777c8b2f7f641662b4a9c10c8ede1223"),
-    Asset("gigaam-v4/v4_rnnt_e2e_vocab.txt", f"{GIGAAM_SOURCE}/v4_rnnt_e2e_vocab.txt",
+    Asset(f"gigaam-v4/{GIGAAM_VOCAB}", f"{GIGAAM_SOURCE}/{GIGAAM_VOCAB}",
           9982, "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"),
 )
 VISION = (

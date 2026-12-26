@@ -1,26 +1,18 @@
 """Compare loading strategies for one supported checkpoint, without loading ML libraries."""
 from dataclasses import dataclass
-from pathlib import Path
 
 from voice_studio import inference_pilot
+from voice_studio.core import container_sdk
 
 
 def planner():
     """Use the optional pilot SDK. Older bundles keep their local weight planner."""
     if not inference_pilot.enabled():
         return None
-    from voice_studio.graph_resident import sdk_root
-
-    root = sdk_root()
-    if root is None or not (root / "ag_container/launch.py").is_file():
-        return None
     try:
-        from ag_container import launch
-        if Path(launch.__file__).resolve() == root / "ag_container/launch.py":
-            return launch
+        return container_sdk.component(container_sdk.sdk_root(), "launch")
     except (ImportError, OSError):
-        pass
-    return None
+        return None
 
 
 @dataclass(frozen=True)

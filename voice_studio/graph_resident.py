@@ -1,6 +1,5 @@
 """Private ag-container SDK service for trusted, numeric Studio plans on POSIX."""
 from contextlib import closing
-from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -10,14 +9,10 @@ from tempfile import TemporaryDirectory
 STUDIO = Path(__file__).resolve().parents[1]
 
 
-@lru_cache(maxsize=1)
 def sdk_root():
-    """Prefer the bundled worker SDK, then an explicit external SDK directory."""
-    for root in (STUDIO, Path(os.getenv("AG_CONTAINER_SDK", ""))):
-        package = root / "ag_container"
-        if root.is_absolute() and (package / "resident.py").is_file() and (package / "__init__.py").is_file():
-            return root.resolve()
-    return None
+    """Resolve the SDK on the host. The isolated child sets up its own path in main()."""
+    from voice_studio.core import container_sdk
+    return container_sdk.sdk_root()
 
 
 class ResidentPlanner:
@@ -25,12 +20,12 @@ class ResidentPlanner:
 
     def __init__(self):
         """Require an identifiable SDK and keep the Unix socket path short on macOS."""
+        from voice_studio.core import container_sdk
+
         root = sdk_root()
         if root is None:
             raise OSError("ag-container SDK unavailable")
-        from ag_container import resident
-        if Path(resident.__file__).resolve() != root / "ag_container/resident.py":
-            raise ImportError("Unexpected ag-container SDK location")
+        resident = container_sdk.component(root, "resident")
         self._connect = resident.connect_or_start
         self._directory = TemporaryDirectory(prefix="ag-plan-", dir="/tmp")
         self._path = Path(self._directory.name)

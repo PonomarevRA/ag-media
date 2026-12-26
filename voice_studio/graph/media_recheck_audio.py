@@ -9,7 +9,7 @@ import wave
 
 from voice_studio.graph.media_graph_frame import FRAME_SLOT, time_argument
 from voice_studio.graph.media_graph_store import checked_source
-from voice_studio.speech.media_transcript import FORMATS
+from voice_studio.core.media_source import FORMATS
 
 RATE = 16000
 

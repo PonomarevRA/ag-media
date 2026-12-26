@@ -29,7 +29,7 @@ class QueuePolicyTests(unittest.TestCase):
 
     def test_legacy_and_disabled(self):
         """The master switch must fail closed without a matching private SDK."""
-        with patch("voice_studio.graph_resident.sdk_root", return_value=None):
+        with patch("voice_studio.core.container_sdk.sdk_root", return_value=None):
             queue.configure()
         self.assertFalse(queue.snapshot()["enabled"])
         self.assertFalse(service_pool.enabled("ocr"))
@@ -76,7 +76,7 @@ class QueuePolicyTests(unittest.TestCase):
     def test_synthesis_backpressure_and_opt_out(self):
         """Reject a ninth take and respect a disabled Vision service."""
         os.environ["AG_MEDIA_OCR_BATCH"] = "0"
-        with patch("voice_studio.graph_resident.sdk_root", return_value=Path(observed.__file__).parents[1]):
+        with patch("voice_studio.core.container_sdk.sdk_root", return_value=Path(observed.__file__).parents[1]):
             queue.configure()
         self.assertFalse(service_pool.enabled("ocr"))
         self.assertTrue(service_pool.enabled("whisper"))

@@ -1,13 +1,15 @@
 """Index local media on its playback clock using bounded transcription windows."""
 
-from voice_studio.core.analysis_cancel import analysis_check_output, check_cancelled, run_analysis_process
+from voice_studio.core.analysis_cancel import check_cancelled, run_analysis_process
+# Keep the original import surface for graph clients.
+from voice_studio.core.media_source import (
+    FORMATS, LOCAL_FORMATS, MAX_DURATION_MS, SPEECH_WINDOW_MS, input_window,
+    milliseconds, probe_source, stream_labels, validate_fragment_tail,
+)
 from voice_studio.mod_runtime import analysis_run, layer_fingerprint
 
-from decimal import Decimal, InvalidOperation
 from copy import deepcopy
 from functools import lru_cache
-import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -36,7 +38,7 @@ from voice_studio.core.media_resources import run_batch_stage
 from voice_studio.core.voice_registry_lock import serialize_voice_windows
 from voice_studio.mods.errors import ModError
 from voice_studio.speech.media_transcript import (
-    FORMATS, analyze_visual_track, attach_person_evidence,
+    analyze_visual_track, attach_person_evidence,
     render_srt, transcribe_media, transcribe_wav,
 )
 from voice_studio.speech.speaker_diarization import detect_turns
@@ -47,147 +49,13 @@ from voice_studio.vision.scene_sampling import DEFAULT_OBJECT_SAMPLING
 from voice_studio.vision.video_scene import review_scene
 from voice_studio.vision.shot_moodbook import build_moodbook
 
-MAX_DURATION_MS = 7_200_000
-SPEECH_WINDOW_MS = 120_000
 FPS_STEP_MS = 40
 ID_BLOCK = 1_000_000
 NO_SPEECH = "В файле не найдено разборчивой речи."
-LOCAL_FORMATS = ("-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS)
 SHOWINFO_TIMES = re.compile(r"\bpts_time:([\d]+(?:\.\d+)?)\b")
 SPEAKER_FIELDS = (
     "speaker", "speakerNumber", "linkedSpeakerNumber", "profileSpeakerNumber", "visualSpeakerNumber",
 )
-
-
-def milliseconds(value):
-    """Convert finite container seconds to playback milliseconds, without float drift."""
-    try:
-        number = Decimal(str(value))
-        return round(number * 1000) if number.is_finite() else None
-    except InvalidOperation:
-        return None
-
-
-def stream_labels(row):
-    """Keep bounded display labels and declared HDR transfer information for graph readers."""
-    tags = row.get("tags") or {}
-    result = {}
-    name = tags.get("title") or tags.get("handler_name")
-    if isinstance(name, str):
-        name = " ".join(name[:256].split())
-        if name and name not in {"SoundHandler", "VideoHandler"}:
-            result["trackName"] = name[:96]
-    language = tags.get("language")
-    if isinstance(language, str) and language.isalpha() and 2 <= len(language) <= 3 and language != "und":
-        result["language"] = language
-    transfer = row.get("color_transfer")
-    if transfer in ("smpte2084", "arib-std-b67"):
-        result["hdrTransfer"] = "PQ" if transfer == "smpte2084" else "HLG"
-    return result
-
-
-def validate_fragment_tail(source):
-    """Reject a dangling movie fragment even when ffprobe reports a playable prefix."""
-    pending = False
-    with source.open("rb", buffering=0) as stream:
-        end = os.fstat(stream.fileno()).st_size
-        offset = 0
-        # Skip payloads, including the entire mdat of ordinary non-fragmented movies.
-        for index in range(65_536):
-            if offset >= end:
-                break
-            if index % 256 == 0:
-                check_cancelled()
-            stream.seek(offset)
-            header = stream.read(8)
-            if len(header) < 8:
-                break
-            kind = header[4:]
-            if kind == b"moof":
-                if pending:
-                    break
-                pending = True
-            length = int.from_bytes(header[:4], "big")
-            header_size = 8
-            if length == 1:
-                header_size = 16
-                length = int.from_bytes(stream.read(8), "big")
-            elif length == 0:
-                length = end - offset
-            if length < header_size or offset + length > end:
-                break
-            if kind == b"mdat" and length > header_size:
-                pending = False
-            offset += length
-        else:
-            # An unscanned suffix is not by itself evidence of corruption.
-            return
-    if pending:
-        raise ValueError("Последний фрагмент MP4 не завершён. Проверь исходную запись.")
-
-
-def probe_source(source, *, timeout=15):
-    """Read local media metadata or raise a diagnostic without exposing external stderr."""
-    source = Path(source)
-    if not source.is_absolute() or not source.is_file():
-        raise ValueError("Укажи абсолютный путь к локальному медиафайлу.")
-    try:
-        raw = analysis_check_output(
-            ["ffprobe", "-v", "error", *LOCAL_FORMATS, "-show_entries",
-             "format=format_name,start_time,duration:stream=index,codec_type,start_time,duration,width,height,color_transfer:"
-             "stream_tags=title,handler_name,language:stream_disposition=attached_pic,timed_thumbnails:stream_side_data=rotation",
-             "-of", "json", str(source)],
-            stderr=subprocess.DEVNULL, timeout=min(15, max(.001, timeout)),
-        )
-    except FileNotFoundError as exc:
-        raise ValueError("ffprobe не найден в PATH процесса AG Media. Установи FFmpeg и перезапусти Studio или MCP.") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("ffprobe не успел прочитать параметры медиафайла.") from exc
-    except subprocess.CalledProcessError as exc:
-        raise ValueError("ffprobe запустился, но не прочитал медиафайл. Проверь формат и целостность файла.") from exc
-    except OSError as exc:
-        raise ValueError("Не удалось запустить ffprobe. Проверь доступ к исполняемому файлу.") from exc
-
-    try:
-        info = json.loads(raw)
-        container = info.get("format", {})
-        origin = milliseconds(container.get("start_time")) or 0
-        streams = []
-        for row in info.get("streams", []):
-            kind = row.get("codec_type")
-            flags = row.get("disposition", {})
-            if kind not in {"audio", "video"} or flags.get("attached_pic") or flags.get("timed_thumbnails"):
-                continue
-            start = milliseconds(row.get("start_time"))
-            start = max(0, start - origin) if start is not None else 0
-            length = milliseconds(row.get("duration"))
-            stream = {"index": row["index"], "kind": kind, "startMs": start, "durationMs": length}
-            stream.update(stream_labels(row))
-            width, height = row.get("width"), row.get("height")
-            if kind == "video" and width and height:
-                rotation = next((part["rotation"] for part in row.get("side_data_list", []) if "rotation" in part), 0)
-                if rotation % 180:
-                    width, height = height, width
-                stream.update(width=width, height=height)
-            streams.append(stream)
-        duration = milliseconds(container.get("duration"))
-        if duration is not None and 0 < origin < duration and "matroska" in container.get("format_name", "").split(","):
-            # Matroska segment durations are on the container clock, including a positive origin.
-            duration -= origin
-        if duration is None:
-            duration = max((row["startMs"] + (row["durationMs"] or 0) for row in streams), default=0)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise ValueError("ffprobe вернул некорректные параметры медиафайла.") from exc
-    if "mov" in (container.get("format_name") or "").split(","):
-        validate_fragment_tail(source)
-    audio = next((row for row in streams if row["kind"] == "audio"), None)
-    video = next((row for row in streams if row["kind"] == "video"), None)
-    if not (audio or video):
-        raise ValueError("В файле нет дорожек видео или звука.")
-    if not 1 <= duration <= MAX_DURATION_MS:
-        raise ValueError("Граф поддерживает локальные файлы длительностью до двух часов.")
-    return {"kind": "video" if video else "audio", "durationMs": duration,
-            "hasAudio": audio is not None, "streams": streams}
 
 
 def spans(duration, window_ms=SPEECH_WINDOW_MS):
@@ -198,12 +66,6 @@ def spans(duration, window_ms=SPEECH_WINDOW_MS):
 def interval(start, end, status, **facts):
     """Describe the coverage of one analysis stage on the original clock."""
     return {"startMs": start, "endMs": end, "status": status, **facts}
-
-
-def input_window(source, start, end):
-    """Select an accurate decoded interval on the container playback clock."""
-    return [*LOCAL_FORMATS, "-ss", f"{start / 1000:.3f}",
-            "-t", f"{(end - start) / 1000:.3f}", "-i", str(source)]
 
 
 @lru_cache(maxsize=32)
