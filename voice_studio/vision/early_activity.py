@@ -64,8 +64,8 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
         limit = 1 if decoded is not None else 2
         if masks is not None:
             limit = 3
-        for _, _, start, end in windows[:limit]:
-            if done.is_set():
+        for index, (_, _, start, end) in enumerate(windows[:limit]):
+            if done.is_set() and not finish_scene_tail(worker, windows, index, cancel):
                 break
             try:
                 report = raw_activity_window(source, None, 0, formats, start, end, [], None, worker,
@@ -78,20 +78,49 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
                 break
 
 
+def finish_scene_tail(worker, windows, index, cancel):
+    """Complete one short mask window after speech, only for an admitted scene.
+
+    Abandoning the last fraction of a window blocks the entire scene until
+    speaker scoring finishes. Never wait for a full new window on this path.
+    """
+    if not getattr(worker, "finish_scene_tail", False) or cancel.is_set():
+        return False
+    if not index or index != len(windows) - 1 or len(worker.scene_masks) != index:
+        return False
+    _, _, start, end = windows[index]
+    return 0 < end - start <= 2000
+
+
 def take_workers(plan, command, width):
     """Join the private sessions once, and only for the same ordered window plan."""
     state = CURRENT.get()
     if not state or state["taken"]:
         return None
     state["taken"] = True
-    state["done"].set()
-    if plan != state["plan"] or command != state["command"] or width != len(state["workers"]):
+    original_width = len(state["workers"])
+    shrink = original_width == 3 and width == 2 and state.get("scene_requested")
+    if plan != state["plan"] or command != state["command"] or (width != original_width and not shrink):
         state["cancel"].set()
+        state["done"].set()
         return None
+    if state.get("scene_requested"):
+        for worker in state["workers"]:
+            worker.finish_scene_tail = True
+    state["done"].set()
     for task in state["tasks"]:
         check_cancelled()
         task.result()
     workers = state["workers"]
+    if shrink:
+        # Scene masks are plain data on the parent. Retire the surplus native
+        # worker before scoring and keep the other scans on their owning pipes.
+        for worker in workers[width:]:
+            worker.close_child()
+        workers = workers[:width]
+        for worker in workers:
+            worker.prepared_width = original_width
+        event("activity_resize", prepared_lanes=original_width, lanes=width)
     event("activity_prepared", windows=sum(len(w.prepared) for w in workers))
     return workers
 

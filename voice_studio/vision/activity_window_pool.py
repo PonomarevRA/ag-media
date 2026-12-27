@@ -92,11 +92,16 @@ def ordered_windows(plan, command, imports, measure):
         # is still being scored. Output stays ordered and each child remains serial.
         ahead = enabled() and os.getenv("AG_MEDIA_ASD_LOOKAHEAD", "1") == "1"
         capacity = width * 2 if ahead else width
+        prepared_width = getattr(workers[0], "prepared_width", width)
         pending = deque()
         try:
             for index, window in enumerate(plan):
                 check_cancelled()
-                lane = index % width
+                # Keep each surviving scan on its original worker. Distribute
+                # missing windows across the reduced pool for normal inference.
+                lane = index % prepared_width
+                if lane >= width:
+                    lane = (index // prepared_width) % width
                 pending.append(submit_with_context(lanes[lane], run, window, workers[lane]))
                 if len(pending) == capacity:
                     yield first_window(pending)

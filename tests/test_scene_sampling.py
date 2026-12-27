@@ -22,6 +22,27 @@ def frames_at(fps, count):
 
 
 class SceneSamplingTests(TestCase):
+    def test_transient_native_png_uses_fast_lossless_settings(self):
+        """Use the fast lossless encoder for native crops and leave JPEG untouched."""
+        from unittest.mock import Mock
+        from voice_studio.vision.scene.decoding import decode_samples
+
+        plan = [{"sourceFrame": 0}, {"sourceFrame": 3}]
+        run = Mock()
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for options in ({"native": True}, {"lossless": True}, {}):
+                decode_samples(run, ["-i", "source.mp4"], folder, plan, **options)
+                args = run.call_args.args[0]
+                self.assertEqual(args[args.index("-frames:v") + 1], "2")
+                if options:
+                    self.assertEqual(args[args.index("-compression_level") + 1], "2")
+                    self.assertEqual(args[args.index("-pix_fmt") + 1], "rgb24")
+                    self.assertTrue(args[-1].endswith(".png"))
+                else:
+                    self.assertNotIn("-compression_level", args)
+                    self.assertTrue(args[-1].endswith(".jpg"))
+
     def test_parallel_ocr_default_and_override_with_frame_changes_disabled(self):
         """Use the standard scene schedule independently of frame-change detection."""
         manifest = next(item for item in manifests() if item["id"] == MOD_ID)

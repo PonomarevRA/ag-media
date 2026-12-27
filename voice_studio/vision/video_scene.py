@@ -347,17 +347,23 @@ def analyze_scene_frames(folder, request, cv2, *, ocr=None):
         return measure_scene_frames(folder, request, cv2, ocr=ocr)
     with primary_worker(folder, request, cv2, prepare_primary_ocr, graphic_preparation_parallel) as pending:
         primary, pool, graphics = pending
-        return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary,
-                                    auxiliary=pool, graphics=graphics)
+        # A dedicated, bounded pool avoids waiting behind OCR in the auxiliary lane.
+        edges = (ThreadPoolExecutor(max_workers=2, thread_name_prefix="ui-edge")
+                 if graphic_preparation_parallel() else nullcontext(None))
+        with edges as edge_pool:
+            return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary,
+                                        auxiliary=pool, graphics=graphics, edge_pool=edge_pool)
 
 
-def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxiliary=None, graphics=None):
+def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxiliary=None,
+                         graphics=None, edge_pool=None):
     """
     Measure the ordered samples in folder and return a scene report for request.
 
     Use the worker cv2 runtime and optional ocr budget. With a primary OCR future,
     defer all screen passes until its result is available, then reuse auxiliary
-    and graphics for native crops. Cancellation and primary failures propagate.
+    and graphics for native crops. The optional edge pool works within one
+    image at a time. Cancellation and primary failures propagate.
     """
     from voice_studio.vision.camera_motion import CameraMotion
     from voice_studio.vision.depth_scene import annotate_depth
@@ -372,7 +378,7 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
     colors = {}
     camera = CameraMotion()
     screens = SceneScreens(folder, request, cv2, decode_samples)
-    ui_activity = UIActivity()
+    ui_activity = UIActivity(edge_pool=edge_pool)
     motion_seconds = 0
     for sample, path, image in objects.samples():
         if graphics is not None and sample["ocr"]:

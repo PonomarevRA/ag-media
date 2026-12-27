@@ -80,6 +80,8 @@ def start_scene(stack, source, work, formats, sampling, faces, scan, mosaic, pre
         stack.callback(state["done"].set)
     stack.callback(job.cancel.set)
     job.future = submit_with_context(pool, job.run, source, sampling, state, scan, mosaic, preview, connection)
+    if state is not None:
+        state["scene_requested"] = True
     return job
 
 

@@ -101,23 +101,37 @@ def outline_at_box(view, box):
     return {'box': list(box), **facts} if facts else None
 
 
-def outline_candidates(image):
+def channel_edges(view, edge_pool=None):
+    """Union independent Canny maps without losing isoluminant colour boundaries."""
+    import cv2
+
+    channels = cv2.split(view)
+    if edge_pool is not None and len(channels) == 3 and view.shape[0] * view.shape[1] >= 200_000:
+        # Keep the caller busy and finish this frame before reusing any input.
+        pending = [edge_pool.submit(cv2.Canny, plane, 25, 70) for plane in channels[:2]]
+        edges = cv2.Canny(channels[2], 25, 70)
+        for task in pending:
+            cv2.bitwise_or(edges, task.result(), dst=edges)
+        return edges
+    edges = cv2.Canny(channels[0], 25, 70)
+    for plane in channels[1:]:
+        cv2.bitwise_or(edges, cv2.Canny(plane, 25, 70), dst=edges)
+    return edges
+
+
+def outline_candidates(image, *, edge_pool=None):
     """Propose at most 64 large thin rectangles of any color, excluding solid regions.
 
     Analysis is bounded to 960 pixels per dimension and 512 contours. Border color,
     contrast and geometry are observations, with no activity or identity meaning.
     """
     import cv2
-    import numpy as np
     height, width = image.shape[:2]
     if not height or not width:
         return []
     view = analysis_view(image)
     height, width = view.shape[:2]
-    # Channel edges detect equally bright colors that grayscale would discard.
-    edges = np.zeros((height, width), np.uint8)
-    for channel in cv2.split(view):
-        edges = cv2.bitwise_or(edges, cv2.Canny(channel, 25, 70))
+    edges = channel_edges(view, edge_pool)
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     contours = sorted(contours, key=cv2.contourArea, reverse=True)[:MAX_CONTOURS]
     candidates = []

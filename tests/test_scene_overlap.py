@@ -249,6 +249,24 @@ class SceneTests(unittest.TestCase):
 class WarmupTests(unittest.TestCase):
     """Bound the private import hint to an admitted scene worker and its source future."""
 
+    def test_only_complete_a_short_tail_for_an_admitted_scene(self):
+        """A final partial window may join a matching plan, never a cancelled one."""
+        from voice_studio.vision import early_activity as early
+        from voice_studio.vision.video_activity_chunks import activity_windows
+
+        windows = list(activity_windows(60060))[::3]
+        worker = SimpleNamespace(scene_masks={0: {}, 1: {}})
+        cancel = Event()
+        self.assertFalse(early.finish_scene_tail(worker, windows, 2, cancel))
+        worker.finish_scene_tail = True
+        self.assertTrue(early.finish_scene_tail(worker, windows, 2, cancel))
+        self.assertFalse(early.finish_scene_tail(worker, list(activity_windows(69000))[::3], 2, cancel))
+        worker.scene_masks.clear()
+        self.assertFalse(early.finish_scene_tail(worker, windows, 2, cancel))
+        worker.scene_masks.update({0: {}, 1: {}})
+        cancel.set()
+        self.assertFalse(early.finish_scene_tail(worker, windows, 2, cancel))
+
     def test_prepares_same_worker(self):
         """The warmup must run before decoding finishes, with zero extra worker instances."""
         from unittest.mock import Mock

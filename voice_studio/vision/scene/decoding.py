@@ -49,7 +49,9 @@ def decode_samples(ffmpeg, inputs, folder, plan, *, thumbnails=False, native=Fal
     filter_file.write_text(filters, encoding="utf-8")
     png = native or lossless
     encoding = ["-pix_fmt", "rgb24"] if png else ["-q:v", "3"]
-    if lossless:
+    if png:
+        # Native UI crops are transient too. Reduce deflate work without
+        # changing the RGB pixels used for text or layout measurements.
         encoding.extend(["-compression_level", "2"])
     output = "%04d.png" if png else "%04d.jpg"
     ffmpeg([*inputs, "-map", "0:V:0", "-an", "-sn", "-filter_threads", "2", "-filter_script:v", str(filter_file),

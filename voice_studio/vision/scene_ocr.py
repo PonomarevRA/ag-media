@@ -174,15 +174,37 @@ def stream_crops(sessions, binary, paths, deadline):
         if now >= deadline:
             break
         chunk = paths[offset:offset + width]
-        # Bound one stalled worker and leave time for an independent recovery process.
-        rows = sessions.read(binary, chunk, min(deadline, now + 8))
+        # The leased lane budgets initial compilation separately from warm reads.
+        rows = sessions.read(binary, chunk, deadline)
         if rows is None:
             break
         results.extend(rows)
     return results
 
 
-def vision_batches(binary, jobs, workers, *, timeout=40):
+def large_local_start(sessions, count):
+    """Reserve a single initialization for long streams with no resident OCR service."""
+    from voice_studio.vision.ocr_session import Sessions
+
+    return (isinstance(sessions, Sessions) and sessions.remote is None
+            and count >= 48 and not any(lane.starts for lane in sessions.lanes))
+
+
+def start_local_stream(sessions, binary, paths, deadline, scope):
+    """Initialize one lane and allow splitting only after a prompt response."""
+    from voice_studio.vision.ocr_session import CHUNK_SECONDS
+
+    if scope is not None:
+        scope.engine_started()
+    started = monotonic()
+    # The native protocol replies only at the end of a group. Isolate startup
+    # from the cost of the other images and keep the first real reading.
+    rows = sessions.read(binary, paths[:1], deadline)
+    fast = monotonic() - started < CHUNK_SECONDS
+    return rows, fast and len(sessions.lanes) >= 2
+
+
+def vision_batches(binary, jobs, workers, *, timeout=40, allow_fallback=False):
     """Run up to two native batches while preserving crop order and fallback alignment."""
     from voice_studio import inference_pilot
     from voice_studio.vision.ocr_session import ACTIVE, Sessions
@@ -202,22 +224,27 @@ def vision_batches(binary, jobs, workers, *, timeout=40):
         paths = paths[len(prefix_rows):]
         if not paths:
             return prefix_rows
+        if allow_fallback and sessions.startup_stalled():
+            return prefix_rows + [None] * len(paths)
         timeout = max(0, deadline - monotonic())
+
+    batch_deadline = monotonic() + timeout
 
     def read(items):
         """Preserve alignment and allow a failed batch to fall back independently."""
         try:
             if scope is not None:
                 scope.engine_started()
-            remaining = timeout
+            remaining = batch_deadline - monotonic()
             if sessions:
-                deadline = monotonic() + timeout
-                prefix = stream_crops(sessions, binary, items, deadline)
+                prefix = stream_crops(sessions, binary, items, batch_deadline)
                 if len(prefix) == len(items):
                     return prefix
+                if allow_fallback and sessions.startup_stalled():
+                    return prefix + [None] * (len(items) - len(prefix))
                 if scope is not None:
                     scope.engine_started()
-                return prefix + read_once(items[len(prefix):], deadline - monotonic())
+                return prefix + read_once(items[len(prefix):], batch_deadline - monotonic())
             return read_once(items, remaining)
         except (OSError, ValueError, subprocess.SubprocessError):
             return [None] * len(items)
@@ -236,7 +263,20 @@ def vision_batches(binary, jobs, workers, *, timeout=40):
             pass
         return [None] * len(items)
 
-    if workers == 1 or len(paths) < 12:
+    # Two fresh Vision processes can both block on the same model compilation.
+    # Feed the first batch through one stream, then allow the usual parallel splits.
+    can_split = not isinstance(sessions, Sessions) or any(lane.starts for lane in sessions.lanes)
+    if allow_fallback and timeout >= 40 and large_local_start(sessions, len(paths)):
+        rows, can_split = start_local_stream(sessions, binary, paths, batch_deadline, scope)
+        if rows is None:
+            if sessions.startup_stalled():
+                return prefix_rows + [None] * len(paths)
+            return prefix_rows + read_once(paths, batch_deadline - monotonic())
+        prefix_rows.extend(rows)
+        paths = paths[len(rows):]
+        inference_pilot.event("ocr_first_group", crops=len(rows), remaining=len(paths),
+                              parallel=can_split and workers > 1 and len(paths) >= 12)
+    if not can_split or workers == 1 or len(paths) < 12:
         return prefix_rows + read(paths)
     middle = len(paths) // 2
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -262,10 +302,15 @@ def native_batch_complete(rows):
     return True
 
 
-def native_readings(jobs, workers, compile_missing, adaptive_retry):
+def native_readings(jobs, workers, compile_missing, adaptive_retry, *, allow_fallback=False):
     """Try compatible Vision code first, repairing only invalid slots within the deadline."""
     from voice_studio import inference_pilot
+    from voice_studio.vision.ocr_session import ACTIVE, Sessions
 
+    sessions = ACTIVE.get()
+    can_bypass = allow_fallback and isinstance(sessions, Sessions)
+    if can_bypass and sessions.startup_stalled():
+        return [None] * len(jobs)
     bundled = None
     if (inference_pilot.enabled() and hasattr(inference_pilot, "bundled_helper") and sys.platform == "darwin"
             and os.getenv("VOICE_SCENE_OCR", "auto") != "tesseract"):
@@ -280,16 +325,19 @@ def native_readings(jobs, workers, compile_missing, adaptive_retry):
 
     timeout = 6 if adaptive_retry else 40
     deadline = monotonic() + timeout
-    # Reserve time to recover a stalled first batch instead of silently switching OCR engines.
+    # A long local batch uses one real crop to initialize the helper. Charge
+    # startup and both halves to the same pass, still bounded by the lane limit.
     initial = min(25, timeout) if len(jobs) >= 12 else timeout
-    batches = vision_batches(bundled, jobs, workers, timeout=initial)
+    if can_bypass and large_local_start(sessions, len(jobs)):
+        initial = timeout
+    batches = vision_batches(bundled, jobs, workers, timeout=initial, allow_fallback=can_bypass)
     missing = []
     for index, batch in enumerate(batches):
         if not native_batch_complete(batch):
             batches[index] = None
             missing.append(index)
     inference_pilot.event("scene_ocr_bundle", crops=len(jobs), failed=len(missing), workers=workers)
-    if not missing or deadline <= monotonic():
+    if not missing or deadline <= monotonic() or (can_bypass and sessions.startup_stalled()):
         return batches
     try:
         # The stock builder can take up to 25 seconds. Keep retries within the batch budget.
@@ -326,7 +374,8 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
     fallback_ready = command and all((TESSDATA / f"{lang}.traineddata").is_file() for lang in ("rus", "eng"))
     try:
         if backend != "tesseract":
-            native = native_readings(jobs, workers, compile_vision or not fallback_ready, adaptive_retry)
+            native = native_readings(jobs, workers, compile_vision or not fallback_ready, adaptive_retry,
+                                     allow_fallback=bool(fallback_ready) and backend != "apple-ocr")
             if native is not None:
                 batches = native
                 stages["apple-vision"] = "partial" if None in batches else "ok"

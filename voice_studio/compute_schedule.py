@@ -64,7 +64,9 @@ class GeometryJob:
         from voice_studio.vision.geometry_track import build_samples, MAX_GROUPS
 
         path, clock = geometry_input(self.source, formats)
-        if clock is None or path == self.source.resolve():
+        # The original decoder also supplies a verified clock. Only the raw
+        # transport needs a separate, validated shared frame store.
+        if clock is None:
             return
         frames, native = clock
         cuts = set(starts)
@@ -96,6 +98,7 @@ class GeometryJob:
             if self.signature is None:
                 self.close()
                 return
+            self.input_path = path
             self.clock = clock
             self.request = request
             self.boundaries = boundaries
@@ -138,7 +141,7 @@ class GeometryJob:
         rows, elapsed = self.future.result()
         check_cancelled()
         path, clock = geometry_input(self.source, formats)
-        if not rows or clock != self.clock or identity(path) != self.signature:
+        if not rows or path != self.input_path or clock != self.clock or identity(path) != self.signature:
             return None
         if [row["timeMs"] for row in rows] != [sample["timeMs"] for sample in self.request["samples"]]:
             inference_pilot.event("scheduler_incomplete", received=len(rows), expected=len(self.request["samples"]))

@@ -11,6 +11,10 @@ from time import monotonic
 from voice_studio import inference_pilot, service_pool
 
 ACTIVE = ContextVar("scene_vision_sessions", default=None)
+# The first request can compile Vision models on the Neural Engine. Leave
+# room in the 25 s primary pass for a reply without slowing down warm calls.
+STARTUP_SECONDS = 24
+CHUNK_SECONDS = 8
 
 
 class Lane:
@@ -20,6 +24,7 @@ class Lane:
         """Start the child only when the first Vision crop reaches this lane."""
         self.process = None
         self.starts = self.calls = self.errors = 0
+        self.startup_stalled = False
 
     def close(self):
         """Reap even a stalled helper and discard any partial response."""
@@ -44,20 +49,37 @@ class Lane:
         return rows
 
     def read(self, pool, binary, paths, deadline):
-        """Limit both writes and reads to the existing native batch budget."""
+        """Allow one cold initialization, always respecting the caller's earlier deadline."""
+        started = monotonic()
+        if started >= deadline:
+            return None
+        cold = self.process is None
+        limit = STARTUP_SECONDS if cold else CHUNK_SECONDS
+        stop = min(deadline, started + limit)
         self.calls += 1
         try:
-            if self.process is None:
+            if cold:
                 self.process = subprocess.Popen([str(binary), "--stream"], stdin=subprocess.PIPE,
                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 self.starts += 1
             reply = pool.submit(self.exchange, self.process, paths)
-            rows = reply.result(timeout=max(0, deadline - monotonic()))
+            rows = reply.result(timeout=max(0, stop - monotonic()))
             # Vision returns null for an unreadable crop and [] for a valid blank image.
             if rows and all(row is None for row in rows):
                 raise ValueError("Vision could not process any crop")
+            self.startup_stalled = False
+            if cold:
+                inference_pilot.event("ocr_stream_ready", elapsed_ms=round((monotonic() - started) * 1000))
             return rows
-        except (OSError, ValueError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            elapsed = monotonic() - started
+            # Vision can also return only nulls after a slow, failed model load.
+            # A short adaptive retry or a single unreadable image is not such a signal.
+            failed_load = isinstance(error, TimeoutError) or (elapsed >= CHUNK_SECONDS and len(paths) > 1)
+            if cold and failed_load and deadline >= started + STARTUP_SECONDS:
+                self.startup_stalled = True
+            inference_pilot.event("ocr_stream_error", cold=cold, reason=type(error).__name__,
+                                  crops=len(paths), elapsed_ms=round(elapsed * 1000))
             self.errors += 1
             self.close()
             return None
@@ -82,6 +104,14 @@ class Sessions:
         self.ready = LifoQueue()
         for lane in self.lanes:
             self.ready.put(lane)
+
+    def startup_stalled(self):
+        """Keep using a surviving stream even when its sibling failed to initialize."""
+        if any(lane.process is not None for lane in self.lanes):
+            return False
+        if self.remote is not None and self.remote.startup_stalled:
+            return True
+        return any(lane.startup_stalled for lane in self.lanes)
 
     def read(self, binary, paths, deadline):
         """Return a lane on all paths so retries can start a fresh process."""

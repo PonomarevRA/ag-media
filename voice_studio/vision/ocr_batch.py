@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from voice_studio import inference_pilot as pilot, service_pool
 from voice_studio.core.worker_process import worker_command
+from voice_studio.vision.ocr_session import STARTUP_SECONDS
 
 LIMIT = 12
 TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -35,6 +36,7 @@ class Remote:
         self.lock = Lock()
         self.client = self.folder = None
         self.disabled = False
+        self.startup_stalled = False
 
     def close(self):
         """Release this connection while retaining native workers for the next scene."""
@@ -70,6 +72,7 @@ class Remote:
         rows = answer.pop("rows")
         if not isinstance(rows, list) or len(rows) != len(paths):
             raise ValueError("Misaligned Vision batch")
+        self.startup_stalled = answer.get("startup_stalled") is True
         pilot.event("ocr_batch", crops=len(paths), **answer)
         return rows
 
@@ -83,7 +86,10 @@ class Remote:
             width = LIMIT * workers
             for start in range(0, len(paths), width):
                 chunk = paths[start:start + width]
-                rows.extend(self._request(chunk, min(deadline, monotonic() + 8)))
+                # Only the service knows whether the selected lanes are already warm.
+                rows.extend(self._request(chunk, min(deadline, monotonic() + STARTUP_SECONDS + 1)))
+                if self.startup_stalled:
+                    break
         except (OSError, ValueError, ImportError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
             self.close()
             self.disabled = True
@@ -146,7 +152,9 @@ class Dispatcher:
         """Never return another session's rows, including after missing or stale files."""
         replies = [None] * len(requests)
         paths, ranges = [], []
-        deadline = monotonic() + 8
+        # Keep the earliest client deadline. Lane starts its own native timer
+        # after queue admission so dispatch time cannot hide a startup timeout.
+        deadline = float("inf")
         for i, (session, _) in enumerate(requests):
             tokens = session.pop("tokens")
             try:
@@ -163,10 +171,11 @@ class Dispatcher:
         self.sequence += 1
         rows, calls = self._read(paths, deadline)
         starts = sum(lane.starts for lane in self.lanes)
+        stalled = all(lane.startup_stalled for lane in self.lanes[:calls])
         for index, start, stop in ranges:
             payload = dict(rows=rows[start:stop], pid=os.getpid(), group=self.sequence,
                            clients=len(ranges), group_crops=len(paths), native_calls=calls,
-                           lifetime_starts=starts)
+                           lifetime_starts=starts, startup_stalled=stalled)
             replies[index] = json.dumps(payload, allow_nan=False).encode()
         return replies
 

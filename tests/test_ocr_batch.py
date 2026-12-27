@@ -34,6 +34,7 @@ class DispatchTests(TestCase):
         return [Path(p).read_bytes()[0] for p in paths]
 
     starts = 1
+    startup_stalled = False
 
     def request(self, indices):
         """Build a valid ordered message as received by the SDK dispatch callback."""
@@ -77,6 +78,59 @@ class DispatchTests(TestCase):
             rows = remote.prefix(None, self.paths[:14], 1, monotonic() + 2)
         self.assertEqual(rows, [[]]*12)
         self.assertTrue(remote.disabled)
+        self.assertEqual(set(self.root.iterdir()), set(self.paths))
+
+    def test_service_accepts_a_slow_first_exchange(self):
+        """Both sides allow compilation while preserving each caller's absolute deadline."""
+        remote = batch.Remote()
+        remote.folder = self.root
+        remote.client = Mock()
+        seen = []
+
+        def exchange(packet, timeout):
+            """Pass one real metadata packet through the dispatcher with a simulated cold lane."""
+            self.assertGreater(timeout, 17.5)
+            session = {}
+            batch.cost(session, packet)
+            return self.dispatch([(session, packet)])[0]
+
+        def cold_read(pool, binary, paths, deadline):
+            """Report how much budget reaches the native lane after transport."""
+            seen.append(deadline - monotonic())
+            return [[] for _ in paths]
+
+        remote.client.request.side_effect = exchange
+        with patch.object(remote, "connect"), patch.object(self, "read", side_effect=cold_read):
+            rows = remote.prefix(None, self.paths[:2], 1, monotonic() + 25)
+        self.assertEqual(rows, [[], []])
+        self.assertGreater(seen[0], 17.5)
+        self.assertLessEqual(seen[0], 25)
+        self.assertEqual(set(self.root.iterdir()), set(self.paths))
+
+    def test_stalled_service_keeps_only_the_answered_group(self):
+        """A real lane timeout must stop this client's next group, even after queue admission."""
+        remote = batch.Remote()
+        remote.folder = self.root
+        remote.client = Mock()
+        lane = Lane()
+        self.dispatch.lanes = [lane]
+        self.dispatch.io = Mock()
+        self.dispatch.io.submit.return_value.result.side_effect = TimeoutError()
+
+        def exchange(packet, timeout):
+            """Use the service's packet validation and deadline propagation."""
+            session = {}
+            batch.cost(session, packet)
+            return self.dispatch([(session, packet)])[0]
+
+        remote.client.request.side_effect = exchange
+        with patch.object(remote, "connect"), patch("subprocess.Popen"):
+            rows = remote.prefix(None, self.paths, 1, monotonic() + 40)
+        self.assertEqual(rows, [None] * 12)
+        self.assertEqual(lane.starts, 1)
+        self.assertTrue(lane.startup_stalled)
+        self.assertTrue(remote.startup_stalled)
+        self.assertEqual(remote.client.request.call_count, 1)
         self.assertEqual(set(self.root.iterdir()), set(self.paths))
 
 

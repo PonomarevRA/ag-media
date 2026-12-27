@@ -39,13 +39,14 @@ def _valid_box(box):
 class UIActivity:
     """Bounded per-shot ROI measurements; optional seeds never assert observed presence."""
 
-    def __init__(self, region_seeds=(), *, discovery_interval_ms=2000):
+    def __init__(self, region_seeds=(), *, discovery_interval_ms=2000, edge_pool=None):
         """Keep 24x24 signatures; region_seeds are normalized boxes supplied by a caller.
 
         Seeds allow static arbitrary interfaces to be studied before a border appears.
         A seed is an unverified measurement ROI, not a detected window or participant.
         """
         self.panels = []
+        self.edge_pool = edge_pool
         self.samples = []
         self.previous = {}
         self.truncated = False
@@ -98,7 +99,7 @@ class UIActivity:
         view = analysis_view(image)
         live = [row for row in self.panels if row['shot'] == shot and 'retiredMs' not in row]
         discover = not live or self.last_discovery is None or stamp-self.last_discovery >= self.discovery_interval_ms
-        candidates = outline_candidates(view) if discover else []
+        candidates = outline_candidates(view, edge_pool=self.edge_pool) if discover else []
         if discover:
             self.last_discovery = stamp
         for candidate in candidates:

@@ -471,7 +471,7 @@
       "summary": "Schedule one bounded geometry pass when a scene publishes its verified frame clock.",
       "summaryRu": "Schedule one bounded geometry pass when a scene publishes its verified frame clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "5fc33e75e4c292eaada6b2f209fac674dec5536f7228da0583aa5856547eb6a0"
+      "sha256": "b2e2dba0ef82f4bfcad119d18063f85dc43b87f79cdd2a85971732fb5c73b2ab"
     },
     {
       "path": "voice_studio/core/accelerators.py",
@@ -2535,7 +2535,7 @@
       "summary": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryRu": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "2caab6b90b5326b73e607058bfcefe6cafdf809988b542f483a3c368c11864af"
+      "sha256": "e35b957c552d4980fbf144545b1241292e7fed987e82efce8b302396ad60ea6a"
     },
     {
       "path": "voice_studio/vision/activity_worker_session.py",
@@ -2687,7 +2687,7 @@
       "summary": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryRu": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c72010ba1905957380a8857f1c28276aefc224607301fbda4408dd8e8d4ac082"
+      "sha256": "2c8d4230c99a609dbd2b2a0c40c3e668b9f16d6dc54d76be0e005842bb262863"
     },
     {
       "path": "voice_studio/vision/face_appearance.py",
@@ -3303,7 +3303,7 @@
       "summary": "Group private Vision crop requests across uploads, preserving each caller's order.",
       "summaryRu": "Group private Vision crop requests across uploads, preserving each caller's order.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "bbcff707add7ff1bff8b2c92842fda8592d951d862082a4cd4c03f6cb221b68a"
+      "sha256": "e6aa2bc200c8cc30f16806029bcad0cbc27d1fae26b9074250f57381de2ccd36"
     },
     {
       "path": "voice_studio/vision/ocr_frame_quality.py",
@@ -3319,7 +3319,7 @@
       "summary": "Share at most two native Vision processes during one scene analysis.",
       "summaryRu": "Share at most two native Vision processes during one scene analysis.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "7b2979c54b2d065152ab0946f2098e57e88a3da95bedbc8e8256753612aabcbd"
+      "sha256": "0be5757b39aa8ce2759b44b91ca72e6e50e2474dc04716ac68976894c4bf3194"
     },
     {
       "path": "voice_studio/vision/ocr_texture_retry.py",
@@ -3439,7 +3439,7 @@
       "summary": "Select native video frames for geometry and scene analysis without importing either worker.",
       "summaryRu": "Select native video frames for geometry and scene analysis without importing either worker.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1cf553e94dd50f55c63ec9f685ce0dd5e294b3939b3bda84429eb45bca5ecad0"
+      "sha256": "0e67ddd3144eead6e0b73d3a61ff24bb40201ed7d3c6a62358d0b756df360b62"
     },
     {
       "path": "voice_studio/vision/scene/mosaics.py",
@@ -3535,7 +3535,7 @@
       "summary": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryRu": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "11b320ea044b870ae94393bcfede356a7fe1107e19f1f7344787711b79c160ac"
+      "sha256": "8695e8f6aead106f2d89a6ff9b6dc17d85d936d00c238943cf384db438e5dc16"
     },
     {
       "path": "voice_studio/vision/scene_ocr_reuse.py",
@@ -3551,7 +3551,7 @@
       "summary": "Start scene inference from prepared face geometry, validating every input before use.",
       "summaryRu": "Start scene inference from prepared face geometry, validating every input before use.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "6a7be1d3c5418316cddd8f3645f80ed1eae87c078d76c887ccde8d67e6d37c17"
+      "sha256": "83abdf7a1dae0e663b5d01ff4f28e16964cd30d1a72230961334e323b5379293"
     },
     {
       "path": "voice_studio/vision/scene_prefetch.py",
@@ -3887,7 +3887,7 @@
       "summary": "Track sampled visual anchors without inferring speech, people, or identity.",
       "summaryRu": "Track sampled visual anchors without inferring speech, people, or identity.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c3ff22b85f423079f5f92a317914f48f09d26c265261449b1b7eb53c987670a9"
+      "sha256": "1263355c6572cf9ec7885e566b8622ade1c4c6aff279037b392921ba420c118c"
     },
     {
       "path": "voice_studio/vision/ui_static_regions.py",
@@ -3895,7 +3895,7 @@
       "summary": "Cheap, color-independent geometry proposals from an already decoded BGR frame.",
       "summaryRu": "Cheap, color-independent geometry proposals from an already decoded BGR frame.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "5ba9525ddeee55fb324db199b77d7386e081ae848c774ce0d03cd1fbfc938947"
+      "sha256": "5a9e54f6802fc1690788ad318d70bf8e7dc69daac29a160ba4ddcf4a40a92222"
     },
     {
       "path": "voice_studio/vision/vehicle_body_color.py",
@@ -3959,7 +3959,7 @@
       "summary": "Plan local scene OCR and object recognition without re-running face detection.",
       "summaryRu": "Plan local scene OCR and object recognition without re-running face detection.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "95fa170ad99703581fbef468e4c7f7c88c1b35e9a972d3c668b6992ab6bfdde5"
+      "sha256": "3f6eb136ef96b0fe0860e8f439e6ab8dc78799a823b75508d14ececfd85c9da0"
     },
     {
       "path": "voice_studio/vision/video_sync.py",

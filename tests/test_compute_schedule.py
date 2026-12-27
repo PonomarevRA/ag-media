@@ -61,6 +61,23 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(self.measure.call_count, 1)
         self.assertEqual(self.measure.call_args.args[3]["workerLimit"], 2)
 
+    def test_original_requires_verified_clock_and_stable_path(self):
+        """Schedule a verified original and reject a changed path or missing clock."""
+        self.store.return_value = SOURCE.resolve(), None
+        with self.scope():
+            scheduler.scene_ready("mp4", [], {})
+            self.assertIsNone(self.finish())
+        self.measure.assert_not_called()
+        self.store.return_value = SOURCE.resolve(), CLOCK
+        with self.scope():
+            scheduler.scene_ready("mp4", [], {})
+            self.assertTrue(self.finish()[0])
+        with self.scope():
+            scheduler.scene_ready("mp4", [], {})
+            self.store.return_value = Path("/other"), CLOCK
+            self.assertIsNone(self.finish())
+        self.assertEqual(self.measure.call_count, 2)
+
     def test_budget(self):
         """Honor resource pressure at upload and again when scene work starts."""
         self.assertEqual(scheduler.geometry_width(HOST, 10), 2)

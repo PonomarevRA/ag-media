@@ -18,6 +18,22 @@ from voice_studio.graph.media_graph_store import MediaGraphStore, identify
 
 
 class GenericUIActivityTests(unittest.TestCase):
+    def test_pooled_channel_edges_match_independent_canny_maps(self):
+        """Compare complete edge maps, including the small-image serial path."""
+        from concurrent.futures import ThreadPoolExecutor
+        from voice_studio.vision.ui_static_regions import channel_edges
+
+        noise = np.random.default_rng(7).integers(0, 256, (540, 960, 3), dtype=np.uint8)
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(pool, 'submit', wraps=pool.submit) as submit:
+            for view in (noise[:60], noise, self.frame((30, 255, 0))):
+                reference = np.zeros(view.shape[:2], np.uint8)
+                for plane in cv2.split(view):
+                    reference |= cv2.Canny(plane, 25, 70)
+                np.testing.assert_array_equal(channel_edges(view, pool), reference)
+                np.testing.assert_array_equal(channel_edges(view), reference)
+            self.assertEqual(submit.call_count, 4)
+            self.assertEqual(outline_candidates(view, edge_pool=pool), outline_candidates(view))
+
     def frame(self, color=(255, 90, 30), *, filled=False, box=(20, 40, 300, 210), background=0):
         """Create a source-independent thin rectangle on a constant background."""
         image = np.full((360, 640, 3), background, np.uint8)

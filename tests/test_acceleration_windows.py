@@ -8,6 +8,29 @@ from voice_studio.vision import activity_window_pool as windows
 
 
 class WindowTests(unittest.TestCase):
+    def test_lower_memory_reuses_two_original_lanes_and_retires_the_third(self):
+        """Keep both session affinity and output order after the live budget falls."""
+        from unittest.mock import Mock
+        from voice_studio.vision import early_activity as early
+
+        plan = list(range(7))
+        workers = [SimpleNamespace(index=i, prepared=set(), close_child=Mock()) for i in range(3)]
+        state = dict(done=Event(), cancel=Event(), taken=False, plan=plan, command=["asd"],
+                     workers=workers, tasks=[], scene_requested=True)
+        token = early.CURRENT.set(state)
+        self.addCleanup(early.CURRENT.reset, token)
+
+        def measure(window, worker):
+            """Capture the actual lane used for each logical window."""
+            workers[2].close_child.assert_called_once_with()
+            return window, worker.index
+
+        with patch.object(windows, "activity_lanes", return_value=2):
+            pairs = list(windows.ordered_windows(plan, ["asd"], [], measure))
+        self.assertEqual(pairs, list(enumerate([0, 1, 0, 0, 1, 1, 0])))
+        self.assertFalse(state["cancel"].is_set())
+        self.assertEqual(len(state["workers"]), 3)
+
     def test_tail_and_order(self):
         """Do not drop the last two reports of a three-lane stream."""
         with patch.object(windows,"activity_lanes",return_value=3):

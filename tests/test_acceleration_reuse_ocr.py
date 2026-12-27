@@ -193,3 +193,141 @@ class StreamRecoveryTests(unittest.TestCase):
         self.assertIsNone(lane.read(executor, "unused", ["image"], monotonic() + 10))
         self.assertIsNone(lane.process)
         child.wait.assert_called_once()
+
+    def test_cold_start_then_warm_and_short_deadlines(self):
+        """A slow initial compilation must not cost a second process or extend a caller deadline."""
+        from time import monotonic
+        from unittest.mock import Mock
+        from voice_studio import inference_pilot
+        from voice_studio.vision import ocr_session, scene_ocr
+
+        pool = Mock()
+        waits = []
+
+        def delayed_reply(timeout):
+            """Model 17.5 seconds before the first result without sleeping in the suite."""
+            waits.append(timeout)
+            if len(waits) == 1 and timeout < 17.5:
+                raise TimeoutError()
+            return [[]]
+
+        pool.submit.return_value.result.side_effect = delayed_reply
+        binary = inference_pilot.ROOT / 'bin/scene-ocr'
+        with patch.dict(os.environ, AG_MEDIA_OCR_BATCH="0"), patch.object(ocr_session.subprocess, "Popen") as start:
+            scope = ocr_session.Sessions(pool)
+            for seconds in (25, 40, 6):
+                self.assertEqual(scene_ocr.stream_crops(scope, binary, ["a"], monotonic() + seconds), [[]])
+            self.assertEqual(start.call_count, 1)
+            self.assertGreater(waits[0], 17.5)
+            self.assertLessEqual(waits[0], 25)
+            self.assertLessEqual(waits[1], 8)
+            self.assertLessEqual(waits[2], 6)
+            self.assertIsNone(scope.read(binary, ["expired"], monotonic() - 1))
+            self.assertEqual(len(waits), 3)
+
+    def test_first_group_avoids_duplicate_compilation(self):
+        """Open one stream for the initial group, then permit the regular split."""
+        from unittest.mock import Mock
+        from voice_studio import inference_pilot
+        from voice_studio.vision import ocr_session, scene_ocr
+
+        binary = inference_pilot.ROOT / "bin/scene-ocr"
+        jobs = [(i, str(i)) for i in range(24)]
+        with patch.dict(os.environ, AG_MEDIA_OCR_BATCH="0"):
+            scope = ocr_session.Sessions(Mock())
+        token = ocr_session.ACTIVE.set(scope)
+        self.addCleanup(ocr_session.ACTIVE.reset, token)
+        with patch.object(scene_ocr, "stream_crops", side_effect=lambda s, b, items, d: items) as send:
+            self.assertEqual(scene_ocr.vision_batches(binary, jobs, 2), [j[1] for j in jobs])
+            self.assertEqual(send.call_count, 1)
+            scope.lanes[0].starts = 1
+            self.assertEqual(scene_ocr.vision_batches(binary, jobs, 2), [j[1] for j in jobs])
+            self.assertEqual(send.call_count, 3)
+
+    def test_large_batch_warms_one_stream_before_ordered_split(self):
+        """Keep one shared deadline, then return both halves in original order."""
+        from unittest.mock import Mock
+        from voice_studio import inference_pilot
+        from voice_studio.vision import ocr_session, scene_ocr
+
+        binary = inference_pilot.ROOT / "bin/scene-ocr"
+        jobs = [(i, str(i)) for i in range(121)]
+        with patch.dict(os.environ, AG_MEDIA_OCR_BATCH="0"):
+            scope = ocr_session.Sessions(Mock())
+        scope.schedule = None
+        token = ocr_session.ACTIVE.set(scope)
+        self.addCleanup(ocr_session.ACTIVE.reset, token)
+        with patch.object(scope, "read", return_value=["0"]) as warm, \
+             patch.object(scene_ocr, "stream_crops", side_effect=lambda s, b, items, d: items) as send:
+            rows = scene_ocr.vision_batches(binary, jobs, 2, allow_fallback=True)
+        self.assertEqual(rows, [job[1] for job in jobs])
+        self.assertEqual(warm.call_count, 1)
+        self.assertEqual(warm.call_args.args[1], ["0"])
+        self.assertEqual(send.call_count, 2)
+        for call in send.call_args_list:
+            self.assertEqual(call.args[-1], warm.call_args.args[-1])
+
+    def test_large_batch_slow_or_stalled_start_never_launches_two_helpers(self):
+        """Preserve the budget, positions and single-lane path under pressure."""
+        from unittest.mock import Mock
+        from voice_studio import inference_pilot
+        from voice_studio.vision import ocr_session, scene_ocr
+
+        binary = inference_pilot.ROOT / "bin/scene-ocr"
+        jobs = [(i, str(i)) for i in range(121)]
+        with patch.dict(os.environ, AG_MEDIA_OCR_BATCH="0"):
+            scope = ocr_session.Sessions(Mock())
+        token = ocr_session.ACTIVE.set(scope)
+        self.addCleanup(ocr_session.ACTIVE.reset, token)
+        for reply in (["0"], None):
+            with patch.object(scene_ocr, "monotonic", side_effect=[1, 1, 21, 21]), \
+                 patch.object(scope, "read", return_value=reply) as warm, \
+                 patch.object(scope, "startup_stalled", return_value=True), \
+                 patch.object(scene_ocr, "stream_crops", side_effect=lambda s, b, items, d: items) as send:
+                rows = scene_ocr.vision_batches(binary, jobs, 2, allow_fallback=True)
+            self.assertEqual(rows, [job[1] for job in jobs] if reply else [None] * len(jobs))
+            self.assertEqual(warm.call_count, 1)
+            self.assertEqual(warm.call_args.args[1:], (["0"], 41))
+            self.assertEqual(send.call_count, int(bool(reply)))
+            if reply:
+                self.assertEqual(send.call_args.args[-1], 41)
+
+    def test_cold_timeout_uses_existing_repair_for_each_crop(self):
+        """Only automatic OCR can skip repeated cold starts, and only for this scene."""
+        from unittest.mock import Mock
+        from voice_studio import inference_pilot
+        from voice_studio.vision import ocr_session, scene_ocr
+
+        pool = Mock()
+        pool.submit.return_value.result.side_effect = TimeoutError()
+        binary = inference_pilot.ROOT / 'bin/scene-ocr'
+        jobs = [(index, str(index), None, 80, 40) for index in range(3)]
+        self.enterContext(patch.dict(os.environ, AG_MEDIA_OCR_BATCH="0", VOICE_SCENE_OCR="auto"))
+        self.enterContext(patch.object(scene_ocr.sys, 'platform', 'darwin'))
+        self.enterContext(patch.object(inference_pilot, 'enabled', return_value=True))
+        self.enterContext(patch.object(inference_pilot, 'bundled_helper', return_value=binary))
+        self.enterContext(patch.object(scene_ocr, 'vision_binary', return_value=None))
+        self.enterContext(patch.object(scene_ocr.shutil, "which", return_value="tesseract"))
+        self.enterContext(patch.object(Path, "is_file", return_value=True))
+        self.enterContext(patch.object(scene_ocr, "stage_threads", return_value=2))
+        self.enterContext(patch.object(scene_ocr.subprocess, "check_output", side_effect=AssertionError("relaunch")))
+        start = self.enterContext(patch.object(ocr_session.subprocess, 'Popen'))
+        repair = self.enterContext(patch.object(scene_ocr, 'read_tesseract', side_effect=lambda _, path, *a, **k: words(path)))
+        scope = ocr_session.Sessions(pool)
+        token = ocr_session.ACTIVE.set(scope)
+        self.addCleanup(ocr_session.ACTIVE.reset, token)
+        for _ in range(2):
+            rows, stages = scene_ocr.read_batches(jobs, page_mode=11, compile_vision=True, backend=None)
+            self.assertEqual(rows, [words(str(i)) for i in range(3)])
+            self.assertEqual(stages, {'apple-vision': 'partial', 'tesseract': 'ok'})
+        self.assertEqual(start.call_count, 1)
+        self.assertEqual(repair.call_count, 6)
+        self.assertTrue(scope.startup_stalled())
+        self.assertFalse(ocr_session.Sessions(pool).startup_stalled())
+        pool.submit.return_value.result.side_effect = None
+        pool.submit.return_value.result.return_value = [[], [], []]
+        rows, stages = scene_ocr.read_batches(jobs, page_mode=11, compile_vision=True, backend="apple-ocr")
+        self.assertEqual(rows, [[], [], []])
+        self.assertEqual(stages, {'apple-vision': 'ok'})
+        self.assertEqual(start.call_count, 2)
+        self.assertFalse(scope.startup_stalled())
