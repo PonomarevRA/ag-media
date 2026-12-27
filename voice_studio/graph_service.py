@@ -7,15 +7,17 @@ from pathlib import Path
 from selectors import DefaultSelector, EVENT_READ, EVENT_WRITE
 import subprocess
 import sys
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 
 from voice_studio import inference_pilot as policy
+from voice_studio.core import memory_budget
 from voice_studio.core.analysis_cancel import check_cancelled
-from voice_studio.graph_resident import ResidentPlanner, sdk_root
+from voice_studio.graph_resident import PLANNER_MIB, ResidentPlanner, sdk_root
 from voice_studio.task_graph import schedule, validate, MAX_LINE
 
 PROFILE = Path(__file__).resolve().with_name("docker-syscalls.json")
+DOCKER_MIB = 160
 
 
 def select_backend():
@@ -50,7 +52,7 @@ def native_command():
     expected = Path(__file__).with_name("task_graph.py").read_bytes()
     if not script.is_file() or script.stat().st_size != len(expected) or script.read_bytes() != expected:
         raise OSError("Container planner version mismatch")
-    return [str(binary), "--netns", "--timeout-ms", "900000", "--memory-mib", "96",
+    return [str(binary), "--netns", "--timeout-ms", "900000", "--memory-mib", str(PLANNER_MIB),
             str(root), "/usr/local/bin/python3", "-I", "-B", "-S", "-u", "/task_graph.py"]
 
 
@@ -61,7 +63,7 @@ def command():
         raise OSError("local engine or profile unavailable")
     return ["docker", "--host", "unix://" + socket, "run", "--rm", "-i", "--pull=never",
             "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-            "--pids-limit=16", "--memory=160m", "--user", "10000:10000",
+            "--pids-limit=16", f"--memory={DOCKER_MIB}m", "--user", "10000:10000",
             "--security-opt", "seccomp=" + str(PROFILE), "ag-media-graph:pilot"]
 
 
@@ -112,6 +114,12 @@ def verify(graph, starts):
                 raise ValueError("capacity violation")
 
 
+def _release_on_exit(proc, lease):
+    """Reap idle exits too. This watcher owns only its original child's grant."""
+    proc.wait()
+    lease.release()
+
+
 class Planner:
     """Serialize numeric requests. Busy callers compute locally without queuing."""
 
@@ -119,12 +127,18 @@ class Planner:
         """Start the service lazily, with a cooldown after failures."""
         self.lock = Lock()
         self.child = None
+        self.watcher = None
         self.retry_at = 0
         self.verified = {}
         self.backend = None
         self.resident = None
 
     def close(self):
+        """Keep shutdown from detaching a child partway through a launch or restart."""
+        with self.lock:
+            self._close_locked()
+
+    def _close_locked(self):
         """Release the private endpoint or send EOF to the external planner."""
         self.verified.clear()
         if self.resident is not None:
@@ -132,6 +146,7 @@ class Planner:
                 self.resident.close()
             self.resident = None
         proc, self.child = self.child, None
+        watcher, self.watcher = self.watcher, None
         if proc is None:
             return
         try:
@@ -146,6 +161,32 @@ class Planner:
         finally:
             with suppress(OSError):
                 proc.stdout.close()
+            # A timed-out child keeps its original watcher until it really exits.
+            if watcher is not None and proc.returncode is not None:
+                watcher.join(timeout=1)
+
+    def _start(self, backend):
+        """Charge the configured container limit once per pipe-based child."""
+        native = backend == "native"
+        args = native_command() if native else command()
+        lease = memory_budget.reserve(PLANNER_MIB if native else DOCKER_MIB)
+        try:
+            self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          stderr=subprocess.DEVNULL, bufsize=0)
+        except BaseException:
+            lease.release()
+            raise
+        try:
+            watcher = Thread(target=_release_on_exit, args=(self.child, lease), daemon=True)
+            watcher.start()
+        except RuntimeError as error:
+            # Do not leave an unsupervised child running after thread exhaustion.
+            with suppress(OSError):
+                self.child.kill()
+            _release_on_exit(self.child, lease)
+            raise OSError("Cannot monitor planner exit") from error
+        self.watcher = watcher
+        os.set_blocking(self.child.stdin.fileno(), False)
 
     def _request(self, backend, payload):
         """Keep the SDK and the two pipe-based transports strictly separate."""
@@ -154,13 +195,10 @@ class Planner:
                 self.resident = ResidentPlanner()
             return self.resident.request(payload)
         if self.child and self.child.poll() is not None:
-            self.close()
+            self._close_locked()
         cold = self.child is None
         if cold:
-            args = native_command() if backend == "native" else command()
-            self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                          stderr=subprocess.DEVNULL, bufsize=0)
-            os.set_blocking(self.child.stdin.fileno(), False)
+            self._start(backend)
         result = exchange(self.child, payload, monotonic() + (5 if cold else .75))
         return result, self.child.pid, cold
 
@@ -173,7 +211,7 @@ class Planner:
             return schedule(graph), "local"
         try:
             if backend != self.backend:
-                self.close()
+                self._close_locked()
                 self.backend = backend
                 self.retry_at = 0
             if backend == "local" or monotonic() < self.retry_at:
@@ -195,7 +233,7 @@ class Planner:
             policy.event("graph_service", backend=backend, cold=cold, pid=pid, tasks=len(result))
             return result, "ag-container-" + backend
         except BaseException as exc:
-            self.close()
+            self._close_locked()
             if not isinstance(exc, (ImportError, ValueError, OSError, subprocess.SubprocessError, RecursionError)):
                 raise
             check_cancelled()

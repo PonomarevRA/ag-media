@@ -1,5 +1,6 @@
 """Manager admission, eviction and pressure tests without loading native models."""
 import os
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ class ManagerTests(unittest.TestCase):
         self.manager = m.ModelManager()
         self.closed = []
         self.enterContext(patch.dict(os.environ, {"AG_MEDIA_PILOT":"1","AG_MEDIA_RESIDENT_MIB":"1000",
+                                                 "AG_MEMORY_BUDGET_DIR":self.enterContext(TemporaryDirectory()),
                                                  "VOICE_VIDEO_PARALLEL":"1","AG_MEDIA_PILOT_DEVICE":"auto",
                                                  "AG_MEDIA_PILOT_IDLE_SECONDS":"90"},clear=True))
         self.enterContext(patch.object(m,"host_memory_mib",return_value=32768))

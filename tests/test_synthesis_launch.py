@@ -56,6 +56,7 @@ class AutomaticTests(TestCase):
         self.log = self.root / "launch.events"
         self.enterContext(patch.dict(os.environ, dict(
             AG_MEDIA_PILOT="1", AG_MEDIA_PILOT_HOME=str(self.root), AG_MEDIA_PILOT_EVENTS=str(self.log),
+            AG_MEMORY_BUDGET_DIR=str(self.root),
             VOICE_F5_CHECKPOINT=str(self.path), VOICE_CPU_BUDGET="1",
         ), clear=True))
         root = Path(launch.__file__).resolve().parents[1]

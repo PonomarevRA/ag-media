@@ -21,6 +21,11 @@ Request routing, stored materials, history and bounded local file serving; not m
 | `voice_studio/app/dialogue_audit_service.py` | Validate and serialize source-bound dialogue audits for UI and local agents. |
 | `voice_studio/app/dub_comparison.py` | Resolve the current local blind dubbing comparison without exposing its key. |
 | `voice_studio/app/first_run.py` | Prepare local transcription from a checkout, then open the Studio. |
+| `voice_studio/app/http_analysis.py` | Translate validated media requests into analysis options and bounded uploads. |
+| `voice_studio/app/http_assets.py` | Serve the Studio shell, bundled wiki and ephemeral preview files. |
+| `voice_studio/app/http_dubbing.py` | Expose comparison audio, translation and dubbing within a validated Studio request. |
+| `voice_studio/app/http_models.py` | Handle model and mod management after same-origin admission. |
+| `voice_studio/app/http_recordings.py` | Handle studio recordings, recognition trials and audio processing. |
 | `voice_studio/app/http_transport.py` | HTTP transport for the studio's loopback server. |
 | `voice_studio/app/image_analysis.py` | Adapt a bounded browser image upload to the same local vision worker used by screenshot MCP. |
 | `voice_studio/app/interface_language.py` | Workspace-scoped interface preferences shared by desktop and browser loopback ports. |
@@ -33,6 +38,7 @@ Request routing, stored materials, history and bounded local file serving; not m
 | `voice_studio/app/shot_backgrounds.py` | Read source-bound background stills published for selected video intervals. |
 | `voice_studio/app/static_assets.py` | Shared UI asset catalogue and response policy, with no model or database imports. |
 | `voice_studio/app/studio.py` | Persist voice samples, queue model runs, and assemble approved audio. |
+| `voice_studio/app/studio_database.py` | Prepare the local voice workspace schema and recover interrupted jobs at startup. |
 | `voice_studio/app/studio_storage.py` | Inspect this Studio workspace and expire its explicitly registered disposable caches. |
 | `voice_studio/app/transcript_editor.py` | Store timed transcript material and revision-checked edits in the local studio. |
 | `voice_studio/app/ui_bridge.py` | Bounded, in-memory rendezvous between local MCP and an explicitly connected page. |
@@ -50,16 +56,24 @@ Shared stages, thread budgets, locks and cache lifetime reused by processing han
 | `voice_studio/core/analysis_cancel.py` | Propagate a Studio upload cancellation to its stage waits and child processes. |
 | `voice_studio/core/analysis_runs.py` | Collect bounded pipeline progress for the local Studio and graph MCP. |
 | `voice_studio/core/analysis_stages.py` | Report real analysis boundaries to optionally subscribed media clients. |
+| `voice_studio/core/container_sdk.py` | Find optional AG Container capabilities without importing a planner or starting a service. |
+| `voice_studio/core/full_weight_launch.py` | Admission for indivisible MLX checkpoints, including their speech codecs. |
 | `voice_studio/core/host_limits.py` | Detect process-visible resources without importing model libraries. |
+| `voice_studio/core/inference_memory.py` | Working-set estimates for native workers without a tensor layout or measured profile. |
 | `voice_studio/core/mcp_lanes.py` | Bound blocking MCP operations without blocking the server event loop or other media lanes. |
 | `voice_studio/core/media_event_bus.py` | Bounded job-local scheduling for graph publication and object enrichment. |
 | `voice_studio/core/media_limits.py` | Shared source limits; individual native inference windows remain bounded separately. |
 | `voice_studio/core/media_resources.py` | Plan CPU and memory for concurrent local media inference. |
+| `voice_studio/core/media_source.py` | Local media formats, playback-clock metadata and bounded FFmpeg input windows. |
+| `voice_studio/core/memory_budget.py` | Local cooperative admission in MiB, shared by Studio and the container SDK. |
+| `voice_studio/core/model_artifacts.py` | Pinned file identities shared by installation, calibration and model execution. |
 | `voice_studio/core/optional_runtime.py` | Find optional inference wheels installed outside the application bundle. |
 | `voice_studio/core/process_usage.py` | Collect process timings without requiring Unix-only resource counters. |
+| `voice_studio/core/service_endpoints.py` | Own and validate the private POSIX directory shared by a Studio and its workers. |
 | `voice_studio/core/storage_cache.py` | Coordinate regenerable storage with its readers across Studio and MCP processes. |
 | `voice_studio/core/storage_winlock.py` | Windows shared and exclusive leases on byte zero of the storage lock file. |
-| `voice_studio/core/synthesis_memory.py` | Account for weight plans and measured CPU worker memory in one Studio process. |
+| `voice_studio/core/synthesis_launch.py` | Compare loading strategies for one supported checkpoint, without loading ML libraries. |
+| `voice_studio/core/synthesis_memory.py` | Track local weight ceilings and share worker charges across Studio and SDK processes. |
 | `voice_studio/core/tool_names.py` | The finite page-operation allowlist; no legacy aliases or runtime imports. |
 | `voice_studio/core/voice_registry_lock.py` | Serialize writers to one source's private voice registry without locking UI parsing. |
 | `voice_studio/core/weight_plan.py` | Calibrate a reusable transformer prefix and one live block from local tensor sizes. |
@@ -123,6 +137,7 @@ Denoising, EQ, pauses, background events, music and measured intonation.
 | `voice_studio/audio/audio_processing.py` | Prepare a separate WAV preview with local noise reduction and broad EQ. |
 | `voice_studio/audio/audio_scene.py` | Classify independent music and sound cues on prepared audio and attach pitch evidence. |
 | `voice_studio/audio/capture_echo.py` | Conservative loudspeaker leakage removal for aligned 16 kHz microphone blocks. |
+| `voice_studio/audio/capture_filters.py` | Shared filter settings for screen audio, recognition copies and voice isolation. |
 | `voice_studio/audio/capture_isolation.py` | Music-aware dialogue isolation for the local screen capture worker. |
 | `voice_studio/audio/dialogue_pauses.py` | Measure edit-review intervals on the same millisecond clock as dialogue cues. |
 | `voice_studio/audio/dub_eq.py` | Classical voice EQ and loudness matching for a controlled listening comparison. |
@@ -333,6 +348,7 @@ Normalized observations, time windows, object identity/containment, provenance a
 | `voice_studio/graph/media_events.py` | Query saved graph observations and changes without rescanning the original. |
 | `voice_studio/graph/media_events_tracks.py` | Bounded comparisons of sampled, shot-local object tracks. |
 | `voice_studio/graph/media_graph_events.py` | Detach cumulative graph reports before asynchronous immutable publication. |
+| `voice_studio/graph/media_graph_evidence.py` | Small, paged answers for detector labels in a single immutable video snapshot. |
 | `voice_studio/graph/media_graph_expressions.py` | Keep facial-expression classifier evidence queryable with explicit temporal provenance. |
 | `voice_studio/graph/media_graph_frame.py` | Render a source frame at a media-graph time without storing screenshot blobs. |
 | `voice_studio/graph/media_graph_frame_cache.py` | Bounded process-local reuse of undecorated source PNGs and color measurements. |
@@ -405,9 +421,10 @@ TTS adapters, corpora, attempts, metrics, block assembly, dubbing timing and bac
 | `voice_studio/synthesis/pronunciation.py` | Literal, opt-in respellings shared by preview, synthesis and video dubbing. |
 | `voice_studio/synthesis/prosody_alignment.py` | Acoustic phrase placement and conservative F0 transfer, independent of any TTS model. |
 | `voice_studio/synthesis/prosody_evaluation.py` | Conservative experiment-only promotion rules; scores are proxies, never perceptual truth. |
+| `voice_studio/synthesis/qualification.py` | Use local matched comparisons to decide whether keeping a speech worker is worthwhile. |
 | `voice_studio/synthesis/reference_enrollment.py` | Inspect local takes and rank a clean representative for reference-based TTS. |
 | `voice_studio/synthesis/reference_selection.py` | Rank TTS references by signal quality within independently matched voices. |
-| `voice_studio/synthesis/resident.py` | One opt-in, private synthesis process per Studio host on POSIX. |
+| `voice_studio/synthesis/resident.py` | One private synthesis process per POSIX Studio host, explicitly enabled or qualified. |
 | `voice_studio/synthesis/russian_numbers.py` | Convert numeric expressions in Russian speech without modifying display text. |
 | `voice_studio/synthesis/russian_numeric_words.py` | Russian cardinal and ordinal word forms for deterministic speech preparation. |
 | `voice_studio/synthesis/russian_references.py` | Keep a bounded set of synthetic Russian prompts separate from human recordings. |

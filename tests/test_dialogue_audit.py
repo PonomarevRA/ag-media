@@ -4,15 +4,22 @@ import copy
 import json
 import os
 from pathlib import Path
+from subprocess import Popen
 import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 import wave
 
+from voice_studio.core import memory_budget
 from voice_studio.speech.dialogue_audit import AuditOptions, audit_dialogue, clean_windows
 from voice_studio.speech.dialogue_audit_runner import (AuditCancelled, decode_local, projected_suggestions,
                                                      run_audit, snippet_plan)
+
+
+def python_cli(command, **kwargs):
+    """Run a real fixture even when the Studio interpreter path contains spaces."""
+    return Popen([sys.executable, '-B', *command], **kwargs)
 
 
 def row(start, end, speaker=None, text=None):
@@ -229,11 +236,13 @@ class DialogueAuditRunnerTests(TestCase):
             root = Path(folder)
             executable = root / 'argument-whisper'
             executable.write_text(
-                f'#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\n'
+                'import json,sys\nfrom pathlib import Path\n'
                 'Path(sys.argv[sys.argv.index("-of")+1]+".json").write_text(json.dumps({"argv":sys.argv[1:]}))\n')
-            executable.chmod(0o755)
-            with patch('voice_studio.speech.recognition.CLI', executable), patch.dict(
-                    os.environ, {'VOICE_RESOURCE_PROFILE': 'throughput', 'VOICE_CPU_BUDGET': '1'}):
+            with patch('voice_studio.speech.recognition.CLI', executable), \
+                    patch('subprocess.Popen', side_effect=python_cli), \
+                    patch.object(memory_budget, '_free', return_value=2048), \
+                    patch.dict(os.environ, VOICE_RESOURCE_PROFILE='throughput', VOICE_CPU_BUDGET='1',
+                               AG_MEMORY_BUDGET_DIR=folder, AG_MEMORY_BUDGET_MIB='768'):
                 result = decode_local(root / 'in.wav', root / 'out', 'ru', root / 'model', lambda: None)
             self.assertEqual(result['argv'][result['argv'].index('-t') + 1], '1')
 
@@ -284,19 +293,23 @@ class DialogueAuditRunnerTests(TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             executable = root / 'sleep-whisper'
-            executable.write_text(f'#!{sys.executable}\nimport time\ntime.sleep(30)\n')
-            executable.chmod(0o755)
+            executable.write_text('import time\ntime.sleep(30)\n')
             calls = {'count': 0}
 
             def cancel_after_spawn():
                 """Allow process creation, then interrupt the poll loop."""
                 calls['count'] += 1
                 if calls['count'] >= 2:
+                    self.assertEqual(memory_budget.available_mib(), 0)
                     raise AuditCancelled('test')
 
-            with patch('voice_studio.speech.recognition.CLI', executable):
+            with patch('voice_studio.speech.recognition.CLI', executable), \
+                    patch('subprocess.Popen', side_effect=python_cli), \
+                    patch.dict(os.environ, AG_MEMORY_BUDGET_DIR=folder, AG_MEMORY_BUDGET_MIB='768'), \
+                    patch.object(memory_budget, '_free', return_value=2048):
                 with self.assertRaises(AuditCancelled):
                     decode_local(root / 'in.wav', root / 'out', 'ru', root / 'model', cancel_after_spawn)
+                self.assertEqual(memory_budget.available_mib(), 768)
             from voice_studio.speech.recognition import LOCK
             self.assertTrue(LOCK.acquire(blocking=False))
             LOCK.release()

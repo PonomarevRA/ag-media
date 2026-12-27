@@ -31,7 +31,8 @@ class FullWeightTests(unittest.TestCase):
     def setUp(self):
         """Make two shards and a speech codec whose headers push the sum above one MiB."""
         root = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, {"VOICE_MODELS_DIR": str(root)}, clear=True))
+        self.enterContext(patch.dict(os.environ, {"VOICE_MODELS_DIR": str(root),
+                                                 "AG_MEMORY_BUDGET_DIR": str(root)}, clear=True))
         self.enterContext(patch("voice_paths.MODELS_DIR", root))
         self.planner = self.enterContext(patch.object(synthesis_launch, "planner", return_value=sdk or True))
         self.pool = synthesis_memory._WorkerPool()

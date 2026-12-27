@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
 import os
-from voice_studio.core import host_limits
+from voice_studio.core import host_limits, memory_budget
 import re
 import subprocess
 import sys
@@ -70,7 +70,12 @@ class ModelManager:
             return Plan(threads, memory, 0, 1, False, False)
         with self.lock:
             if monotonic() - self.sample_time >= 1:
-                self.available = available_mib()
+                try:
+                    self.available = min(available_mib(strict=True), memory_budget.available_mib())
+                except memory_budget.MemoryBudgetError:
+                    # A missing shared forecast disables speculative work. Mandatory
+                    # launches will report their own definitive admission result.
+                    self.available = 0
                 self.sample_time = monotonic()
             free = min(memory, self.available)
         overlap = threads >= 8 and free >= 6144 and os.getenv("VOICE_VIDEO_PARALLEL") != "0"

@@ -100,7 +100,7 @@ def take_workers(plan, command, width):
 def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
     """Use short-lived request-private workers only on hosts with spare capacity."""
     from voice_studio.vision.video_revolver import probe_video, PYTHON, VISION
-    from voice_studio.vision.video_scene import ScanCancellation
+    from voice_studio.vision.scene.decoding import ScanCancellation
     budget = MANAGER.plan()
     requested = (flow_schedule.can_prepare(budget) if decoded is not None
                  else os.getenv("AG_MEDIA_PRELOAD_FACES", "0") == "1")

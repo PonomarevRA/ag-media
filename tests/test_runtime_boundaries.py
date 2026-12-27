@@ -52,6 +52,13 @@ class ImportBoundaryTests(unittest.TestCase):
             "speech.media_transcript": ("graph.media_graph_ingest",),
             "inference_queue": ("service_pool", "graph_resident"),
         }
+        for module in ("graph.media_stage_cache", "vision.early_activity", "vision.frame_changes",
+                       "vision.geometry_track", "vision.track_clarity", "vision.scene.decoding",
+                       "vision.scene.mosaics", "vision.scene.change_evidence", "vision.scene.objects",
+                       "vision.scene.primary_ocr", "vision.scene.screens", "vision.scene.worker_scope"):
+            limits[module] = ("vision.video_scene",)
+        for group in ("analysis", "assets", "dubbing", "models", "recordings"):
+            limits["app.http_" + group] = ("app.server",)
         for module, blocked in limits.items():
             with self.subTest(module=module):
                 for reference in studio_imports(module):

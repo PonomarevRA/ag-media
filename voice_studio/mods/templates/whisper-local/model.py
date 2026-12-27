@@ -7,6 +7,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from voice_paths import model_path
+from voice_studio.core import memory_budget
+from voice_studio.core.inference_memory import whisper_mib
 from voice_studio.speech.whisper_assets import whisper_cli
 
 
@@ -42,8 +44,9 @@ def run_with_weights(payload, weights):
             prefix = Path(work) / str(index)
             command.extend(["-f", source, "-of", str(prefix)])
             results.append(prefix.with_suffix(".json"))
-        subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=min(115, payload.get("timeout") or 115))
+        with memory_budget.reserve(whisper_mib(weights)):
+            subprocess.run(command, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=min(115, payload.get("timeout") or 115))
         # A truncated multibyte word token should not discard all other timed cues.
         transcripts = []
         for path in results:

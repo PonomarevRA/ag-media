@@ -32,7 +32,7 @@ class DockerlessTests(unittest.TestCase):
     def setUp(self):
         """Do not inherit developer settings or use the machine's Docker daemon."""
         self.folder = Path(self.enterContext(TemporaryDirectory()))
-        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.enterContext(patch.dict(os.environ, AG_MEMORY_BUDGET_DIR=str(self.folder), clear=True))
         self.docker = self.enterContext(patch.object(graph, "command", side_effect=AssertionError("Docker probed")))
         self.planner = self.enterContext(closing(graph.Planner()))
 

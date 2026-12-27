@@ -22,6 +22,7 @@ class ScheduleTests(TestCase):
         """Keep all calibration and event files in an empty temporary location."""
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch.dict(os.environ, {"AG_MEDIA_PILOT": "1",
+                                                "AG_MEMORY_BUDGET_DIR": str(self.folder),
                                                 "AG_MEDIA_PILOT_HOME": str(self.folder)}, clear=True))
         self.tuning = profile.Tuning(True, True, True, 4096, 2048, 2, 4, 192)
         self.plan = model_manager.Plan(12, 32768, 8192, 4, True, True)

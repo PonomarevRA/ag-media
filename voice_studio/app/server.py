@@ -14,49 +14,50 @@ import webbrowser
 
 from voice_paths import ensure_temporary_root, temporary_directory, workspace_temp
 from voice_studio.core.workspace_lock import workspace_lock
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from voice_studio.core.analysis_stages import ignore_progress, serialized_progress, stage
 from voice_studio.core.analysis_runs import AnalysisRuns
 from voice_studio.core.analysis_cancel import AnalysisCancelled, analysis_cancellation, check_cancelled
 from voice_studio.synthesis.engines import MAX_AUDIO, ROOT
-from voice_studio.synthesis.pronunciation import preview as preview_pronunciation
-from voice_studio.prosody.reference_take_matching import transcribe_reference_window
-from voice_studio.audio.audio_processing import process_wave
-from voice_studio.speech.asr_context_graph import VERSION as ASR_CONTEXT_VERSION, corrections
-from voice_studio.speech.recognition import recognize
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES, WHISPER_LANGUAGES
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_BYTES, compatibility_preview, transcribe_media, transcribe_stream
 from voice_studio.app.http_transport import LoopbackRequestHandler
 from voice_studio.app import interface_language, listening
-from voice_studio.app.dub_comparison import AUDIO_ROUTE, comparison_audio, comparison_labels, public_comparisons
 from voice_studio.app.media_pipeline import transcribe_uploaded_media
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES
 from voice_studio.vision.video_export import MAX_METADATA, export_video
-from voice_studio.synthesis.video_dub import build_video_dub, suggest_english
-from voice_studio.vision.person_layers import export_clothing_masks
 from voice_studio.app.live_capture import EXTENSION_ORIGIN, MAX_BYTES as MAX_LIVE_BYTES, LiveBusy, LiveCapture
-from voice_studio.audio.music_sample import music_sample
-from voice_studio.app.scroll_previews import MARKDOWN_PATH, PREVIEW_PATH, ScrollPreviews
 from voice_studio.app.studio import Studio, require_text
-from voice_studio.core.storage_cache import cache_lock, mark_cache_used
-from voice_studio.app.studio_storage import StudioStorage
-from voice_studio.vision.scene_sampling import DEFAULT_OBJECT_SAMPLING, OBJECT_SAMPLING
-from voice_studio.app.transcript_editor import MAX_DOCUMENT_BYTES, MAX_REVIEW_BODY_BYTES
+from voice_studio.prosody.reference_take_matching import transcribe_reference_window
 from voice_studio.prosody.revolver import review_prosody
-from voice_studio.mcp.web_graph import read_graph
-from voice_studio.app.wiki_assets import wiki_asset
-from voice_studio.mod_api import mod_operation
+from voice_studio.synthesis.pronunciation import preview as preview_pronunciation
 from voice_studio.mods.import_progress import ImportProgress
 from voice_studio.provision.jobs import ModelInstalls
+from voice_studio.core.storage_cache import cache_lock, mark_cache_used
+from voice_studio.app.studio_storage import StudioStorage
+from voice_studio.app.transcript_editor import MAX_DOCUMENT_BYTES, MAX_REVIEW_BODY_BYTES
+from voice_studio.mcp.web_graph import read_graph
 from voice_studio.mods import ModError
 from voice_studio.app.ui_bridge import UIBridge, handle_bridge
-from voice_studio.app.static_assets import STATIC
+from voice_studio.app import http_analysis, http_assets, http_dubbing, http_models, http_recordings
+
+# Keep the services used by existing embedders available through the server module.
+from voice_studio.app.http_analysis import DEFAULT_OBJECT_SAMPLING, OBJECT_SAMPLING, export_clothing_masks, music_sample
+from voice_studio.app.http_assets import MARKDOWN_PATH, PREVIEW_PATH, STATIC, ScrollPreviews, wiki_asset
+from voice_studio.app.http_dubbing import (
+    AUDIO_ROUTE, build_video_dub, comparison_audio, comparison_labels, public_comparisons, suggest_english,
+)
+from voice_studio.app.http_models import mod_operation
+from voice_studio.app.http_recordings import (
+    ASR_CONTEXT_VERSION, corrections, process_wave, recognize,
+)
 
 TRANSCRIPT_ROUTES = frozenset({
     "/api/transcript-materials", "/api/transcript-material", "/api/transcript-material-delete",
     "/api/transcript-cue", "/api/video-export",
 })
+
 
 class StudioServer(ThreadingHTTPServer):
     """Accept a browser's initial burst of module and stylesheet requests."""
@@ -123,62 +124,12 @@ class Handler(LoopbackRequestHandler):
             url = urlsplit(self.path)
             if url.path == "/api/interface-language":
                 self.reply(200, interface_language.read(self.server.studio.root))
-            elif url.path in {"/wiki", "/wiki/"}:
-                locale = parse_qs(url.query).get("ui", ["ru"])[0]
-                self.send_response(302)
-                self.send_header("Location", "/wiki/Home.html" if locale == "en" else "/wiki/Home-ru.html")
-                self.send_header("Content-Length", "0")
-                self.end_headers()
-            elif url.path.startswith("/wiki/"):
-                locale = parse_qs(url.query).get("ui", ["ru"])[0]
-                asset = wiki_asset(url.path, locale)
-                if asset:
-                    self._wiki_document = asset[1].startswith("text/html")
-                    try:
-                        self.file(*asset)
-                    finally:
-                        self._wiki_document = False
-                else:
-                    self.reply(404, {"error": "Страница документации не найдена."})
-            elif url.path in STATIC:
-                name, mime = STATIC[url.path]
-                self.file(ROOT / "web" / name, mime)
-            elif url.path == "/api/shot-background" or url.path.startswith("/api/shot-background-image/"):
-                from voice_studio.app.shot_backgrounds import serve_background
-                serve_background(self, url)
-            elif markdown := MARKDOWN_PATH.fullmatch(url.path):
-                path = self.server.scroll_previews.path(markdown[1], int(markdown[2]), markdown=True)
-                if path is None:
-                    self.reply(404, {"error": "Файл Markdown недоступен."})
-                else:
-                    self.file(path, "text/markdown; charset=utf-8", attachment="scroll-analysis.md")
-            elif preview := PREVIEW_PATH.fullmatch(url.path):
-                image = self.server.scroll_previews.read(preview[1], int(preview[2]))
-                if image is None:
-                    self.reply(404, {"error": "Временная склейка недоступна."})
-                else:
-                    self.send_response(200)
-                    self.send_header("Content-Type", "image/png")
-                    self.send_header("Content-Length", str(len(image)))
-                    self.end_headers()
-                    self.wfile.write(image)
+            elif http_assets.serve_asset(self, url, wiki_asset):
+                return
             elif url.path == "/api/video-dub-text-translation":
-                from voice_studio.synthesis.dub_text_translation import translation_status
-
-                query = parse_qs(url.query)
-                self.reply(200, translation_status(query.get("source", [None])[0], query.get("target", [None])[0]))
-            elif url.path == "/api/model-import-progress":
-                self.reply(200, self.server.model_import.read())
-            elif url.path == "/api/model-install":
-                self.reply(200, self.server.model_installs.inventory())
-            elif url.path == "/api/mods/pipeline":
-                self.reply(200, mod_operation("pipeline"))
-            elif url.path == "/api/mods/contracts":
-                self.reply(200, mod_operation("contracts"))
-            elif url.path == "/api/mods/models":
-                self.reply(200, mod_operation("models"))
-            elif url.path == "/api/mods":
-                self.reply(200, mod_operation("list"))
+                http_dubbing.translation_status_request(self, parse_qs(url.query))
+            elif http_models.read_models(self, url.path, mod_operation):
+                return
             elif url.path == "/api/storage":
                 self.reply(200, self.server.storage.inventory())
             elif url.path == "/api/transcription-languages":
@@ -192,21 +143,8 @@ class Handler(LoopbackRequestHandler):
             elif url.path == "/api/listening-history":
                 language = self.language(parse_qs(url.query, keep_blank_values=True))
                 self.reply(200, listening.history(self.server.studio, language))
-            elif url.path == "/api/dub-comparison":
-                comparisons = public_comparisons(self.server.studio.root)
-                self.reply(200, {"comparison": next(iter(comparisons), None), "comparisons": comparisons})
-            elif url.path == "/api/dub-comparison/reveal":
-                key = parse_qs(url.query).get("id", [None])[0]
-                if labels := comparison_labels(self.server.studio.root, key):
-                    self.reply(200, {"labels": labels})
-                else:
-                    self.reply(404, {"error": "Сравнение дубляжа недоступно."})
-            elif track := AUDIO_ROUTE.fullmatch(url.path):
-                path = comparison_audio(self.server.studio.root, *track.groups())
-                if path:
-                    self.file(path, "audio/wav", seekable=True)
-                else:
-                    self.reply(404, {"error": "Дорожка сравнения недоступна."})
+            elif http_dubbing.serve_comparison(self, url, public_comparisons, comparison_labels, comparison_audio):
+                return
             elif url.path == "/api/inference-queue":
                 from voice_studio.inference_queue import snapshot
                 self.reply(200, snapshot())
@@ -280,49 +218,13 @@ class Handler(LoopbackRequestHandler):
 
     def compare_recognizers(self, language, data):
         """Benchmark two enabled recognizers on one visible recording without changing routing."""
-        from voice_studio.mod_runtime import registry
-        from voice_studio.mods.benchmark import compare_models
+        return http_recordings.compare_recognizers(self, language, data)
 
-        key = data.get("recording")
-        candidates = data.get("candidates")
-        if not isinstance(candidates, list) or len(candidates) != 2:
-            raise ValueError("Выберите две модели распознавания.")
-        for candidate in candidates:
-            if (not isinstance(candidate, dict) or set(candidate) != {"id", "capability"}
-                    or not isinstance(candidate["id"], str)
-                    or candidate["capability"] not in ("speech.asr", "speech.asr.ru")):
-                raise ValueError("Выберите две модели распознавания.")
-        studio = self.server.studio
-        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
-            raise ValueError("Выбранная запись недоступна.")
-        path = studio.media / f"{key}.wav"
-        eligible = studio.rows("SELECT 1 FROM recordings WHERE id=? AND language=? AND archived=0 AND seconds<=30",
-                               (key, language))
-        if not eligible or path.is_symlink() or not path.is_file():
-            raise ValueError("Выберите запись до 30 секунд на текущем языке.")
-        reference = require_text(data.get("reference"), 500)
-        if not self.server.model_trial.acquire(blocking=False):
-            raise ValueError("Сравнение уже выполняется.")
-        try:
-            return compare_models(registry(), "speech.asr", candidates, path, reference, language=language,
-                                  include_transcript=True)
-        finally:
-            self.server.model_trial.release()
 
     def process_audio(self, language, data):
         """Stream an isolated processed copy of an existing visible recording."""
-        source = self.media_path(data.get("id"), language)
-        if source is None:
-            raise ValueError("Выбранная дорожка недоступна.")
-        reference = None
-        if data.get("auto") is True:
-            reference = self.media_path(data.get("reference"), language)
-            if reference is None or reference == source:
-                raise ValueError("Выбери другую дорожку как исходник для авто EQ.")
-        with temporary_directory() as folder:
-            output = Path(folder) / "processed.wav"
-            settings = process_wave(source, reference, output, data)
-            self.file(output, "audio/wav", metadata=settings)
+        http_recordings.process_audio(self, language, data, process_wave)
+
 
     @contextmanager
     def uploaded_media(self, limit=MAX_MEDIA_BYTES, *, overlay=False):
@@ -581,171 +483,63 @@ class Handler(LoopbackRequestHandler):
                 self.reply(200, listening.update_history(studio, language, self.body(4096)))
                 return
             if url.path == "/api/analysis-cancel":
-                payload = json.loads(self.body(1024))
-                run_id = payload.get("id") if isinstance(payload, dict) else None
-                if not isinstance(run_id, str) or not re.fullmatch(r"[a-f0-9]{32}", run_id):
-                    raise ValueError("Некорректный идентификатор анализа.")
-                self.reply(200, self.server.analysis_runs.cancel(run_id))
+                http_analysis.cancel_analysis(self)
                 return
             if url.path == "/api/analyze-image":
-                from voice_studio.app.image_analysis import analyze_image, image_options
-                from voice_studio.vision.image_input import MAX_SCREENSHOT_BYTES
-                options = image_options(query)
-                with self.uploaded_media(MAX_SCREENSHOT_BYTES) as path:
-                    def analyze(emit=ignore_progress):
-                        """Use the local vision-only path; never call the speech pipeline for a still image."""
-                        return analyze_image(path, options, emit=emit)
-                    if query.get("progress") == ["1"]:
-                        self.stream_analysis(analyze)
-                    else:
-                        self.reply(200, analyze())
+                http_analysis.analyze_still(self, query)
                 return
             if url.path == "/api/model-install":
-                payload = json.loads(self.body(1024))
-                if isinstance(payload, dict) and set(payload) == {"id", "cancel"} and payload["cancel"] is True:
-                    self.server.model_installs.cancel(payload["id"])
-                elif isinstance(payload, dict) and set(payload) == {"id"}:
-                    self.server.model_installs.start(payload["id"])
-                else:
-                    raise ValueError("Выберите набор моделей.")
-                self.reply(202, self.server.model_installs.inventory())
+                http_models.install_model(self)
                 return
-            if url.path.startswith('/api/mods/'):
-                try:
-                    data = json.loads(self.body(256 * 1024))
-                    operation = url.path.rsplit('/', 1)[1]
-                    if operation == "install":
-                        self.reply(200, self.server.model_import.run(data))
-                    else:
-                        self.reply(200, mod_operation(operation, data))
-                except (ModError, ValueError, TypeError) as exc:
-                    self.reply(400, {'error': str(exc)[:500]})
+            if url.path.startswith("/api/mods/"):
+                http_models.update_mod(self, url.path, mod_operation)
                 return
-            if url.path == '/api/dialogue-audit':
-                from voice_studio.app.dialogue_audit_service import audit_media, atomic_json
-                with self.uploaded_media(MAX_UPLOAD_BYTES, overlay=True) as (path, report):
-                    report_path = path.with_name('audit-report.json')
-                    atomic_json(report_path, report)
-                    def operation(emit=ignore_progress):
-                        """Stream a separate check while preserving the uploaded speech material."""
-                        return audit_media(studio.root, path, report_path, rerun=query.get('rerun') == ['1'],
-                                           transient_source=True, emit=emit)
-                    if query.get('progress') == ['1']:
-                        self.stream_analysis(operation)
-                    else:
-                        self.reply(200, operation())
+            if url.path == "/api/dialogue-audit":
+                http_analysis.audit_dialogue(self, query)
                 return
             if url.path in {"/api/transcribe-media", "/api/transcribe-capture"}:
-                clip = url.path == "/api/transcribe-media"
-                count = query.get("speaker_count", [None])[0]
-                object_sampling = query.get("object_sampling", [DEFAULT_OBJECT_SAMPLING])[0]
-                if object_sampling not in OBJECT_SAMPLING:
-                    raise ValueError("Неизвестная частота поиска предметов.")
-                people_count = query.get("people_count")
-                if people_count is not None and people_count not in (["0"], ["1"]):
-                    raise ValueError("Для подсчёта людей выбери 0 или 1.")
-                from voice_studio.graph.media_stage_selection import query_stage_names
-                self.receive_media(self.transcription_language(query, language, clip=clip),
-                                   selected_stages=query_stage_names(query, "selected_stages"),
-                                   force_stages=query_stage_names(query, "force_stages"),
-                                   object_reconciliation=query.get("object_reconciliation") == ["1"],
-                                   clip_languages=clip, speakers=query.get("speakers") == ["1"],
-                                   speaker_count=int(count) if count is not None else None,
-                                   merge_similar=query.get("merge_similar") == ["1"],
-                                   quality=query.get("quality") == ["1"], visual=query.get("visual") == ["1"],
-                                   body=query.get("body") == ["1"], gaze=query.get("gaze") == ["1"],
-                                   scene=query.get("scene") == ["1"], object_sampling=object_sampling,
-                                   geometry=clip and query.get("geometry") == ["1"],
-                                   rhythm=clip and query.get("rhythm") == ["1"],
-                                   backtrack=clip and query.get("backtrack") == ["1"],
-                                   people_count=None if people_count is None else people_count == ["1"],
-                                   audio_classifier=query.get("audio_classifier", ["auto"])[0],
-                                   progress=query.get("progress") == ["1"], context=True)
+                http_analysis.transcribe_upload(self, query, language, clip=url.path == "/api/transcribe-media")
                 return
             if url.path == "/api/music-sample":
-                start_ms = int(query.get("start_ms", ["0"])[0])
-                with self.uploaded_media() as path:
-                    self.reply(200, music_sample(path, path.parent, start_ms, FORMATS))
+                http_analysis.sample_music(self, query, music_sample)
                 return
             if url.path in {"/api/video-preview", "/api/video-export"}:
                 self.render_video_upload(language, export=url.path == "/api/video-export")
                 return
             if url.path in ("/api/video-dub", "/api/video-dub-preview"):
-                preview = url.path == "/api/video-dub-preview"
-                with self.uploaded_media(MAX_UPLOAD_BYTES if preview else MAX_MEDIA_BYTES, overlay=True) as (path, dub):
-                    assignments = dub.get("speakerProfiles", {})
-                    prompts = studio.copy_dub_prompts(dub.get("dubLanguage", "en"), assignments, path.parent) if assignments != {} else {}
-                    if preview:
-                        from voice_studio.synthesis.dub_preview import build_dub_preview
-
-                        sample = build_dub_preview(path, dub, path.parent, voice_prompts=prompts)
-                        self.file(sample, "audio/wav")
-                        return
-                    output = path.with_name("dub.zip")
-                    from voice_studio.synthesis.russian_references import RussianReferences
-                    history = RussianReferences(studio.connect) if dub.get("dubLanguage") == "ru" else None
-                    report = build_video_dub(path, dub, path.parent, output, voice_prompts=prompts, history=history)
-                    filename = "russian-dub.zip" if report["dubLanguage"] == "ru" else "english-dub.zip"
-                    self.file(output, "application/zip", attachment=filename)
+                http_dubbing.render_dub(self, url.path == "/api/video-dub-preview", build_video_dub)
                 return
             if url.path == "/api/voice-accent-profile":
                 with self.uploaded_media(MAX_AUDIO, overlay=True) as (path, options):
                     self.reply(201, studio.import_accent_profile(path, options))
                 return
             if url.path == "/api/video-dub-text-translation":
-                from voice_studio.synthesis.dub_text_translation import MAX_REQUEST_BYTES, translate_text
-
-                self.reply(200, translate_text(json.loads(self.body(MAX_REQUEST_BYTES))))
+                http_dubbing.translate_request(self)
                 return
             if url.path == "/api/subtitles/simplify":
-                from voice_studio.speech.subtitle_script import MAX_EXPORT_BYTES, simplified_subtitles
-
-                self.reply(200, simplified_subtitles(json.loads(self.body(MAX_EXPORT_BYTES))))
+                http_dubbing.simplify_subtitles(self)
                 return
             if url.path == "/api/video-dub-translate":
-                with self.uploaded_media(overlay=True) as (path, dub):
-                    self.reply(200, {"translations": suggest_english(path, dub, path.parent)})
+                http_dubbing.translate_upload(self, suggest_english)
                 return
             if url.path == "/api/person-masks":
-                with self.uploaded_media(overlay=True) as (path, spec):
-                    with path.open("rb") as source:
-                        if file_digest(source, "sha256").hexdigest() != spec.get("sourceDigest"):
-                            raise ValueError("Файл отличается от исходника трека лиц.")
-                    output = path.with_name("clothing-masks.zip")
-                    export_clothing_masks(path, spec, output, FORMATS)
-                    self.file(output, "application/zip", attachment="clothing-masks.zip")
+                http_analysis.person_masks(self, export_clothing_masks)
                 return
             if url.path == "/api/transcribe-chunk":
                 self.receive_media(self.transcription_language(query, language), limit=4 * 1024 * 1024,
                                    allow_empty=True, track_run=False)
                 return
             if url.path == "/api/transcribe":
-                result = recognize(studio.root, language, self.body(MAX_AUDIO))
-                result["corrections"] = corrections(result["text"], language)
-                result["contextVersion"] = ASR_CONTEXT_VERSION
-                self.reply(200, result)
+                http_recordings.transcribe(self, language, recognize, corrections)
                 return
             if url.path == "/api/reference-live":
                 self.reply(200, {"text": transcribe_reference_window(language, self.body(512 * 1024))})
                 return
             if url.path == "/api/record":
-                if query.get("consent") != ["1"]:
-                    raise ValueError("Подтвердите право использовать записанный голос.")
-                transcript = unquote(self.headers.get("X-Voice-Transcript", ""))
-                prompt = query.get("prompt", [None])[0]
-                key = studio.record(language, transcript, self.body(MAX_AUDIO), int(prompt) if prompt else None,
-                                    evaluation_only=query.get("evaluation") == ["1"],
-                                    reference_prompt=query.get("reference_prompt", [None])[0])
-                self.reply(201, {"id": key})
+                http_recordings.record(self, language, query)
                 return
             if url.path == "/api/record-reference-batch":
-                if query.get("consent") != ["1"]:
-                    raise ValueError("Подтвердите право использовать записанный голос.")
-                numbers = query.get("confirmed", [None])[0]
-                if numbers is not None and not re.fullmatch(r"[1-8](?:,[1-8]){0,7}", numbers):
-                    raise ValueError("Некорректные номера реплик.")
-                confirmed = {int(value) for value in numbers.split(",")} if numbers is not None else None
-                self.reply(201, studio.record_reference_batch(language, self.body(MAX_AUDIO), confirmed=confirmed))
+                http_recordings.record_reference_batch(self, language, query)
                 return
             limit = {
                 "/api/transcript-material": MAX_DOCUMENT_BYTES,

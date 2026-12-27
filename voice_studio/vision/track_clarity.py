@@ -12,7 +12,7 @@ from voice_studio.core.analysis_cancel import run_analysis_process
 from voice_studio.core.analysis_stages import queued_stage_slot
 from voice_studio.vision.track_clarity_plan import tracking_plan
 from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, run_worker
-from voice_studio.vision.video_scene import scene_source_inputs
+from voice_studio.vision.scene.selection import scene_source_inputs
 
 FRAME_CLOCK = re.compile(r"\bn:\s*(\d+)\s+pts:\s*-?\d+\s+pts_time:\s*(-?[\d.]+)")
 MAX_WINDOW_MS = 760

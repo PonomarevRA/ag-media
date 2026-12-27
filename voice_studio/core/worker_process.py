@@ -18,7 +18,9 @@ runtime = os.environ.get("VOICE_WORKER_RUNTIME")
 if runtime:
     sys.path[1:1] = runtime.split(os.pathsep)
 try:
-    runpy.run_module(module, run_name="__main__", alter_sys=True)
+    from voice_studio.core.inference_memory import worker_reservation
+    with worker_reservation(module):
+        runpy.run_module(module, run_name="__main__", alter_sys=True)
 except Exception as error:
     if os.environ.get("AG_MEDIA_SERVICE_ROOT") and os.environ.get("AG_MEDIA_PILOT_EVENTS"):
         # Only code locations, never exception messages, arguments or media paths.

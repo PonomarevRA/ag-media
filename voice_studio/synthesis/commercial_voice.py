@@ -140,7 +140,7 @@ def generate(model, job_json, timeout):
     if model in {"chatterbox", "qwen"}:
         from voice_studio.core.full_weight_launch import prepare
 
-        weights, layout = prepare(model, hub_path)
+        weights, layout = prepare(model, hub_path, for_execution=True)
     remaining = deadline - monotonic()
     if remaining <= 0:
         raise ValueError(f"{MODELS[model]} превысила время синтеза. Повторите дубль.")

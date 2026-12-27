@@ -215,7 +215,8 @@ def generate(model, job, demo):
     if resident.try_generate(model, interpreter, weights, env, job_json, deadline, measured=measured):
         return
     remaining = bounded_timeout(deadline, 900)
-    with worker_slot(model, weights, env, remaining, measured=measured) as (worker_env, timeout):
+    with worker_slot(model, weights, env, remaining, measured=measured,
+                     fallback_path=job["checkpoint"]) as (worker_env, timeout):
         process = run_worker(
             worker_command(interpreter, "voice_studio.workers.model_worker"),
             model_name=MODELS[model], input=job_json, text=True, timeout=timeout, stdout=subprocess.DEVNULL,

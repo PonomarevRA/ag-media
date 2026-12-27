@@ -1,6 +1,8 @@
 """Transcribe a local recording with multilingual Whisper."""
 
 from voice_studio import inference_pilot
+from voice_studio.core import memory_budget
+from voice_studio.core.inference_memory import whisper_mib
 from voice_studio.model_manager import MANAGER
 from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled, kill_worker, run_analysis_process
 from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
@@ -84,8 +86,9 @@ def detect_whisper_language(wav, output, model=None, threads=4, *, require_confi
         binary = whisper_staged.binary(model) if whisper_staged.requested() else current_cli()
         command = [str(binary), "-m", str(model), "-f", str(wav), "-l", "auto", "-dl",
                    "-d", "30000", "-ng", "-t", str(threads), "-oj", "-of", str(prefix)]
-        run = run_analysis_process(command, check=True, timeout=30, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.PIPE if require_confidence else subprocess.DEVNULL)
+        with memory_budget.reserve(whisper_mib(model)):
+            run = run_analysis_process(command, check=True, timeout=30, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.PIPE if require_confidence else subprocess.DEVNULL)
         result = read_whisper_output(prefix).get("result")
         language = result.get("language") if isinstance(result, dict) else None
         if not isinstance(language, str):
@@ -128,6 +131,18 @@ def recovery_workers(jobs, threads):
     cores = budget.threads if budget else host_threads()
     memory = budget.memory_mib if budget else host_memory_mib()
     return 2 if cores >= 2 * threads + 4 and memory >= 16384 else 1
+
+
+def _reserve_decoders(model, recovery):
+    """Try two complete decoder sets for recovery or keep just one, never a partial second."""
+    cost = whisper_mib(model)
+    if recovery:
+        try:
+            return memory_budget.reserve(2 * cost), True
+        except memory_budget.MemoryBudgetError as error:
+            if error.available_mib is None or error.available_mib < cost:
+                raise
+    return memory_budget.reserve(cost), False
 
 
 def whisper_command(base, jobs):
@@ -416,7 +431,10 @@ def _staged_whisper(jobs, language, options, model, threads, timeout, wait, on_w
         command = [str(binary), "-m", str(model), "-l", language, "-oj", *options, "-ng", "-t", str(threads)]
         expected = None if language == "auto" else language
         try:
-            result = _whisper_attempt(command, jobs[0], deadline, require_language=True, expected_language=expected)
+            with memory_budget.reserve(whisper_mib(model)):
+                result = _whisper_attempt(command, jobs[0], deadline, require_language=True, expected_language=expected)
+        except memory_budget.MemoryBudgetError:
+            raise
         except (BrokenPipeError, ConnectionResetError):
             raise
         except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -492,7 +510,10 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
         wait = min(wait, remaining) if wait is not None else remaining
     if not acquire_for_analysis(LOCK, wait):
         raise ValueError("Whisper уже обрабатывает запись. Попробуй ещё раз.")
+    lease = None
     try:
+        recovery = on_window is not None and options[:2] == ["-mc", "0"] and recovery_workers(jobs, threads) == 2
+        lease, parallel = _reserve_decoders(model, recovery)
         args = ["-m", str(model), "-l", language, "-oj", *options]
         parallelism = ["-t", str(threads)]
         command = [str(current_cli()), *args, "-ng", *parallelism]
@@ -524,7 +545,7 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
         inference_pilot.event("whisper_selected", backend="cpu", model=model.name)
         # Only context-free recovery windows may be split. Regular clips share
         # decoder history, so they must remain in the original process.
-        if on_window is not None and options[:2] == ["-mc", "0"] and recovery_workers(jobs, threads) == 2:
+        if parallel:
             return watch_whisper_windows(whisper_command(command, jobs[::2]), jobs, timeout, on_window,
                                          second=whisper_command(command, jobs[1::2]))
         command = whisper_command(command, jobs)
@@ -532,11 +553,13 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
             return watch_whisper_windows(command, jobs, timeout, on_window)
         run_analysis_process(command, check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return [read_whisper_output(output) for _, output in jobs]
-    except (BrokenPipeError, ConnectionResetError):
+    except (BrokenPipeError, ConnectionResetError, memory_budget.MemoryBudgetError):
         raise
     except (OSError, KeyError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError("Whisper не смог расшифровать запись. Текст можно ввести вручную.") from exc
     finally:
+        if lease is not None:
+            lease.release()
         LOCK.release()
 
 

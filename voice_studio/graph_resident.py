@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 STUDIO = Path(__file__).resolve().parents[1]
+PLANNER_MIB = 96
 
 
 def sdk_root():
@@ -59,6 +60,7 @@ def main():
     root, directory = sys.argv[1:]
     sys.path[:0] = [str(STUDIO), root]
     from ag_container.resident import serve
+    from voice_studio.core import memory_budget
     from voice_studio.task_graph import MAX_LINE, schedule
 
     def plan(payload):
@@ -68,7 +70,9 @@ def main():
         starts = schedule(json.loads(payload))
         return json.dumps([os.getpid(), starts], separators=(",", ":")).encode()
 
-    serve(Path(directory), plan, idle_seconds=5)
+    # The detached process owns its lease across reconnects until idle retirement.
+    with memory_budget.reserve(PLANNER_MIB):
+        serve(Path(directory), plan, idle_seconds=5)
 
 
 if __name__ == "__main__":

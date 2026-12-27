@@ -1,4 +1,4 @@
-"""Account for weight plans and measured CPU worker memory in one Studio process."""
+"""Track local weight ceilings and share worker charges across Studio and SDK processes."""
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -8,7 +8,7 @@ from threading import Condition, Event, Thread
 from time import monotonic
 
 from voice_studio import inference_pilot
-from voice_studio.core import synthesis_launch, weight_plan
+from voice_studio.core import memory_budget, synthesis_launch, weight_plan
 from voice_studio.core.worker_rss import resident_mib
 from voice_studio.core.media_resources import host_threads, resource_override
 
@@ -28,6 +28,7 @@ class _Slot:
     amount: int
     reserve: int
     adaptive: bool
+    shared: memory_budget.Lease
     peak: int = 0
     evict_idle: object = None
 
@@ -62,7 +63,36 @@ class _WorkerPool:
         if adaptive:
             reserve = max(reserve, self.overhead.get(key, 0))
         limit = max(0, weight_plan.weight_limit_mib(total) - weights)
-        return synthesis_launch.Capacity(max(0, min(free, pending)), limit, reserve)
+        # Both ledgers include our local workers. Intersect their remaining allowances.
+        available = max(0, min(free, pending, memory_budget.available_mib()))
+        return synthesis_launch.Capacity(available, limit, reserve)
+
+    def _claim(self, key, adaptive, model, sdk, layout, capacity):
+        """Reserve before selecting a mode. Roll back every uncommitted grant."""
+        shared = None
+        try:
+            if capacity.budget >= layout.minimum:
+                # Another launch may have taken capacity since our forecast.
+                shared = memory_budget.reserve(min(layout.full, capacity.budget) + capacity.reserve,
+                                               minimum_mib=layout.minimum + capacity.reserve)
+                capacity = synthesis_launch.Capacity(shared.mib, capacity.limit, capacity.reserve)
+            if sdk:
+                decision = synthesis_launch.loading(sdk, model, layout, capacity)
+                inference_pilot.event("synthesis_launch", model=model, mode=decision.choice or "blocked",
+                                      reason=decision.reason, required_mib=decision.required_mib,
+                                      available_mib=capacity.available, budget_mib=capacity.budget,
+                                      reserve_mib=capacity.reserve)
+                if decision.choice is None:
+                    return None
+            if shared is None:
+                return None
+            slot = _Slot(key, capacity.budget, capacity.reserve, adaptive, shared)
+            self.active.add(slot)
+            shared = None  # The local slot now owns the interprocess reservation.
+            return slot
+        finally:
+            if shared is not None:
+                shared.release()
 
     def acquire(self, key, layout, deadline, adaptive, *, model=None, sdk=None, reserve_floor=0):
         """Admit a staged or full worker. Idle eviction must run outside the pool lock."""
@@ -71,17 +101,8 @@ class _WorkerPool:
                 _remaining(deadline)
                 total, free = weight_plan.memory_sample()
                 capacity = self.capacity(total, free, key, adaptive, reserve_floor)
-                allowed = capacity.budget >= layout.minimum
-                if sdk:
-                    decision = synthesis_launch.loading(sdk, model, layout, capacity)
-                    allowed = decision.choice is not None
-                    inference_pilot.event("synthesis_launch", model=model, mode=decision.choice or "blocked",
-                                          reason=decision.reason, required_mib=decision.required_mib,
-                                          available_mib=capacity.available, budget_mib=capacity.budget,
-                                          reserve_mib=capacity.reserve)
-                if allowed:
-                    slot = _Slot(key, min(layout.full, capacity.budget), capacity.reserve, adaptive)
-                    self.active.add(slot)
+                slot = self._claim(key, adaptive, model, sdk, layout, capacity)
+                if slot is not None:
                     return slot
                 if not self.active or min(weight_plan.weight_limit_mib(total), total - capacity.reserve) < layout.minimum:
                     if layout.minimum == layout.full:
@@ -89,7 +110,12 @@ class _WorkerPool:
                     raise weight_plan.insufficient_memory(layout.minimum, capacity.budget)
                 candidates = [s for s in self.active if s.evict_idle is not None]
                 if not candidates:
-                    self.changed.wait(_remaining(deadline))
+                    # Only local releases signal this condition. If memory is the
+                    # bottleneck, also notice other processes exiting or yielding.
+                    delay = _remaining(deadline)
+                    if capacity.limit >= layout.minimum:
+                        delay = min(delay, .5)
+                    self.changed.wait(delay)
                     continue
 
             # An eviction callback takes the resident service's own lock and rechecks idleness.
@@ -109,6 +135,7 @@ class _WorkerPool:
         with self.changed:
             if slot not in self.active:
                 return
+            slot.shared.observe_peak(rss)
             slot.peak = rss
             extra = max(0, rss - slot.amount)
             self.overhead[slot.key] = max(extra, self.overhead.get(slot.key, 0))
@@ -120,6 +147,7 @@ class _WorkerPool:
         """Wake waiting callers on success, worker failure or timeout."""
         with self.changed:
             self.active.remove(slot)
+            slot.shared.release()
             self.changed.notify_all()
 
 
@@ -181,7 +209,7 @@ def idle_pressure():
     """Return true when free memory no longer covers the runtime floor for a new worker."""
     try:
         _, free = weight_plan.memory_sample()
-        return free < weight_plan.runtime_reserve_mib()
+        return min(free, memory_budget.available_mib()) < weight_plan.runtime_reserve_mib()
     except (OSError, ValueError):
         # On an unavailable system sample prefer releasing idle weights to guessing.
         return True
@@ -225,18 +253,26 @@ def watch_worker(env, pid, evict_idle=None):
 
 
 @contextmanager
-def worker_slot(model, path, env, timeout, *, layout=None, measured=None):
+def worker_slot(model, path, env, timeout, *, layout=None, measured=None, fallback_path=None):
     """Reserve weights and runtime for one process, including any warm idle time.
 
     Measured working buffers apply equally to resident and one-shot attempts.
     Full-only adapters can supply a verified layout and its primary file for RSS tracking.
-    Unsupported checkpoints keep the original policy. An adaptive child still cannot
-    exceed the parent weight ceiling. RSS feedback is admission control, not an OS cap.
+    Unstaged native engines retain their own loading policy under an estimated lease.
+    The parent's weight ceiling still applies. RSS feedback informs future admission.
     """
     deadline = monotonic() + timeout
     if layout is None and path and Path(path).is_file():
         layout = weight_plan.calibrate(model, path, budget=0)
     if layout is None:
+        if model in {"coqui", "f5", "omnivoice"}:
+            from voice_studio.core.inference_memory import weight_mib
+
+            # A legacy engine loads all weights, even if the checkpoint has no layout.
+            estimate = max(1024, weight_mib(fallback_path or path)) + weight_plan.runtime_reserve_mib()
+            with memory_budget.reserve(estimate):
+                yield env, _remaining(deadline)
+            return
         yield env, timeout
         return
     sdk = synthesis_launch.planner()

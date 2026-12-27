@@ -4,6 +4,7 @@ from bisect import bisect_left
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from functools import partial
 import json
 import logging
 from math import atan2, cos, degrees, hypot, radians, sin
@@ -21,7 +22,13 @@ from voice_studio.mod_runtime import submit_with_context
 from voice_studio.vision.geometry_reuse import MAX_CONTINUOUS_MS, geometry_input
 from voice_studio.vision.scene_sampling import evenly_spaced, label_visible_faces
 from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, run_worker
-from voice_studio.vision.video_scene import decode_samples, merge_shot_cuts, scan_frames, scene_source_inputs
+from voice_studio.synthesis.engines import ffmpeg
+from voice_studio.vision.scene import decoding
+from voice_studio.vision.scene.clock import merge_shot_cuts
+from voice_studio.vision.scene.selection import scene_source_inputs
+
+decode_samples = partial(decoding.decode_samples, ffmpeg)
+scan_frames = partial(decoding.scan_frames, ffmpeg)
 
 WINDOW_MS = 8_000
 MAX_WINDOWS = 12

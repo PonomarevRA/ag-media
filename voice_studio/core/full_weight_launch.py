@@ -5,9 +5,9 @@ from voice_studio.core.host_limits import MIB
 from voice_studio.core.weight_plan import WeightPlan
 
 
-def prepare(model, hub=None):
-    """Size the selected files without loading them. Leave legacy bundles on their own policy."""
-    if model not in {"qwen", "chatterbox"} or not synthesis_launch.planner():
+def prepare(model, hub=None, *, for_execution=False):
+    """Always charge actual launches. Legacy catalogs still lack SDK strategy previews."""
+    if model not in {"qwen", "chatterbox"} or not (for_execution or synthesis_launch.planner()):
         return None, None
     from voice_studio.synthesis.commercial_voice import weight_files
 

@@ -400,7 +400,7 @@ def measure(request):
     from voice_studio.vision.frame_change_motion import CameraCompensator
     from voice_studio.vision.frame_graphics import GraphicTracker
     from voice_studio.vision.spatial_color import color_grid_enabled
-    from voice_studio.vision.video_scene import read_frame_clock
+    from voice_studio.vision.scene.clock import read_frame_clock
 
     cv2.setNumThreads(1)
     folder = request.parent

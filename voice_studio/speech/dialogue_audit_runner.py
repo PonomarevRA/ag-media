@@ -17,6 +17,8 @@ from time import monotonic, sleep
 from uuid import uuid4
 import wave
 
+from voice_studio.core import memory_budget
+from voice_studio.core.inference_memory import whisper_mib
 from voice_studio.core.media_resources import stage_threads
 from voice_studio.speech.dialogue_audit import AuditOptions, stable_hash
 from voice_studio.speech.native_turn_bounds import audit_native_dialogue
@@ -168,27 +170,33 @@ def decode_json(wav, output, language, model, check, *, threads, output_flag):
         check()
     try:
         check()
-        output.with_suffix('.json').unlink(missing_ok=True)
-        # A file avoids a full stderr pipe blocking an otherwise bounded child.
-        with TemporaryFile() as errors, subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors) as process:
-            try:
-                while process.poll() is None:
-                    check()
-                    sleep(.1)
-                process.wait()
-                if process.returncode:
-                    errors.seek(0, 2)
-                    errors.seek(max(0, errors.tell() - 500))
-                    stderr = errors.read(500).decode(errors='replace')
-                    raise ValueError(f'local Whisper exited {process.returncode}: {stderr}')
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.communicate()
+        with memory_budget.reserve(whisper_mib(model)):
+            output.with_suffix('.json').unlink(missing_ok=True)
+            _run_decoder(command, check)
         check()
         return read_asr_json(output.with_suffix('.json'), output_flag)
     finally:
         LOCK.release()
+
+
+def _run_decoder(command, check):
+    """Reap the CLI before returning its reservation, including on cancellation."""
+    # A file avoids a full stderr pipe blocking an otherwise bounded child.
+    with TemporaryFile() as errors, subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=errors) as process:
+        try:
+            while process.poll() is None:
+                check()
+                sleep(.1)
+            process.wait()
+            if process.returncode:
+                errors.seek(0, 2)
+                errors.seek(max(0, errors.tell() - 500))
+                stderr = errors.read(500).decode(errors='replace')
+                raise ValueError(f'local Whisper exited {process.returncode}: {stderr}')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
 
 
 def projected_suggestions(raw, window):

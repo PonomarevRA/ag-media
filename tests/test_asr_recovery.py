@@ -29,7 +29,8 @@ class ASRRecoveryTests(TestCase):
         from voice_studio.speech import recognition
 
         jobs = [(Path(f"{i}.wav"), Path(str(i))) for i in range(5)]
-        with (patch.dict("os.environ", {}, clear=True),
+        with (TemporaryDirectory() as ledger,
+              patch.dict("os.environ", {"AG_MEMORY_BUDGET_DIR": ledger}, clear=True),
               patch.object(recognition, "pilot_resources", return_value=MediaResources(14, 49152)) as budget,
               patch.object(recognition, "ready", return_value=True),
               patch.object(recognition, "watch_whisper_windows") as watch):

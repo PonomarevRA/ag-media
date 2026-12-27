@@ -183,7 +183,7 @@ class IncrementalStages:
                 if not 0 <= index < len(pages):
                     continue
                 page = pages[index]
-                from voice_studio.vision.video_scene import mosaic_markdown
+                from voice_studio.vision.scene.mosaics import mosaic_markdown
 
                 markdown = mosaic_markdown(page)
                 url = publish_mosaic(index, path, markdown) if markdown else publish_mosaic(index, path)
