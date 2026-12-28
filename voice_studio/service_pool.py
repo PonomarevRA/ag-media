@@ -10,7 +10,7 @@ _FLAGS = {"whisper": "AG_MEDIA_WHISPER_BATCH", "asd": "AG_MEDIA_ASD_BATCH", "ocr
 
 def _requested(kind, env):
     """Prepare shared endpoints for explicit or locally qualified services only."""
-    if os.name != "posix" or env.get("AG_MEDIA_PILOT") != "1":
+    if not container_sdk.allowed(env) or os.name != "posix" or env.get("AG_MEDIA_PILOT") != "1":
         return False
     if _FLAGS[kind] in env or kind == "asd":
         return env.get(_FLAGS[kind]) == "1"

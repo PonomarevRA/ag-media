@@ -113,7 +113,13 @@ def copy_sources(source, destination, *, existing_sdk=None):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, target)
     copy_agent_skills(source, destination)
-    if existing_sdk is None:
+    # Neither a developer wheel nor an existing installation can leak into a release.
+    if os.getenv("GITHUB_ACTIONS") == "true" or os.getenv("AG_MEDIA_PUBLIC_BUILD") == "1":
+        if existing_sdk is not None:
+            raise ValueError("Public packages cannot import a local SDK")
+        if not (destination / "voice_studio/ag_container.py").is_file():
+            raise ValueError("Missing AG Container for Studio")
+    elif existing_sdk is None:
         bundle_container_sdk(destination, sdk_wheel(source))
     else:
         shutil.copytree(existing_sdk, destination / "ag_container", symlinks=True)

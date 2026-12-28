@@ -10,6 +10,14 @@
       "sha256": "a772e3543c16d59cf26c6f55d41d28f1e140d4b85527a70a11007204bd603ecb"
     },
     {
+      "path": "voice_studio/ag_container.py",
+      "group": "voice_studio",
+      "summary": "Open AG Container transport for Studio's trusted numeric scheduling graphs.",
+      "summaryRu": "Open AG Container transport for Studio's trusted numeric scheduling graphs.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "545ca129ad8445d5ae3c1ce959a156ee1226e8c64f3923487c731e32851b1ecb"
+    },
+    {
       "path": "voice_studio/app/capture_archive.py",
       "group": "app",
       "summary": "Rebuild the listening copy on the original screen or audio recording clock.",
@@ -24,6 +32,14 @@
       "summaryRu": "Sample-aligned voice isolation shared by capture, archive and mixer.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "80c242690fc3b368b7310a695531856b2793eca0dd25ef149d4af1685712f03e"
+    },
+    {
+      "path": "voice_studio/app/container_settings.py",
+      "group": "app",
+      "summary": "One durable AG Container opt-out per Studio workspace, shared by all its tabs.",
+      "summaryRu": "One durable AG Container opt-out per Studio workspace, shared by all its tabs.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "16d5bf86972b3ad8510bd3b9b18ad5024d628d8029a6bc7989aee3d4dbf0920a"
     },
     {
       "path": "voice_studio/app/desktop_config.py",
@@ -47,7 +63,7 @@
       "summary": "Owned loopback service for the native desktop hosts; never attaches to another instance.",
       "summaryRu": "Owned loopback service for the native desktop hosts; never attaches to another instance.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "9cab28a767201bc54d790f49ecdd3ff09ea2387bf022e3763b35b84a5815e34d"
+      "sha256": "d68d84fbcbe9aaed9de7a153a4f1b6dbd03b5316d702e74a2f43ef9efea41006"
     },
     {
       "path": "voice_studio/app/desktop_updates.py",
@@ -191,7 +207,7 @@
       "summary": "Serve the single-user ag-media-studio on loopback.",
       "summaryRu": "Serve the single-user ag-media-studio on loopback.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "7b2bd21dd8c31177aa4850e6cef1d128bb25ef897514f2ae091ae8b6ab45c75a"
+      "sha256": "5a06b86a5d9ec714e14b5c3c0a2ad60b207c9a744960feda687a1024763b5ee9"
     },
     {
       "path": "voice_studio/app/shot_backgrounds.py",
@@ -511,7 +527,7 @@
       "summary": "Find optional AG Container capabilities without importing a planner or starting a service.",
       "summaryRu": "Find optional AG Container capabilities without importing a planner or starting a service.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "3edefcd690587cb84a6a7c3d282e67421cf2b70d048f53fded8616b91e4a326c"
+      "sha256": "2a78e8a3ebf0d8f84ae513375732b5aeb8dea44e788af7e32ba079a63352a090"
     },
     {
       "path": "voice_studio/core/full_weight_launch.py",
@@ -751,7 +767,7 @@
       "summary": "Identify the longest exposed stages of a request without adding overlapping times.",
       "summaryRu": "Identify the longest exposed stages of a request without adding overlapping times.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "766ff8656d394f6fba65e0326e56bfe98c3891296d0f0cd8484a474460431a5b"
+      "sha256": "3ab275e3cbf8a54e72a53ccbf9ced3c933904a08cd1c5a2e9922e2051ac4b83f"
     },
     {
       "path": "voice_studio/flow_ui.py",
@@ -1359,7 +1375,7 @@
       "summary": "Keep a private ag-container planner across uploads, with local scheduling on failure.",
       "summaryRu": "Keep a private ag-container planner across uploads, with local scheduling on failure.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "d78ddc4d01de96228accaebcba5fa1f778eedf71effdee844718af424eba4f76"
+      "sha256": "0e582b83f7ccd845ca2c062df0cfcf6597db0f8cb0e9a7d3fee345f81044b4f4"
     },
     {
       "path": "voice_studio/hardware_profile.py",
@@ -1391,7 +1407,7 @@
       "summary": "Opt-in, process-local model queues. Public diagnostics never carry model inputs.",
       "summaryRu": "Opt-in, process-local model queues. Public diagnostics never carry model inputs.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b7f789cb0e3a4d43c6db8e5bb7412681e6a3f27ff0182e7c4b201f278b34ee61"
+      "sha256": "d253931462bab6d986a16deeaa514ae6ef47251fec590358eac7067152946929"
     },
     {
       "path": "voice_studio/mcp/agent_audio_mcp.py",
@@ -1943,7 +1959,7 @@
       "summary": "Coordinate CPU-heavy stages and monitor changes within a single local upload.",
       "summaryRu": "Coordinate CPU-heavy stages and monitor changes within a single local upload.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a5e6478ac059ce6ddd58b9544aa4ea057c7f1d12e28a1465a4a09ced821d73b2"
+      "sha256": "4860bbb2fd7cde1d7c90e42697d025df87efd75ea6d0e32c7b45d3ccef1ecdd8"
     },
     {
       "path": "voice_studio/service_pool.py",
@@ -1951,7 +1967,7 @@
       "summary": "Private endpoints for one Studio server and its isolated inference workers.",
       "summaryRu": "Private endpoints for one Studio server and its isolated inference workers.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "bd7a9d2868d6f18240e22ffc5c333ea155cc5053253ee57edbd5952654ec2976"
+      "sha256": "4b44e834e94daa7f1134fa5c87b23a0a9ca64cae141bd8f030702d058395e1a0"
     },
     {
       "path": "voice_studio/speech/asr_context_graph.py",
@@ -2263,7 +2279,7 @@
       "summary": "Local streaming budget and aggregate RSS telemetry, isolated to the Studio tree.",
       "summaryRu": "Local streaming budget and aggregate RSS telemetry, isolated to the Studio tree.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "832d80cb71f2fb7a07747211e6950e4e5bd9902a42bb6d6e03714db58fcbec2a"
+      "sha256": "95c1929096bd50ca9b7ccba124eab3111e5ef1fa2ce359b9621b3ff86c02db0d"
     },
     {
       "path": "voice_studio/stream_tuning.py",
@@ -2903,7 +2919,7 @@
       "summary": "Use the optional ag-container SDK at pure, independently measurable graph boundaries.",
       "summaryRu": "Use the optional ag-container SDK at pure, independently measurable graph boundaries.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "54203d9a06a4e2bdf4a4540253d44141b7d0aa16e1221bfa6bc519ad1f609d0f"
+      "sha256": "d437d82b4c702dc5d6447fe3d3813ba39ad9bed1c0455c63544eb7a18e91b3db"
     },
     {
       "path": "voice_studio/vision/decoder_session.py",
@@ -3151,7 +3167,7 @@
       "summary": "Reuse original BGR samples inside one scene worker without mixing video requests.",
       "summaryRu": "Reuse original BGR samples inside one scene worker without mixing video requests.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "8eb89b6baf409ccd26e3624c0c477c72291abb2acfac4ab776852c89441fc8d1"
+      "sha256": "6a217f1de9cfbb121ed655a76eb3b4da07df7274d3d817ad758b4d2bbd42c8b7"
     },
     {
       "path": "voice_studio/vision/frame_rhythm.py",
@@ -3383,7 +3399,7 @@
       "summary": "Choose an ordered NanoDet lane from measured input-to-detections latency.",
       "summaryRu": "Choose an ordered NanoDet lane from measured input-to-detections latency.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "0c98790347842d3c4a3d4d29cde501a6d186793c138f26e8858d7befd147d249"
+      "sha256": "dbdfe9c178e7a8aed15ca62c46c958eb39c84fa352ca5a18ad58abd3bf408ff4"
     },
     {
       "path": "voice_studio/vision/nano_endpoint.py",
@@ -3743,7 +3759,7 @@
       "summary": "Share immutable image planes across a job's early and final scene workers.",
       "summaryRu": "Share immutable image planes across a job's early and final scene workers.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c90091dd16db5d1c2137354d968a9fbd1d1e57bcd80b197d743618a182dea8ef"
+      "sha256": "707e7bd1b3b60e75566f8f4c7bd8b9bb2f7a57437ed4d765e18ddc6d384a9394"
     },
     {
       "path": "voice_studio/vision/scene/mosaics.py",
@@ -4119,7 +4135,7 @@
       "summary": "Deadline-bound request protocol for the optional AG Container selective decoder.",
       "summaryRu": "Deadline-bound request protocol for the optional AG Container selective decoder.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a6d683ddcf9521f8820847f595d86b45f17a706fd01a63e22b91f18e706c485d"
+      "sha256": "5a123a734229b2e19b32f6462d285271bdbe19521fa87ee29e6e3902bd62080a"
     },
     {
       "path": "voice_studio/vision/shared_frames.py",
@@ -4319,7 +4335,7 @@
       "summary": "Collect visual proposals without rewriting the audio transcript or speaker labels.",
       "summaryRu": "Collect visual proposals without rewriting the audio transcript or speaker labels.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "489bb6cb2f297c913c2be7efa4b500206dcf74f037027952c740eca884c147cb"
+      "sha256": "f91239be69242be97fa16845d13f11f398670e4d98b7f90af1ffc91c4c7fb4a3"
     },
     {
       "path": "voice_studio/vision/video_scene.py",
@@ -4799,7 +4815,7 @@
       "summary": "English UI message catalogue keyed by the original Russian strings.",
       "summaryRu": "Английский каталог строк интерфейса по исходным русским ключам.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "fc0e9e0dbaffa9b71c25f209b880c9a6bef6c7fd48a23959326349329a1d84d6"
+      "sha256": "644a0c4a2f1c7f3f61fcafecb9e629fc0ef4c082a750e459030cc5c1db2fe427"
     },
     {
       "path": "web/model-trials.js",
@@ -5023,7 +5039,7 @@
       "summary": "Settings page and stored-material actions through current APIs.",
       "summaryRu": "Страница настроек и действия над сохранёнными материалами через текущие API.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "ebb206e07cd31f306954a4e75ef8dca7fe9f317589d75da52d72534c8dba7247"
+      "sha256": "b50682a4d1b291fea72f7652d295fd6d7d6f8b7b8aedefd7d6a87b2a651fa20f"
     },
     {
       "path": "web/studio-shell.js",

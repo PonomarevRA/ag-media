@@ -23,7 +23,7 @@ from voice_studio.synthesis.engines import MAX_AUDIO, ROOT
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES, WHISPER_LANGUAGES
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_BYTES, compatibility_preview, transcribe_media, transcribe_stream
 from voice_studio.app.http_transport import LoopbackRequestHandler
-from voice_studio.app import interface_language, listening
+from voice_studio.app import container_settings, interface_language, listening
 from voice_studio.app.media_pipeline import transcribe_uploaded_media
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES
 from voice_studio.vision.video_export import MAX_METADATA, export_video
@@ -124,6 +124,8 @@ class Handler(LoopbackRequestHandler):
             url = urlsplit(self.path)
             if url.path == "/api/interface-language":
                 self.reply(200, interface_language.read(self.server.studio.root))
+            elif url.path == "/api/ag-container":
+                self.reply(200, container_settings.read())
             elif http_assets.serve_asset(self, url, wiki_asset):
                 return
             elif url.path == "/api/video-dub-text-translation":
@@ -500,6 +502,13 @@ class Handler(LoopbackRequestHandler):
         with self.request_scope(write=True) as allowed:
             if not allowed:
                 return
+            if url.path == "/api/ag-container":
+                if self.headers.get_content_type() != "application/json":
+                    self.reply(415, {"error": "Expected application/json."})
+                    return
+                payload = self.body(container_settings.MAX_BYTES)
+                self.reply(200, container_settings.update(self.server.studio.root, payload))
+                return
             if url.path == "/api/interface-language":
                 if self.headers.get_content_type() != "application/json":
                     self.reply(415, {"error": "Expected application/json."})
@@ -687,7 +696,6 @@ class Handler(LoopbackRequestHandler):
 def main():
     """Start a real or isolated demo workspace on the chosen loopback port."""
     from voice_studio.inference_pilot import configure_studio
-    configure_studio()
     parser = argparse.ArgumentParser(prog="ag-media-studio", description=__doc__)
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--data", type=Path)
@@ -697,6 +705,8 @@ def main():
     root = options.data or ROOT / "data" / ("demo" if options.demo else "studio")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with workspace_lock(root):
+        container_settings.configure(root)
+        configure_studio()
         with StudioServer(("127.0.0.1", options.port), Handler) as server:
             server.studio = Studio(root, options.demo)
             server.scroll_previews = ScrollPreviews(workspace_temp(root) / "scroll-previews")

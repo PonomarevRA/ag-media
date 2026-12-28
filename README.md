@@ -4,6 +4,21 @@ A local media workspace for recording, transcription, speaker profiles, video
 analysis, editing and optional voice synthesis. The Python package keeps its
 compatible `voice_studio` name and `VOICE_` environment variables.
 
+## AG Container for Studio
+
+**Settings → Mods and models → Use ag-container** is on by default. Studio
+starts the open [AG Container module](voice_studio/ag_container.py) on demand.
+It plans eligible parallel analysis stages against CPU, memory and GPU budgets.
+A persistent process receives only numeric dependencies, resource costs and
+time estimates. Studio verifies plans before executing its own model handlers.
+The module requires neither Docker nor a separate SDK. It does not sandbox
+untrusted code or run the models inside a Linux container.
+
+Switch it off to close the planner and schedule locally. The choice is stored
+in the workspace and survives restart. An unavailable or busy worker falls
+back to local planning. Explicit runtime overrides may select another backend.
+Compatible SDK installations can still use their own resident service.
+
 ## Install and run
 
 To prepare the transcription workflow and open the Studio, run this command

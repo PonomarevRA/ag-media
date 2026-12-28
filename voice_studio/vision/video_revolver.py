@@ -1,5 +1,6 @@
 """Collect visual proposals without rewriting the audio transcript or speaker labels."""
 
+from voice_studio.core import container_sdk
 from voice_studio.core.analysis_cancel import analysis_check_output
 from voice_studio.mod_runtime import model_provider, is_replacement, current_snapshot
 
@@ -249,6 +250,8 @@ def vision_environment(module, imports):
         if model_stamp() is not None:
             extra_groups = (RUNTIME,)
     from voice_studio.vision.nano_endpoint import MODES, server_directory
+    if not container_sdk.allowed(environment) and environment.get("AG_MEDIA_TEMPORAL") in MODES:
+        environment.pop("AG_MEDIA_TEMPORAL")
     resident = (os.name == "posix" and module == "voice_studio.vision.video_scene" and environment.get("AG_MEDIA_PILOT") == "1"
                 and environment.get("AG_MEDIA_TEMPORAL") in MODES)
     if resident:

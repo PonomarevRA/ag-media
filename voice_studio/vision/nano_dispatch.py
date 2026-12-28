@@ -7,6 +7,7 @@ import os
 
 import numpy as np
 
+from voice_studio.core import container_sdk
 from voice_studio.vision.nano_endpoint import MODES
 from voice_studio.vision.scene_objects import DetectorInputScratch, SIDE, primary_views
 
@@ -14,6 +15,8 @@ from voice_studio.vision.scene_objects import DetectorInputScratch, SIDE, primar
 def requested():
     """Respect explicit device restrictions and the manager's memory budget."""
     mode = os.getenv("AG_MEDIA_TEMPORAL")
+    if mode in MODES and not container_sdk.allowed():
+        return False
     if mode not in ("full-auto", "full-gpu", *MODES) or os.getenv("AG_MEDIA_PILOT_DEVICE", "auto") != "auto":
         return False
     from voice_studio.model_manager import MANAGER

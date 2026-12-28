@@ -7,8 +7,62 @@ import {attachStudioIcon} from "./studio-icons.js";
 const pageSize = 25;
 const dateFormat = new Intl.DateTimeFormat(uiLocale, {dateStyle: "medium", timeStyle: "short"});
 
+/** Explain the selected planner without implying that a worker is already running. */
+function plannerDescription({enabled, backend}) {
+  if (!enabled) return uiText("Studio планирует задачи самостоятельно. Обработка моделей доступна.");
+  if (backend === "local") return uiText("Сейчас Studio использует встроенный планировщик.");
+  if (backend === "resident") return uiText("Для планирования задач подключён локальный SDK ag-container.");
+  if (backend === "docker") return uiText("В настройках запуска выбран Docker.");
+  if (backend === "native") return uiText("Для планирования задач выбран системный ag-container.");
+  return uiText("Модуль Studio распределяет задачи анализа с учётом нагрузки на процессор и память. Docker не нужен.");
+}
+
+/** Serialize workspace preference requests and restore the confirmed value after an error. */
+function mountContainerSetting(find, request) {
+  const input = find("use-ag-container");
+  const status = find("ag-container-status");
+  let confirmed;
+  let pending = false;
+
+  /** Re-read the saved value if a write was interrupted after reaching Studio. */
+  async function sync(save = false) {
+    if (pending) return;
+    pending = true;
+    const focused = document.activeElement === input;
+    input.disabled = true;
+    try {
+      const state = await request("ag-container", save ? {enabled: input.checked} : undefined);
+      confirmed = state.enabled;
+      status.textContent = plannerDescription(state);
+    } catch {
+      try {
+        const state = await request("ag-container");
+        confirmed = state.enabled;
+        status.textContent = plannerDescription(state);
+        if (save && input.checked !== confirmed) {
+          status.textContent = uiText("Не удалось сохранить настройку. Попробуйте ещё раз.");
+        }
+      } catch {
+        status.textContent = uiText("Не удалось проверить настройку. Откройте настройки ещё раз.");
+      }
+    } finally {
+      pending = false;
+      input.indeterminate = confirmed === undefined;
+      input.checked = confirmed === true;
+      input.disabled = confirmed === undefined;
+      if (focused && !input.disabled && document.activeElement === document.body) {
+        input.focus({preventScroll: true});
+      }
+    }
+  }
+
+  input.addEventListener("change", () => sync(true));
+  return sync;
+}
+
 /** List, open and remove saved transcripts with an explicit language and revision. */
 export function mountStudioSettings(find, request, view) {
+  const readContainer = mountContainerSetting(find, request);
   const pipeline = mountStudioPipeline(find, request);
   const mods = mountStudioMods(find, request, () => pipeline.catalogChanged(), view);
   const installers = mountModelInstall(find, request, id => {
@@ -126,7 +180,7 @@ export function mountStudioSettings(find, request, view) {
         language.value = defaultLanguage;
         language.dataset.initialized = "true";
       }
-      return Promise.all([refresh(), mods.open(), pipeline.open(), installers.open()]);
+      return Promise.all([readContainer(), refresh(), mods.open(), pipeline.open(), installers.open()]);
     },
   };
 }

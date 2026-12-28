@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from threading import Lock
 
+from voice_studio.core import container_sdk
 from voice_studio import inference_pilot
 from voice_studio.core import host_limits
 from voice_studio.core.media_resources import resource_override
@@ -202,7 +203,7 @@ def _buffers(limit):
     """Carve opt-in SDK memory from the scene budget, including simultaneous use."""
     pool = os.getenv("AG_DAG_POOL") == "1"
     share = os.getenv("AG_DAG_SHARE") == "1"
-    if not (pool or share) or not inference_pilot.enabled() or limit < 1024 ** 2:
+    if not container_sdk.allowed() or not (pool or share) or not inference_pilot.enabled() or limit < 1024 ** 2:
         return None
     try:
         from ag_container.buffer_pool import BufferPool, SharedTransforms

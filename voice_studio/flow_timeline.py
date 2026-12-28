@@ -5,6 +5,7 @@ import os
 from threading import Lock
 from time import perf_counter
 
+from voice_studio.core import container_sdk
 from voice_studio import inference_pilot as policy
 
 
@@ -77,7 +78,7 @@ def profile_upload(fn):
                 run.stream.finish(run, wall, result)
             if os.getenv("AG_MEDIA_FLOW_TIMELINE", "1") == "1":
                 clock = run.timeline(intervals)
-                if os.getenv("AG_DAG_PROFILE") == "1":
+                if container_sdk.allowed() and os.getenv("AG_DAG_PROFILE") == "1":
                     report_critical_path(clock, wall)
                 policy.event("flow_timeline", wall_ms=wall, stages=rank(clock),
                              intervals=[[k, round(a, 2), round(b, 2)] for k,a,b in clock])

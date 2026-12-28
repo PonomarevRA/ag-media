@@ -223,14 +223,17 @@ def run_service(options):
 def main():
     """Keep native app writes private and start its external, per-user workspace."""
     from voice_studio.inference_pilot import configure_studio
-    configure_studio()
+    from voice_studio.app import container_settings
     os.umask(0o077)
+    options = parser().parse_args()
+    container_settings.configure(options.data.expanduser().resolve())
+    configure_studio()
     if os.name == "posix":
         try:
             os.setsid()
         except PermissionError:
             pass
-    run_service(parser().parse_args())
+    run_service(options)
 
 
 if __name__ == "__main__":

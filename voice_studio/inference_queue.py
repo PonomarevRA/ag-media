@@ -21,7 +21,7 @@ _tts = None
 
 def enabled():
     """Allow only the prepared pilot, never a switch supplied in an upload."""
-    return os.name == "posix" and inference_pilot.enabled() and os.getenv(_SWITCH) == "1"
+    return container_sdk.allowed() and os.name == "posix" and inference_pilot.enabled() and os.getenv(_SWITCH) == "1"
 
 
 def configure():

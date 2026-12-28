@@ -9,6 +9,7 @@ from time import monotonic
 
 import numpy as np
 
+from voice_studio.core import container_sdk
 from voice_studio.inference_pilot import event
 
 from voice_studio.vision.seek_policy import SeekPolicy
@@ -19,7 +20,7 @@ MAGIC = 0x41474632
 
 def slots_for(clock):
     """Optional SDK transport. Disk or import failures leave the bounded pipe available."""
-    if os.getenv("AG_DAG_FRAME_SLOTS") != "1":
+    if not container_sdk.allowed() or os.getenv("AG_DAG_FRAME_SLOTS") != "1":
         return None
     try:
         from ag_container.decoder_slots import DecoderSlots

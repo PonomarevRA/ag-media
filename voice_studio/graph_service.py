@@ -10,8 +10,8 @@ import sys
 from threading import Lock, Thread
 from time import monotonic
 
-from voice_studio import inference_pilot as policy
-from voice_studio.core import memory_budget
+from voice_studio import ag_container, inference_pilot as policy
+from voice_studio.core import container_sdk, memory_budget
 from voice_studio.core.analysis_cancel import check_cancelled
 from voice_studio.graph_resident import PLANNER_MIB, ResidentPlanner, sdk_root
 from voice_studio.task_graph import schedule, validate, MAX_LINE
@@ -22,16 +22,23 @@ DOCKER_MIB = 160
 
 def select_backend():
     """Auto never probes Docker. A configured Linux root takes priority over the SDK."""
-    requested = os.getenv("AG_MEDIA_GRAPH_BACKEND", "auto")
-    if os.name != "posix":
+    if not container_sdk.allowed():
         return "local"
+    requested = os.getenv("AG_MEDIA_GRAPH_BACKEND", "auto")
+    if requested == "open":
+        return "open"
     if requested != "auto":
+        if os.name != "posix":
+            return "local"
         return requested if requested in ("native", "resident", "docker") else "local"
     if os.getenv("AG_MEDIA_PILOT") == "0":
         return "local"
     if sys.platform == "linux" and os.getenv("AG_MEDIA_CONTAINER_HOME"):
         return "native"
-    return "resident" if sdk_root() else "local"
+    if os.name == "posix" and sdk_root():
+        return "resident"
+    # Only Studio opts in automatically. Standalone library callers stay in-process.
+    return "open" if os.getenv("AG_MEDIA_USE_CONTAINER") == "1" else "local"
 
 
 def native_command():
@@ -137,6 +144,7 @@ class Planner:
         """Keep shutdown from detaching a child partway through a launch or restart."""
         with self.lock:
             self._close_locked()
+            self.retry_at = 0
 
     def _close_locked(self):
         """Release the private endpoint or send EOF to the external planner."""
@@ -167,12 +175,14 @@ class Planner:
 
     def _start(self, backend):
         """Charge the configured container limit once per pipe-based child."""
-        native = backend == "native"
-        args = native_command() if native else command()
-        lease = memory_budget.reserve(PLANNER_MIB if native else DOCKER_MIB)
+        lease = memory_budget.reserve(DOCKER_MIB if backend == "docker" else PLANNER_MIB)
         try:
-            self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                          stderr=subprocess.DEVNULL, bufsize=0)
+            if backend == "open":
+                self.child = ag_container.spawn()
+            else:
+                args = native_command() if backend == "native" else command()
+                self.child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                              stderr=subprocess.DEVNULL, bufsize=0)
         except BaseException:
             lease.release()
             raise
@@ -186,30 +196,31 @@ class Planner:
             _release_on_exit(self.child, lease)
             raise OSError("Cannot monitor planner exit") from error
         self.watcher = watcher
-        os.set_blocking(self.child.stdin.fileno(), False)
+        if os.name == "posix":
+            os.set_blocking(self.child.stdin.fileno(), False)
 
     def _request(self, backend, payload):
-        """Keep the SDK and the two pipe-based transports strictly separate."""
+        """Send only validated numeric requests to the selected service."""
         if backend == "resident":
             if self.resident is None:
                 self.resident = ResidentPlanner()
             return self.resident.request(payload)
-        if self.child and self.child.poll() is not None:
-            self._close_locked()
         cold = self.child is None
         if cold:
             self._start(backend)
-        result = exchange(self.child, payload, monotonic() + (5 if cold else .75))
+        transfer = exchange if os.name == "posix" else ag_container.windows_exchange
+        result = transfer(self.child, payload, monotonic() + (5 if cold else .75))
         return result, self.child.pid, cold
 
     def plan(self, graph):
         """Verify the chosen service's answer and report the actual execution backend."""
         validate(graph)
         check_cancelled()
-        backend = select_backend()
         if not self.lock.acquire(False):
             return schedule(graph), "local"
+        backend = "local"
         try:
+            backend = select_backend()
             if backend != self.backend:
                 self._close_locked()
                 self.backend = backend
@@ -220,13 +231,16 @@ class Planner:
             if len(payload) > MAX_LINE:
                 return schedule(graph), "local"
             # Only exact numeric plans are reusable. Never cache media, live tasks or failures.
-            if backend == "resident" and payload in self.verified:
+            reusable = backend in ("open", "resident")
+            if self.child is not None and self.child.poll() is not None:
+                self._close_locked()
+            if reusable and payload in self.verified:
                 policy.event("graph_cache", backend=backend, tasks=len(graph[1]))
-                return list(self.verified[payload]), "ag-container-resident-cache"
+                return list(self.verified[payload]), f"ag-container-{backend}-cache"
             result, pid, cold = self._request(backend, payload)
             check_cancelled()
             verify(graph, result)
-            if backend == "resident":
+            if reusable:
                 if len(self.verified) >= 16:
                     del self.verified[next(iter(self.verified))]
                 self.verified[payload] = tuple(result)

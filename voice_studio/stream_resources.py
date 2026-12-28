@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+from voice_studio.core import container_sdk
 from voice_studio.core.media_resources import resource_override
 
 from voice_studio import inference_pilot as pilot
@@ -10,7 +11,7 @@ from voice_studio.core import host_limits
 
 def target_mib():
     """Enable adaptive operation only for a positive, explicit pilot target."""
-    if not pilot.enabled():
+    if not container_sdk.allowed() or not pilot.enabled():
         return 0
     try:
         value = int(os.getenv("AG_DAG_RSS_MIB", "0"))

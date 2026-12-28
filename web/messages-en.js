@@ -1,5 +1,15 @@
 /** English translations keyed by the original Russian interface strings. */
 export default {
+  "Использовать ag-container": "Use ag-container",
+  "Загружаем настройки…": "Loading settings…",
+  "Studio планирует задачи самостоятельно. Обработка моделей доступна.": "Studio schedules tasks directly. You can still use your models.",
+  "Сейчас Studio использует встроенный планировщик.": "Studio is currently using its built-in scheduler.",
+  "Для планирования задач подключён локальный SDK ag-container.": "The local ag-container SDK is selected for task scheduling.",
+  "В настройках запуска выбран Docker.": "The startup configuration selects Docker.",
+  "Для планирования задач выбран системный ag-container.": "The system ag-container is selected for scheduling.",
+  "Модуль Studio распределяет задачи анализа с учётом нагрузки на процессор и память. Docker не нужен.": "The Studio module schedules analysis tasks based on CPU and memory budgets. No Docker required.",
+  "Не удалось сохранить настройку. Попробуйте ещё раз.": "Could not save your setting. Try again.",
+  "Не удалось проверить настройку. Откройте настройки ещё раз.": "Could not check this setting. Reopen Settings.",
   "История сравнений": "Comparison history",
   "Сравнение вслепую": "Blind comparison",
   "Выбор": "Choice",

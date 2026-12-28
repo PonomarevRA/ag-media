@@ -14,6 +14,7 @@ Request routing, stored materials, history and bounded local file serving; not m
 | --- | --- |
 | `voice_studio/app/capture_archive.py` | Rebuild the listening copy on the original screen or audio recording clock. |
 | `voice_studio/app/capture_isolation.py` | Sample-aligned voice isolation shared by capture, archive and mixer. |
+| `voice_studio/app/container_settings.py` | One durable AG Container opt-out per Studio workspace, shared by all its tabs. |
 | `voice_studio/app/desktop_config.py` | Explicit native-instance discovery and MCP launch configuration, with no development-port fallback. |
 | `voice_studio/app/desktop_linux.py` | Native GTK3/WebKit2 desktop host; packaged Linux uses explicit distro GUI dependencies. |
 | `voice_studio/app/desktop_runtime.py` | Owned loopback service for the native desktop hosts; never attaches to another instance. |

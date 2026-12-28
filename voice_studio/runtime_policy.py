@@ -6,6 +6,7 @@ from threading import Condition, Event, Lock
 from time import perf_counter
 import os
 
+from voice_studio.core import container_sdk
 from voice_studio import inference_pilot as pilot
 from voice_studio.core.analysis_cancel import check_cancelled, POLL_SECONDS
 
@@ -207,7 +208,7 @@ def bind(source_hash, revision, selective):
         requested = sorted(k for k,v in SWITCHES.items() if os.getenv(v, "1") == "1")
         run.trial = Trial(source_hash, revision, run.options, requested)
         run.allowed = set(run.trial.allowed)
-        if os.getenv("AG_DAG_AUTO") == "1":
+        if container_sdk.allowed() and os.getenv("AG_DAG_AUTO") == "1":
             from voice_studio.stream_tuning import begin
             run.stream = begin(run.trial)
     except (OSError, ValueError, TypeError) as exc:

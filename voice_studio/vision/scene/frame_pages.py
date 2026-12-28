@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 from threading import Lock
 
+from voice_studio.core import container_sdk
 from voice_studio.inference_pilot import enabled, event
 
 SLOT = 8 << 20
@@ -15,7 +16,7 @@ SLOTS = 96
 
 def open_pages(folder):
     """Keep the store under the job's scratch directory and reserve space for other tasks."""
-    if not enabled() or os.getenv("AG_DAG_PAGES") != "1" or os.name != "posix":
+    if not container_sdk.allowed() or not enabled() or os.getenv("AG_DAG_PAGES") != "1" or os.name != "posix":
         return None
     try:
         from ag_container.frame_pages import FramePages
@@ -33,7 +34,7 @@ def open_pages(folder):
 
 def inherit_pages(previous, current):
     """Link ready planes only. Source digest validation survives JPEG renumbering."""
-    if not enabled() or os.getenv("AG_DAG_PAGES") != "1":
+    if not container_sdk.allowed() or not enabled() or os.getenv("AG_DAG_PAGES") != "1":
         return
     prior = previous / DIRECTORY
     if not prior.is_dir():
