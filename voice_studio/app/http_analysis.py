@@ -95,6 +95,7 @@ def transcribe_upload(handler, query, language, *, clip):
         quality=query.get("quality") == ["1"], visual=query.get("visual") == ["1"],
         body=query.get("body") == ["1"], gaze=query.get("gaze") == ["1"],
         scene=query.get("scene") == ["1"], object_sampling=object_sampling,
+        face_contours=clip and query.get("face_contours") == ["1"],
         geometry=clip and query.get("geometry") == ["1"],
         rhythm=clip and query.get("rhythm") == ["1"],
         backtrack=clip and query.get("backtrack") == ["1"],
@@ -111,6 +112,43 @@ def sample_music(handler, query, sample=music_sample):
     start_ms = int(query.get("start_ms", ["0"])[0])
     with handler.uploaded_media() as path:
         handler.reply(200, sample(path, path.parent, start_ms, FORMATS))
+
+
+def face_motion_page(handler):
+    """Look up a single time in a completed local analysis, without re-uploading the source."""
+    from voice_studio.vision.face_motion_store import read_page
+
+    if handler.headers.get_content_type() != "application/json":
+        handler.reply(415, {"error": "Expected application/json."})
+        return
+    options = json.loads(handler.body(1024))
+    if not isinstance(options, dict) or set(options) != {"handle", "timeMs"}:
+        raise ValueError("Укажите идентификатор контуров и позицию.")
+    handler.reply(200, read_page(handler.server.studio.root, options["handle"], options["timeMs"]))
+
+
+def face_motion_export(handler, filename):
+    """Allow the browser to save a complete JSON without building a large in-memory blob."""
+    from voice_studio.vision.face_motion_store import export_json
+
+    if not filename.endswith(".json"):
+        raise ValueError("Неизвестный формат контуров.")
+    with export_json(handler.server.studio.root, filename[:-5]) as (length, chunks):
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json; charset=utf-8")
+        handler.send_header("Content-Length", str(length))
+        handler.send_header("Content-Disposition", 'attachment; filename="face-motion.json"')
+        handler.end_headers()
+        for chunk in chunks:
+            handler.wfile.write(chunk)
+
+
+def face_motion(handler):
+    """Use only the request upload as input, never a filesystem path from the browser."""
+    from voice_studio.vision.face_motion import measure_video
+
+    with handler.uploaded_media(overlay=True) as (path, options):
+        handler.reply(200, measure_video(path, options))
 
 
 def person_masks(handler, export=export_clothing_masks):

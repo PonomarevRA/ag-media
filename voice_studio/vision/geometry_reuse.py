@@ -23,6 +23,7 @@ class UploadFrames:
     shared: Path | None = None
     signature: tuple | None = None
     shared_size: tuple | None = None
+    video_end_ms: int | None = None
     stamps: tuple | None = None
     inputs: tuple | None = None
     clock: tuple | None = None
@@ -68,7 +69,7 @@ def frame_directory(source, work):
     return Path(directory)
 
 
-def remember_shared(source, target, points, *, size=None):
+def remember_shared(source, target, points, *, size=None, video_end_ms=None):
     """Use only a validated CFR store whose millisecond clock is unambiguous."""
     state = _UPLOAD.get()
     if state is None or Path(source).resolve() != state.source:
@@ -84,7 +85,20 @@ def remember_shared(source, target, points, *, size=None):
     state.shared = target.resolve()
     state.signature = identity(target)
     state.shared_size = size
+    state.video_end_ms = video_end_ms
     state.stamps = tuple(stamps)
+
+
+def verified_video_end(source):
+    """Reuse a validated video clock only inside its upload while both files are unchanged."""
+    state = _UPLOAD.get()
+    if state is None or state.video_end_ms is None or state.signature is None:
+        return None
+    if Path(source).resolve() != state.shared or identity(state.shared) != state.signature:
+        return None
+    if identity(state.source) != state.original:
+        return None
+    return state.video_end_ms
 
 
 def remember_clock(inputs, frames, native_cuts):

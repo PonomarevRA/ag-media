@@ -92,9 +92,10 @@ def profile_upload(fn):
 _DAG = {
     "audio": ("source-probe",), "shared-decode": ("source-probe",),
     "whisper": ("audio",), "diarization": ("audio",),
-    "dialogue-pauses": ("whisper", "diarization"),
-    "audio-layers": ("dialogue-pauses", "whisper", "diarization"),
-    "light-asd": ("dialogue-pauses", "whisper", "diarization"),
+    "whisper-recovery": ("whisper",),
+    "dialogue-pauses": ("whisper", "whisper-recovery", "diarization"),
+    "audio-layers": ("dialogue-pauses", "whisper", "whisper-recovery", "diarization"),
+    "light-asd": ("dialogue-pauses", "whisper", "whisper-recovery", "diarization"),
     "yunet": ("light-asd",), "speaker-review": ("yunet", "light-asd"),
     "person-layer": ("speaker-review", "yunet"),
     "scene-scan": ("shared-decode", "source-probe"),

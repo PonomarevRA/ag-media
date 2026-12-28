@@ -85,7 +85,10 @@ def shared_frames(source, work, formats):
         if any(output.get(k) != stream.get(k) for k in FIELDS) or target.stat().st_size > limit:
             raise ValueError("frame properties changed")
         verify_clock(probe(target, formats, True), frames, rate, 0.000501)
-        remember_shared(source, target, points, size=(output["width"], output["height"]))
+        # Both origins and the full packet clock were verified above. The audio may end later.
+        video_end_ms = round(float(stream["duration"]) * 1000)
+        remember_shared(source, target, points, size=(output["width"], output["height"]),
+                        video_end_ms=video_end_ms)
         event("shared_decode", frames=frames, size=target.stat().st_size, seconds=perf_counter()-started)
         return target
     except (OSError, ValueError, LookupError, TypeError, ArithmeticError, subprocess.SubprocessError) as exc:

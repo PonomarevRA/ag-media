@@ -155,11 +155,15 @@ def read_whisper_output(output):
 
 def recovery_workers(jobs, threads):
     """Keep both independent decoders within the local offline CPU and memory budget."""
-    if len(jobs) < 4 or os.getenv("VOICE_ASR_PARALLEL", "1") == "0":
+    if len(jobs) < 2 or os.getenv("VOICE_ASR_PARALLEL", "1") == "0":
         return 1
     budget = pilot_resources()
     cores = budget.threads if budget else resource_override("VOICE_CPU_BUDGET", host_threads())
     memory = budget.memory_mib if budget else host_memory_mib()
+    # The first preview and the language retry often contain only two windows.
+    # Keep extra headroom for concurrent scene analysis while they run.
+    if len(jobs) < 4:
+        return 2 if cores >= 2 * threads + 6 and memory >= 24576 else 1
     return 2 if cores >= 2 * threads + 4 and memory >= 16384 else 1
 
 
@@ -592,6 +596,9 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
     try:
         recovery = on_window is not None and options[:2] == ["-mc", "0"] and recovery_workers(jobs, threads) == 2
         lease, parallel = _reserve_decoders(model, recovery)
+        if on_window is not None:
+            inference_pilot.event("whisper_windows", windows=len(jobs), lanes=2 if parallel else 1,
+                                  threads=threads)
         args = ["-m", str(model), "-l", language, "-oj", *options]
         parallelism = ["-t", str(threads)]
         command = [str(current_cli()), *args, "-ng", *parallelism]

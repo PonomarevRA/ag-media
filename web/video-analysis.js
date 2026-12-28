@@ -21,6 +21,7 @@ const STAGES = [
   ["geometry", uiText("Грани и перспектива"), .5],
   ["rhythm", uiText("Ритмы в кадре"), .5],
   ["track-refinement", uiText("Уточнение начала треков"), .5],
+  ["face-motion", uiText("Контуры лица, глаз и губ"), 1],
   ["speaker-context", uiText("Контекстный граф · сохранённые метки говорящих"), .2],
 ];
 
@@ -141,6 +142,15 @@ export function pipelineDuration(ms) {
   return [Math.floor(seconds / 60), String(seconds % 60).padStart(2, "0")].join(":");
 }
 
+/** Report actual work when queued rows can already be running behind the active stage. */
+export function measuredStageStatus(row, now) {
+  if (!["whisper-recovery", "light-asd", "face-motion"].includes(row.id)
+      || row.started === undefined) return "";
+  const seconds = Math.max(0, Math.floor((now - row.started) / 1000));
+  const passed = uiText`прошло ${seconds} с`;
+  return [row.name, row.progress, passed].filter(Boolean).join(" · ");
+}
+
 /** Display actual server stages, measured wall time and the current ETA. */
 export function mountMediaAnalysis(find, retry) {
   const region = find("media-analysis");
@@ -181,10 +191,10 @@ export function mountMediaAnalysis(find, retry) {
       status.textContent = `${current.name}…`;
       return;
     }
-    if (current.id === "whisper-recovery" && current.started !== undefined) {
-      const seconds = Math.floor((performance.now() - current.started) / 1000);
-      const passed = uiText`прошло ${seconds} с`;
-      status.textContent = [current.name, current.progress, passed].filter(Boolean).join(" · ");
+    meter.value = 100 * (rows.size - pending.length) / rows.size;
+    const measured = measuredStageStatus(current, performance.now());
+    if (measured) {
+      status.textContent = measured;
       return;
     }
     let remaining = 0;
@@ -199,7 +209,6 @@ export function mountMediaAnalysis(find, retry) {
         overdue ||= spent > expected;
       } else remaining += left;
     }
-    meter.value = 100 * (rows.size - pending.length) / rows.size;
     const rounded = Math.max(5, Math.ceil((remaining + activeRemaining) / 5) * 5);
     const hint = overdue ? uiText("время уточняется") : uiText`ещё около ${rounded} с`;
     status.textContent = `${active.map(row => row.name).join(" + ")} · ${hint}`;
@@ -311,13 +320,14 @@ export function mountMediaAnalysis(find, retry) {
       if (flags.geometry === "1") enabled.add("geometry");
       if (flags.rhythm === "1") enabled.add("rhythm");
       if (flags.backtrack === "1") enabled.add("track-refinement");
+      if (flags.face_contours === "1") enabled.add("face-motion");
       if (flags.object_reconciliation === "1" || flags.selected_stages?.split(",").includes("object_review")) enabled.add("object-review");
       for (const layer of (flags.selected_stages ?? "").split(",")) {
         for (const id of CACHE_LAYERS[layer] ?? []) enabled.add(id);
       }
       if (flags.selected_stages === "" && (flags.geometry || flags.rhythm || flags.backtrack)) {
         for (const id of enabled) {
-          if (!["upload", "source-probe", "geometry", "rhythm", "track-refinement"].includes(id)) enabled.delete(id);
+          if (!["upload", "source-probe", "geometry", "rhythm", "track-refinement", "face-motion"].includes(id)) enabled.delete(id);
         }
       }
       for (const [id, name, base, rate] of STAGES) {
@@ -378,7 +388,7 @@ export function mountMediaAnalysis(find, retry) {
         meter.hidden = false;
         meter.value = 100;
         const hasIssues = [...rows.values()].some(row => ["failed", "partial"].includes(row.state) || row.lastFailure
-          || (row.id === "person-layer" && row.state === "skipped" && row.reason));
+          || (["person-layer", "face-motion"].includes(row.id) && row.state === "skipped" && row.reason));
         status.textContent = uiText(hasIssues ? "Анализ завершён с замечаниями" : "Анализ завершён");
       }
     },

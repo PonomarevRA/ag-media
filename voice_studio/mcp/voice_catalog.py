@@ -35,6 +35,8 @@ PROFILES = {
     "screen_analyze_batch": (("picture", "ui"), "batch multiple images screenshots OCR QR пакет изображений анализ"),
     "screen_compare": (("picture", "ui"), "compare images screenshots pixel OCR QR changes сравнить изображения отличия"),
     "video_sync_estimate": (("picture", "sound"), "sync align multicamera video audio offset синхронизация видео две камеры сдвиг"),
+    "media_face_motion": (("face", "picture"), "eyes iris lip mouth mask contours blink gaze features intervals "
+                          "взгляд лицо радужка глаза губы рот контуры маски интервалы отрезки признаки"),
     "media_track_character": (("picture",), "track character animation anime cartoon seed box трекинг аниме мультфильм персонаж рамка"),
     "media_compare_character_tracks": (("picture", "face"), "compare tracked character boxes ReID A/B simultaneous frame сравнение треков персонажей кадр"),
     "media_compare_face_tracks": (("face", "picture"), "compare face track views SFace YuNet duplicate different face сравнение лиц дубль профиля"),
@@ -143,7 +145,7 @@ def tool_scope(name):
             return scope
     if name in {"media_catalog", "browser_ml_capabilities"}:
         return "runtime"
-    if name in {"media_track_character", "media_compare_character_tracks", "media_compare_face_tracks"}:
+    if name in {"media_face_motion", "media_track_character", "media_compare_character_tracks", "media_compare_face_tracks"}:
         return "source-video"
     if name == "media_speaker_evidence":
         return "source-media"

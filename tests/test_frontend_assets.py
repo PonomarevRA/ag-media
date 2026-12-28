@@ -10,6 +10,11 @@ IMPORT = re.compile(r"""\b(?:from\s+|import\s+)["'](\.?\.?/[^"']+\.js)["']""")
 
 
 class FrontendAssetsTests(TestCase):
+    def test_default_keycaps_are_styled_before_module_startup(self):
+        """Keep the default raised keys visible while the module graph loads."""
+        markup = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertRegex(markup, r'<html\b[^>]*\bdata-design-profile="retro"')
+
     def test_all_startup_modules_have_javascript_routes(self):
         pending = ["/app.js"]
         checked = set()

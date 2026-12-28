@@ -224,11 +224,23 @@ body.editor-workspace-focused { overflow: hidden; }
 }
 .editor-overlay-switch[data-analysis-overlay]:has(input:disabled)::after { display: none; }
 .editor-transport-controls [data-hint]::after { inset: auto auto calc(100% + 6px) 50%; transform: translateX(-50%); }
-.editor-transport-controls :is(#editor-clothing-toggle, #media-video-export)[data-hint]::after { inset-inline: auto 0; transform: none; }
+.editor-transport-controls :is(#editor-clothing-toggle, #editor-face-motion-toggle, #media-video-export)[data-hint]::after { inset-inline: auto 0; transform: none; }
 .editor-preview-secondary > .actions:has(> #media-video-export-status:empty) { display: none; }
-#media-clothing-export[data-toolbar-disclosure="true"]:not([open]) { display: none; }
-#media-clothing-export[data-toolbar-disclosure="true"] > summary { display: none; }
+:is(#media-clothing-export, #media-face-motion)[data-toolbar-disclosure="true"]:not([open]) { display: none; }
+:is(#media-clothing-export, #media-face-motion)[data-toolbar-disclosure="true"] > summary { display: none; }
 .editor-workbench[data-bounded="true"] .editor-preview-secondary:has(#media-clothing-export[open]:not([hidden])) { max-block-size: min(42dvh, 22rem); }
+.editor-workbench[data-bounded="true"] .editor-preview-secondary:has(#media-face-motion[open]:not([hidden])) { max-block-size: min(42dvh, 22rem); }
+#media-face-motion { margin: .25rem 0; padding-inline: .65rem; overflow-wrap: anywhere; }
+#media-face-motion > :is(summary, button) { min-block-size: 44px; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+#media-face-motion > p { margin-block: .25rem .5rem; }
+#media-face-motion > p:empty { display: none; }
+.face-motion-controls:not([hidden]) { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; padding-block: .25rem; }
+.face-motion-controls > * { min-inline-size: 0; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.face-motion-controls .select-field { grid-template-columns: minmax(0, 1fr); }
+.face-motion-controls select { min-inline-size: 0; }
+.face-motion-controls :is(select, button, .inline-check) { min-block-size: max(44px, 2.5em); }
+#media-face-motion-toggle { inline-size: 24px; block-size: 24px; }
+.media-frame-details [data-frame-face-motion] { white-space: pre-line; font-variant-numeric: tabular-nums; }
 @container (min-width: 25rem) {
   .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport { grid-template-columns: minmax(0, 1fr) clamp(11.25rem, 30%, 14rem); }
   .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport-clock { grid-column: 2; }

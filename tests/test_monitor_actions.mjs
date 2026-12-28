@@ -20,12 +20,14 @@ class Node extends EventTarget {
 
 /** Expose readiness changes independently of the controller; a toggle event models native details. */
 function fixture() {
-  const nodes = new Map(["media-overlay-options", "media-video-export", "editor-clothing-toggle", "media-clothing-export", "status"].map(id => [id, new Node(id)]));
+  const nodes = new Map(["media-overlay-options", "media-video-export", "editor-clothing-toggle", "media-clothing-export",
+    "editor-face-motion-toggle", "media-face-motion", "status"].map(id => [id, new Node(id)]));
   const parent = new Node("preview"), actions = new Node("actions"), controls = new Node("transport");
   parent.append(nodes.get("media-overlay-options")); parent.append(actions);
-  for (const id of ["media-video-export", "editor-clothing-toggle", "status"]) actions.append(nodes.get(id));
+  for (const id of ["media-video-export", "editor-clothing-toggle", "editor-face-motion-toggle", "status"]) actions.append(nodes.get(id));
   nodes.get("media-overlay-options").label = new Node("checkbox-label");
   const details = nodes.get("media-clothing-export"); details.hidden = true; details.open = false;
+  const contours = nodes.get("media-face-motion"); contours.hidden = true; contours.open = false;
   let observer;
   const document = {getElementById: id => nodes.get(id), defaultView: {MutationObserver: class {
     constructor(callback) { observer = this; this.callback = callback; }
@@ -47,6 +49,35 @@ test("disposal restores adjacent siblings exactly and preserves export ownership
     assert.equal(env.observe().disconnected, true);
   }
   assert.equal(clicks, 2);
+});
+
+test("the contour button follows its own video readiness even without a clothing track", () => {
+  const env = fixture();
+  const button = env.nodes.get("editor-face-motion-toggle");
+  const panel = env.nodes.get("media-face-motion");
+  const clothing = env.nodes.get("editor-clothing-toggle");
+  const controller = mountMonitorActions(env.document, env.controls);
+  assert.equal(button.hidden, true);
+  assert.equal(clothing.nextSibling, button);
+  panel.hidden = false;
+  env.observe().callback();
+  assert.equal(button.hidden, false);
+  assert.equal(clothing.hidden, true);
+  button.dispatchEvent(new Event("click"));
+  panel.dispatchEvent(new Event("toggle"));
+  assert.equal(button.attrs.get("aria-expanded"), "true");
+  assert.equal(env.details.open, false);
+  env.details.hidden = false;
+  env.observe().callback();
+  clothing.dispatchEvent(new Event("click"));
+  assert.equal(panel.open, true);
+  assert.equal(env.details.open, true);
+  button.dispatchEvent(new Event("click"));
+  assert.equal(panel.open, false);
+  assert.equal(env.details.open, true);
+  controller.dispose();
+  button.dispatchEvent(new Event("click"));
+  assert.equal(panel.open, false);
 });
 
 test("mask icon follows native readiness and disclosure state and stops reacting after disposal", () => {

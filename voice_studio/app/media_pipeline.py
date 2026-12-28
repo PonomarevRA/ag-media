@@ -17,7 +17,8 @@ from voice_studio.vision.geometry_reuse import MAX_CONTINUOUS_MS, geometry_scope
 
 @profile_upload
 def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit=ignore_progress,
-                               publish=None, publish_mosaic=None, geometry=False, rhythm=False, backtrack=False, **settings):
+                               publish=None, publish_mosaic=None, geometry=False, rhythm=False, backtrack=False,
+                               face_contours=False, **settings):
     """Keep short-clip frames available through geometry and bound long uploads by window."""
     source = Path(source)
     if allow_empty:
@@ -34,7 +35,7 @@ def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit
     with dispatch_upload(active), geometry_scope(source, eligible), schedule_upload(
             source, metadata, eligible and settings.get("scene") and metadata.get("hasAudio"), geometry, rhythm):
         if metadata['durationMs'] <= MAX_MEDIA_SECONDS * 1000 and (
-            not (with_geometry or with_backtrack) or metadata['hasAudio']
+            not (with_geometry or with_backtrack or (face_contours and is_video)) or metadata['hasAudio']
         ):
             report = transcribe_media(root, language, source, emit=emit, publish=publish,
                                       publish_mosaic=publish_mosaic, **settings)
@@ -58,6 +59,14 @@ def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit
             report["trackRefinement"] = refinement
             if publish is not None:
                 publish("track-refinement", {"trackRefinement": refinement})
+    if face_contours and is_video:
+        from voice_studio.vision.face_motion import preview_contours
+
+        with stage(emit, "face-motion") as outcome:
+            layer = preview_contours(source, metadata, root)
+            report["faceMotion"] = layer
+            if layer["status"] == "unavailable":
+                outcome.update(state="failed", reason=layer["reason"])
     return report
 
 

@@ -126,6 +126,8 @@ class Handler(LoopbackRequestHandler):
                 self.reply(200, interface_language.read(self.server.studio.root))
             elif url.path == "/api/ag-container":
                 self.reply(200, container_settings.read())
+            elif url.path.startswith("/api/face-motion-export/"):
+                http_analysis.face_motion_export(self, url.path.removeprefix("/api/face-motion-export/"))
             elif http_assets.serve_asset(self, url, wiki_asset):
                 return
             elif url.path == "/api/video-dub-text-translation":
@@ -564,6 +566,12 @@ class Handler(LoopbackRequestHandler):
                 return
             if url.path == "/api/video-dub-translate":
                 http_dubbing.translate_upload(self, suggest_english)
+                return
+            if url.path == "/api/face-motion-page":
+                http_analysis.face_motion_page(self)
+                return
+            if url.path == "/api/face-motion":
+                http_analysis.face_motion(self)
                 return
             if url.path == "/api/person-masks":
                 http_analysis.person_masks(self, export_clothing_masks)

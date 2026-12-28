@@ -12,6 +12,14 @@ from voice_studio.flow_ort import DirectSession
 class FlowIntegration(unittest.TestCase):
     """Check that instrumentation never changes a result or double-counts concurrent work."""
 
+    def test_recovery_delays_speaker_scoring_but_does_not_gate_scene(self):
+        """Track the optional speech retry without imposing a dependency on early scene analysis."""
+        graph = flow_timeline._DAG
+        self.assertIn("whisper", graph["whisper-recovery"])
+        self.assertIn("whisper-recovery", graph["dialogue-pauses"])
+        self.assertIn("whisper-recovery", graph["light-asd"])
+        self.assertNotIn("whisper-recovery", graph["scene"])
+
     def test_overlap_cost(self):
         """Two simultaneous names for a single geometry job cannot double its wall time."""
         measured = flow_timeline.rank([("asr", 0, 10), ("faces", 6, 12),

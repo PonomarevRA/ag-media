@@ -12,6 +12,7 @@ import {mergeAnalysisPartial} from "../web/video-analysis.js";
 import {retainedSpeakerEdits, speakerEditKey} from "../web/analysis-stage-selection.js";
 import {mountTranscriptOcrChecks} from "../web/transcript-ocr-checks.js";
 import {mountTranscriptSrt} from "../web/transcript-srt.js";
+import {mountFaceMotion} from "../web/face-motion.js";
 
 if (!process.argv.includes("--host-fixture")) {
   test("the actual transcript host fences real WebMCP reads on report mutations only", () => {
@@ -62,7 +63,7 @@ async function mountedHost(upload = true, cancelStatus = "cancelling") {
   const panel = () => new Proxy({}, {get: () => noWork});
   let emitChunk, stopLiveCapture;
   const known = {...words, ...speakers, mergeAnalysisPartial, retainedSpeakerEdits, speakerEditKey,
-    mountTranscriptOcrChecks, mountTranscriptSrt, mountMotionEvidence: () => noWork,
+    mountTranscriptOcrChecks, mountTranscriptSrt, mountFaceMotion, mountMotionEvidence: () => noWork,
     mountMediaAnalysis: (_find, rerun) => { retry = rerun; return panel(); },
     editorFaceBindings: () => null, speakerProfiles: () => [],
     captureAudio: async (_kind, _device, chunk, stopped) => {
@@ -74,8 +75,8 @@ async function mountedHost(upload = true, cancelStatus = "cancelling") {
   let progress, finish, requested, retry;
   const runs = [], cancellations = [], videoRequests = [], downloads = [];
   const request = (route, body, options) => {
-    if (route === "video-preview" || route === "video-export") {
-      return new Promise((resolve, reject) => videoRequests.push({route, options, resolve, reject}));
+    if (route === "video-preview" || route === "video-export" || route === "face-motion") {
+      return new Promise((resolve, reject) => videoRequests.push({route, body, options, resolve, reject}));
     }
     if (route === "transcribe-chunk") return Promise.resolve({language: "ru", segments: [
       {startMs: 0, endMs: 1000, text: "Synthetic live cue"}], dialoguePauses: []});
@@ -183,7 +184,114 @@ async function checkHost() {
   await checkGeometryHost();
   await checkFileCancellation();
   await checkVideoSwitch();
+  await checkFaceMotion();
   await checkHdrExport();
+}
+
+/** Exercise automatic analysis and manual overrides, including reselecting the same File. */
+async function checkFaceMotion() {
+  const f = await mountedHost(false);
+  const file = Object.assign(new Blob(["original video"], {type: "video/mp4"}), {name: "example.mp4"});
+  const input = f.find("media-upload");
+  const layer = f.find("media-face-contours");
+  const video = f.find("media-preview");
+  const submit = f.find("media-face-motion-submit");
+  const status = f.find("media-face-motion-status");
+  const controls = f.find("media-face-motion-result");
+  const duration = f.find("media-face-motion-duration");
+  const open = () => {
+    input.files = [file];
+    input.onchange();
+    video.videoWidth = 1280;
+    video.currentTime = 1.1234;
+    video.dispatchEvent(new Event("loadedmetadata"));
+  };
+  const report = {status: "ok", startMs: 1123, endMs: 1200,
+    frames: [{timeMs: 1100, endMs: 1150, faces: []}, {timeMs: 1150, endMs: 1200, faces: [{}]}]};
+  const base = {durationMs: 5000, segments: [], srt: "", language: "ru"};
+  const automatic = {...base, faceMotion: {schema: "face-motion/paged-v1", handle: "f".repeat(32), status: "ok",
+    startMs: 0, endMs: 90000, frameCount: 2250, firstFaceMs: 67123, pageCount: 9}};
+  open();
+  assert.equal(f.requested().face_contours, undefined);
+  assert.equal(f.find("media-face-motion").open, false);
+  f.finish(base);
+  await new Promise(setImmediate);
+  layer.checked = true;
+  open();
+  assert.equal(f.requested().face_contours, "1");
+  assert.equal(f.requested().visual, undefined);
+  assert.equal(f.requested().gaze, undefined);
+  const stale = f.runs.at(-1);
+  open();
+  stale.resolve(automatic);
+  f.progress({phase: "base", report: base});
+  await new Promise(setImmediate);
+  assert.equal(controls.hidden, true);
+  assert.equal(f.find("media-face-motion").open, false);
+  f.finish(automatic);
+  await new Promise(setImmediate);
+  assert.equal(controls.hidden, false);
+  assert.equal(f.find("media-face-motion").open, false, "the monitor button owns disclosure");
+  assert.equal(f.videoRequests.length, 0, "a manifest must not trigger a manual request");
+  assert.match(status.textContent, /01:30\.000.*2250/);
+  const retry = f.retry(["rhythm"], true);
+  assert.equal(f.requested().face_contours, undefined, "unrelated retries should reuse the contours");
+  f.finish(base);
+  await retry;
+  assert.equal(f.host.currentTranscript().faceMotion.handle, undefined, "a transcript must not export its local cache key");
+  assert.equal(f.host.currentTranscript().faceMotion.frameCount, 2250);
+  assert.equal(automatic.faceMotion.handle, "f".repeat(32), "the live monitor keeps its own handle");
+  assert.equal(controls.hidden, false);
+  duration.value = "4000";
+  submit.dispatchEvent(new Event("click"));
+  assert.equal(f.videoRequests.length, 0);
+  duration.value = "1000";
+  submit.dispatchEvent(new Event("click"));
+  submit.dispatchEvent(new Event("click"));
+  const first = f.videoRequests[0];
+  assert.equal(f.videoRequests.length, 1);
+  assert.equal(first.route, "face-motion");
+  const offset = 4 + new DataView(await first.body.arrayBuffer()).getUint32(0);
+  assert.deepEqual(JSON.parse(await first.body.slice(4, offset).text()),
+    {startMs: 1123, durationMs: 1000, maxFrames: 90, maxFaces: 3});
+  assert.equal(await first.body.slice(offset).text(), "original video");
+  open();
+  assert.equal(first.options.signal.aborted, true);
+  duration.value = "3000";
+  submit.dispatchEvent(new Event("click"));
+  f.finish(automatic);
+  first.resolve(report);
+  await new Promise(setImmediate);
+  assert.equal(submit.disabled, true);
+  assert.equal(controls.hidden, true);
+  f.videoRequests[1].resolve(report);
+  await new Promise(setImmediate);
+  assert.equal(submit.disabled, false);
+  assert.equal(controls.hidden, false);
+  video.currentTime = 4;
+  f.find("media-face-motion-seek").dispatchEvent(new Event("click"));
+  assert.equal(video.currentTime, 1.15);
+  assert.match(status.textContent, /00:01\.123/);
+  const restore = f.find("media-face-motion-restore");
+  assert.equal(restore.hidden, false, "a late manifest stays available after the manual request");
+  restore.dispatchEvent(new Event("click"));
+  assert.equal(restore.hidden, true);
+  video.duration = 90;
+  f.find("media-face-motion-seek").dispatchEvent(new Event("click"));
+  assert.equal(video.currentTime, 67.123);
+  submit.dispatchEvent(new Event("click"));
+  f.videoRequests[2].reject(new Error("unavailable"));
+  await new Promise(setImmediate);
+  assert.equal(status.textContent, "unavailable");
+  assert.equal(controls.hidden, true);
+  input.files = [Object.assign(new Blob(["sound"], {type: "audio/wav"}), {name: "example.wav"})];
+  input.onchange();
+  assert.equal(f.requested().face_contours, undefined, "the opt-in only applies to video");
+  assert.equal(f.find("media-face-motion").open, false);
+  assert.equal(controls.hidden, true);
+  assert.equal(restore.hidden, true);
+  f.finish(base);
+  await new Promise(setImmediate);
 }
 
 /** Live cues advance the same host epoch while repeated fresh-wrapper observations remain stable. */

@@ -1,11 +1,20 @@
-/** Reuse the existing export, checkbox and clothing disclosure in one monitor action row. */
+/** Reuse the existing overlay, export and independent mask disclosures in one monitor action row. */
 export function mountMonitorActions(document, controls) {
   const overlay = document.getElementById("media-overlay-options");
   const download = document.getElementById("media-video-export");
-  const masks = document.getElementById("editor-clothing-toggle");
-  const details = document.getElementById("media-clothing-export");
+  const disclosures = [];
+  for (const [id, panel] of [
+    ["editor-clothing-toggle", "media-clothing-export"],
+    ["editor-face-motion-toggle", "media-face-motion"],
+  ]) {
+    const button = document.getElementById(id);
+    const details = document.getElementById(panel);
+    if (!button || !details) continue;
+    const toggle = () => { if (!details.hidden) details.open = !details.open; };
+    disclosures.push({button, details, toggle});
+  }
   const positions = [];
-  for (const node of [overlay, download, masks]) {
+  for (const node of [overlay, download, ...disclosures.map(item => item.button)]) {
     if (!node) continue;
     positions.push({node, parent: node.parentNode, next: node.nextSibling});
     controls.append(node);
@@ -14,17 +23,17 @@ export function mountMonitorActions(document, controls) {
   const restoreHint = () => label?.removeAttribute("data-hint-dismissed");
   label?.addEventListener("focusin", restoreHint);
 
-  /** Mirror readiness and native open state; the original mask-export controller owns the form. */
+  /** Each native details element owns its form and readiness, including when the other is absent. */
   function syncDisclosure() {
-    if (!masks || !details) return;
-    masks.hidden = details.hidden;
-    masks.setAttribute("aria-expanded", String(!details.hidden && details.open));
+    for (const {button, details} of disclosures) {
+      button.hidden = details.hidden;
+      button.setAttribute("aria-expanded", String(!details.hidden && details.open));
+    }
   }
-  const toggle = () => { if (details && !details.hidden) details.open = !details.open; };
-  masks?.addEventListener("click", toggle);
-  details?.addEventListener("toggle", syncDisclosure);
   const observer = new document.defaultView.MutationObserver(syncDisclosure);
-  if (details) {
+  for (const {button, details, toggle} of disclosures) {
+    button.addEventListener("click", toggle);
+    details.addEventListener("toggle", syncDisclosure);
     details.dataset.toolbarDisclosure = "true";
     observer.observe(details, {attributes: true, attributeFilter: ["hidden"]});
   }
@@ -34,9 +43,11 @@ export function mountMonitorActions(document, controls) {
     dispose() {
       observer.disconnect();
       label?.removeEventListener("focusin", restoreHint);
-      masks?.removeEventListener("click", toggle);
-      details?.removeEventListener("toggle", syncDisclosure);
-      if (details) delete details.dataset.toolbarDisclosure;
+      for (const {button, details, toggle} of disclosures) {
+        button.removeEventListener("click", toggle);
+        details.removeEventListener("toggle", syncDisclosure);
+        delete details.dataset.toolbarDisclosure;
+      }
       // Restore the last moved sibling first; an earlier node may use it as its insertion anchor.
       for (let index = positions.length - 1; index >= 0; index--) {
         const {node, parent, next} = positions[index];

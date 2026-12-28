@@ -171,7 +171,7 @@ class RecoveryProviderTests(TestCase):
 
 class ASRRecoveryTests(TestCase):
     def test_recovery_uses_two_lanes_only_for_independent_windows_with_capacity(self):
-        """Keep one decoder for small batches, low budgets, or shared text context."""
+        """Only split small independent batches when concurrent analysis still has headroom."""
         from voice_studio.core.media_resources import MediaResources
         from voice_studio.speech import recognition
 
@@ -182,7 +182,10 @@ class ASRRecoveryTests(TestCase):
               patch.object(recognition, "ready", return_value=True),
               patch.object(recognition, "watch_whisper_windows") as watch):
             for options, count, cores, memory, parallel in (
-                    (["-mc", "0"], 5, 14, 49152, True), (["-mc", "0"], 2, 14, 49152, False),
+                    (["-mc", "0"], 5, 14, 49152, True), (["-mc", "0"], 2, 14, 49152, True),
+                    (["-mc", "0"], 1, 14, 49152, False), (["-mc", "0"], 3, 14, 24576, True),
+                    (["-mc", "0"], 2, 12, 49152, False), (["-mc", "0"], 3, 14, 16384, False),
+                    (["-mc", "1"], 2, 14, 49152, False), (["-mc", "0"], 4, 12, 16384, True),
                     (["-mc", "0"], 5, 8, 49152, False), (["-mc", "0"], 5, 14, 8192, False),
                     (["-mc", "1"], 5, 14, 49152, False)):
                 budget.return_value = MediaResources(cores, memory)
@@ -192,7 +195,7 @@ class ASRRecoveryTests(TestCase):
                 if parallel:
                     for lane, cmd in enumerate((watch.call_args.args[0], watch.call_args.kwargs["second"])):
                         paths = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-f"]
-                        self.assertEqual(paths, [str(wav) for wav, _ in jobs[lane::2]])
+                        self.assertEqual(paths, [str(wav) for wav, _ in jobs[lane:count:2]])
             budget.return_value = MediaResources(14, 49152)
             with patch.dict("os.environ", {"VOICE_ASR_PARALLEL": "0"}):
                 self.assertEqual(recognition.recovery_workers(jobs, 4), 1)

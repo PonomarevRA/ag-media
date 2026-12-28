@@ -1,4 +1,5 @@
 import {uiText} from "./i18n.js";
+import {faceMotionLabel} from "./face-motion-overlay.js";
 import {attachStudioIcon} from "./studio-icons.js";
 import {FRAME_COLORS, SURFACE_LABELS} from "./video-overlay.js";
 import {uiComponentLabel} from "./video-ui-components.js";
@@ -129,6 +130,7 @@ export function mountFrameDetails(panel, inspect) {
   const time = panel.querySelector("[data-frame-time]");
   const empty = panel.querySelector("[data-frame-empty]");
   const depth = panel.querySelector("[data-frame-depth]");
+  const contours = panel.querySelector("[data-frame-face-motion]");
   const camera = panel.querySelector("[data-frame-camera-motion]");
   const list = panel.querySelector("dl");
   const items = new Map();
@@ -162,6 +164,7 @@ export function mountFrameDetails(panel, inspect) {
   }
   let lastSecond = -1;
   let lastDepthPairs;
+  let lastContours;
   let lastCameraMotion;
 
   /** Show the current paint result, or hide the panel with the overlay. */
@@ -169,6 +172,11 @@ export function mountFrameDetails(panel, inspect) {
     currentFrame = frame;
     const hidePanel = frame === null;
     if (panel.hidden !== hidePanel) panel.hidden = hidePanel;
+    if (contours && lastContours !== frame?.faceMotion) {
+      lastContours = frame?.faceMotion;
+      contours.textContent = faceMotionLabel(lastContours);
+      contours.hidden = !contours.textContent;
+    }
     if (!frame) return;
 
     const seconds = Math.floor(frame.timeMs / 1000);
@@ -212,7 +220,7 @@ export function mountFrameDetails(panel, inspect) {
       camera.textContent = cameraMotionLabel(frame.cameraMotion);
       camera.hidden = !camera.textContent;
     }
-    hasDetails ||= Boolean((depth && !depth.hidden) || (camera && !camera.hidden));
+    hasDetails ||= Boolean((depth && !depth.hidden) || (camera && !camera.hidden) || (contours && !contours.hidden));
     if (empty.hidden !== hasDetails) empty.hidden = hasDetails;
   };
 }

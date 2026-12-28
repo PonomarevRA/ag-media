@@ -21,6 +21,7 @@ import {mountVideoOverlay} from "./video-overlay.js";
 import {mountVideoDub} from "./video-dub.js";
 import {mountVideoEvidence} from "./video-evidence.js";
 import {mountClothingExport} from "./person-layer.js";
+import {mountFaceMotion} from "./face-motion.js";
 import {editorFaceBindings, faceProfile, renderSpeakerProfiles, speakerProfiles} from "./speaker-profiles.js";
 import {captureAudio, joinCapturedWav} from "./capture-audio.js";
 import {mountTranscriptChat, installChatHint} from "./transcript-chat.js";
@@ -46,19 +47,25 @@ function appendPersonMentions(target, {text, personMentions}) {
   target.append(document.createTextNode(text.slice(cursor)));
 }
 
-/** Download the latest displayed report only when the user activates the export. */
-export function mountTranscriptJSONDownload(button, currentReport) {
+/** Stream a complete paged export by direct URL. Smaller reports use a temporary local file. */
+export function mountTranscriptJSONDownload(button, currentReport, filename = "transcript.json", directURL) {
   button.onclick = () => {
     const report = currentReport();
     if (!report) return;
+    const link = document.createElement("a");
+    link.download = filename;
+    const remote = directURL?.();
+    if (remote) {
+      link.href = remote;
+      link.click();
+      return;
+    }
     // A saved report keeps the measured layout, while temporary images belong to the active session.
     const serialized = JSON.stringify(report, (key, value) =>
       key === "previewUrl" || key === "scrollPreviews" ? undefined : value, 2);
     const file = new Blob([serialized], {type: "application/json"});
     const url = URL.createObjectURL(file);
-    const link = document.createElement("a");
     link.href = url;
-    link.download = "transcript.json";
     try {
       link.click();
     } finally {
@@ -137,7 +144,11 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
       rhythm: find("media-rhythm-toggle"),
       rgb: find("media-rgb-grid-toggle"),
       texture: find("media-texture-grid-toggle"),
+      faceMotion: find("media-face-motion-toggle"),
     });
+  const faceMotion = mountFaceMotion(find, playback, request, overlay);
+  mountTranscriptJSONDownload(find("media-face-motion-json"), () => faceMotion.result,
+    "face-motion.json", () => faceMotion.downloadURL);
   const editorTimeline = mountVideoTimeline(find, playback, openProfile, overlay.paintSnapshot, selectInspection);
   const frameInspection = mountFrameInspection(find, playback, {
     paint: overlay.paintSnapshot, openObject: editorTimeline.inspectFrameObject, openProfile,
@@ -231,8 +242,11 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   const visual = find("media-visual");
   const peopleCount = find("media-people-count");
   const peoplePreference = "voice-studio-people-count";
+  const faceContours = find("media-face-contours");
+  const contourPreference = "voice-studio-face-contours";
   try {
     peopleCount.checked = localStorage.getItem(peoplePreference) !== "0";
+    faceContours.checked = localStorage.getItem(contourPreference) === "1";
   } catch {}
   const bodyLayer = find("media-body");
   const gazeLayer = find("media-gaze");
@@ -339,7 +353,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   /** Replace an unsupported video with a temporary WebM on the same playback clock. */
   async function compatiblePreview() {
     const audioOnlyPlayback = playback.readyState >= 1 && !playback.videoWidth;
-    const hasVideoAnalysis = videoEvidence?.timeline || sceneEvidence?.frames?.length ||
+    const hasVideoAnalysis = faceMotion.result || videoEvidence?.timeline || sceneEvidence?.frames?.length ||
       frameGeometry?.samples?.length || visualRhythm?.samples?.length;
     if ((!playback.error && !audioOnlyPlayback) || !previewUpload || !hasVideoAnalysis) return;
     const source = previewUpload;
@@ -366,6 +380,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   /** Free the last local media URL and reset the visible transcript. */
   function reset() {
     videoRequests?.abort();
+    faceMotion.setSource(null);
     exportingVideo = videoExport.disabled = false;
     previewUpload = null;
     if (disconnectFileAnalysis()) busy(false);
@@ -424,7 +439,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     result.hidden = true;
   }
 
-  const videoLayers = [visual, peopleCount, bodyLayer, gazeLayer, sceneOption, geometryOption, rhythmOption, backtrackOption];
+  const videoLayers = [visual, peopleCount, bodyLayer, gazeLayer, faceContours, sceneOption, geometryOption, rhythmOption, backtrackOption];
 
   /** Reflect the enabled layers and enforce their shared face-tracking dependency. */
   function syncVideoLayers(event) {
@@ -440,6 +455,9 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   peopleCount.addEventListener("change", () => {
     try { localStorage.setItem(peoplePreference, peopleCount.checked ? "1" : "0"); } catch {}
   });
+  faceContours.addEventListener("change", () => {
+    try { localStorage.setItem(contourPreference, faceContours.checked ? "1" : "0"); } catch {}
+  });
   syncVideoLayers();
 
   /** Disable competing sources while their audio is being captured or decoded. */
@@ -450,6 +468,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     objectReconciliation.disabled = active;
     editing.setBusy(active);
     input.disabled = active && !activeFileAnalysis;
+    faceContours.disabled = active;
     kind.disabled = start.disabled = distinguish.disabled = active;
     speechLanguage.disabled = audioClassifier.disabled = quality.disabled = visual.disabled = sceneOption.disabled = active;
     syncVideoLayers();
@@ -839,6 +858,11 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   /** Apply one report view. Audio and scene patches leave the current cue controls intact. */
   function displayAnalysisReport(report, refreshCues, preserveTimeline) {
     const data = {...report};
+    // The local cache handle belongs only to the live monitor, never to a draft or transcript export.
+    if (data.faceMotion?.schema === "face-motion/paged-v1" && data.faceMotion.handle) {
+      data.faceMotion = {...data.faceMotion};
+      delete data.faceMotion.handle;
+    }
     applyVisualReport(data);
     if (refreshCues) {
       data.segments = report.segments.map(segment => ({...segment}));
@@ -897,6 +921,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
   /** Run the shared single-request path for uploads and fixed-length URL captures. */
   async function transcribe(route, payload, message, query = {}, retained = null) {
     const tracked = route === "transcribe-media";
+    const applyContours = tracked && query.face_contours === "1" ? faceMotion.forAnalysis(payload) : null;
     const run = tracked ? {controller: new AbortController(), runId: null} : null;
     if (run) activeFileAnalysis = run;
     busy(true);
@@ -904,7 +929,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     let partial = null;
     // A source-local rerun can return just its new layers. Keep previously measured optional layers.
     const retainedLayers = {};
-    for (const key of ["frameGeometry", "visualRhythm", "trackRefinement"]) {
+    for (const key of ["frameGeometry", "visualRhythm", "trackRefinement", "faceMotion"]) {
       if (retained?.[key]) retainedLayers[key] = retained[key];
     }
     if (tracked) {
@@ -935,6 +960,10 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
       if (run && activeFileAnalysis !== run) return;
       const data = displayAnalysisReport({...retainedLayers, ...final}, true, partial !== null);
       if (tracked) {
+        if (applyContours && final.faceMotion) {
+          applyContours(final.faceMotion);
+          compatiblePreview();
+        }
         analysis.finish(undefined, data.analysisStages, data.pipeline);
       }
       const soundStatus = ["unavailable", "failed"].includes(data.soundAnalysisStatus)
@@ -1000,6 +1029,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     sourceName.textContent = file.name;
     sourceName.title = file.name;
     previewUpload = originalUpload = file;
+    faceMotion.setSource(file);
     music.setSource(file);
     playback.src = mediaUrl;
     playback.hidden = false;
@@ -1020,6 +1050,7 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
       query.people_count = peopleCount.checked && visual.checked ? "1" : "0";
       if (bodyLayer.checked) query.body = "1";
       if (gazeLayer.checked) query.gaze = "1";
+      if (file.type.startsWith("video/") && faceContours.checked) query.face_contours = "1";
       if (geometryOption.checked) query.geometry = "1";
       if (rhythmOption.checked) query.rhythm = "1";
       if (backtrackOption.checked) query.backtrack = "1";
@@ -1037,6 +1068,8 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     if (working || !originalUpload) return;
     try {
       const query = uploadQuery(originalUpload);
+      // Reuse the full contour track when retrying an unrelated analysis stage.
+      delete query.face_contours;
       if (ids.length === 1 && ["geometry", "rhythm", "backtrack"].includes(ids[0])) {
         query.selected_stages = "";
         delete query.force_stages;

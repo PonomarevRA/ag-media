@@ -1,6 +1,7 @@
 import {uiText} from "./i18n.js";
 import {effectiveSpeaker, mixedSpeakerLabel} from "./speaker-label.js";
 import {packMedia} from "./person-layer.js";
+import {paintFaceMotion} from "./face-motion-overlay.js";
 import {timelineIntervalLookup} from "./timeline-intervals.js";
 import {directionOf, gazeIcon, gazeTargetLabel} from "./speaker-gaze.js";
 import {prepareRgbGrid, paintRgbGrid} from "./video-color-grid.js";
@@ -198,8 +199,18 @@ function captionLines(ctx, text, width) {
   });
 }
 
+/** Replace an overlapping coarse rectangle with its measured outline without assuming shared track IDs. */
+function coveredByContour(contours, x, y, w, h) {
+  for (const {box: [left, top, width, height]} of contours) {
+    const dx = Math.min(x + w, left + width) - Math.max(x, left);
+    const dy = Math.min(y + h, top + height) - Math.max(y, top);
+    if (dx > 0 && dy > 0 && dx * dy >= .5 * Math.min(w * h, width * height)) return true;
+  }
+  return false;
+}
+
 /** Draw face tracks and retain the label bounds for collision-free caption placement. */
-function drawFaces(ctx, faces, bounds, speakingFaces, faceSpeakers, marks) {
+function drawFaces(ctx, faces, bounds, speakingFaces, faceSpeakers, marks, contours) {
   const [left, top, width, height] = bounds;
   let anchor;
   const labels = [];
@@ -207,6 +218,10 @@ function drawFaces(ctx, faces, bounds, speakingFaces, faceSpeakers, marks) {
   for (const [track, x, y, w, h, , face = track] of faces) {
     const box = [left + x * width, top + y * height, w * width, h * height];
     const active = speakingFaces.includes(track);
+    if (contours && coveredByContour(contours, x, y, w, h)) {
+      if (active) anchor = box;
+      continue;
+    }
     const color = active ? SPEAKING : FACE;
     ctx.lineWidth = 4;
     ctx.strokeStyle = "rgba(10, 8, 6, .78)";
@@ -335,6 +350,13 @@ function after(items, time, stamp) {
 }
 
 const frameTime = frame => frame.timeMs;
+
+/** Use only the decoded half-open frame interval. No nearest-neighbour preview across gaps or cuts. */
+export function faceMotionAt(report, timeMs) {
+  if (!report || !Number.isFinite(timeMs) || timeMs >= report.endMs) return;
+  const frame = report.frames[after(report.frames, timeMs, frameTime) - 1];
+  if (frame && timeMs < frame.endMs) return frame;
+}
 
 /** Find the nearest measured people sample without blending observations across a cut. */
 function personSampleAt(samples, cuts, time, visualCuts = []) {
@@ -926,9 +948,10 @@ export function previewChangeRegions(exact, inspected, cuts, time) {
   return visible;
 }
 
-/** Use one layout and draw order for browser pixels and the MP4 render instructions. */
+/** Share the MP4 layout with the monitor. Only live and frozen previews pass face contours. */
 export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, timeMs, width, height,
-                                    selected, textFrames = [], lookups, onFrame, panelFrames = [], objectTracks = null, changes = []) {
+                                    selected, textFrames = [], lookups, onFrame, panelFrames = [], objectTracks = null,
+                                    changes = [], faceMotion) {
   const bounds = [0, 0, width, height];
   const {faces, phrase, speakerFace, speakingFaces} = frameAnnotation(evidence, phrases, timeMs, lookups);
   const overlap = phrase && (mixedSpeakerLabel(phrase, timeMs) ||
@@ -965,7 +988,8 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
     if (depth) marks.set(track, {...marks.get(track), depth: depth.depth, depthBasis: depth.depthBasis});
   }
   drawBodies(ctx, marks, bounds);
-  const {anchor, labels} = drawFaces(ctx, faces, bounds, speakingFaces, evidence?.faceSpeakers, marks);
+  const {anchor, labels} = drawFaces(ctx, faces, bounds, speakingFaces, evidence?.faceSpeakers, marks, faceMotion?.faces);
+  if (faceMotion?.faces.length) paintFaceMotion(ctx, faceMotion, width, height);
   const anchored = !overlap && speakingFaces.includes(speakerFace) ? anchor : null;
   const speaker = phrase && effectiveSpeaker(phrase);
   const speechLabel = overlap ?? (speaker ? uiText`Спикер ${speaker}` : null);
@@ -973,7 +997,7 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   const personSample = onFrame && personSampleAt(evidence?.editorTimeline?.personPilot?.samples ?? [],
     cuts, timeMs, lookups?.personCuts);
   onFrame?.({
-    timeMs, faces, marks, speakingFaces, phrase, speechLabel,
+    timeMs, faces, marks, speakingFaces, phrase, speechLabel, faceMotion,
     personCount: personSample?.count ?? null, personSample,
     shot: cuts.length ? Math.max(1, after(cuts, timeMs, value => value) + (cuts[0] > 0 ? 1 : 0)) : null,
     objects, text, panels: graphicPanel ? [...panels, graphicPanel] : panels, changes: frameChanges, graphics,
@@ -1144,6 +1168,14 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   let pending;
   let currentFrame;
   let inspected;
+  let faceMotion;
+
+  /** Gate both the overlay and the metadata on the same two switches. */
+  function selectedFaceMotion(timeMs, live = false) {
+    if (!toggle.checked || !frameToggles.faceMotion?.checked) return;
+    const page = faceMotion?.pageAt ? faceMotion.pageAt(timeMs, live) : faceMotion;
+    return faceMotionAt(page, timeMs);
+  }
 
   /** Keep instant measurements and give reviewed crops a short, shot-local preview. */
   function visibleChanges(at) {
@@ -1206,7 +1238,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   }
 
   /** Redraw when the media clock, monitor dimensions or technical layers change. */
-  function paint(time = video.currentTime) {
+  function paint(time = video.currentTime, nativeFrame = false) {
     const width = video.clientWidth;
     const height = video.clientHeight;
     if (canvas.hidden || !video.videoWidth || width < 80 || !height) return;
@@ -1225,10 +1257,13 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     ctx.translate(left, top);
     const boundaries = sceneCuts ?? (cuts.length ? cuts : inferredCuts);
     const structuralDetails = frameAnalysis(ctx, imageWidth, imageHeight, boundaries, timeMs);
+    // Decoder PTS are rounded to ms. A native frame callback can be a fraction of a ms earlier.
+    const contours = video.seeking ? undefined : selectedFaceMotion(nativeFrame ? Math.round(timeMs) : timeMs, true);
     paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, boundaries, timeMs,
-                        Math.round(imageWidth), Math.round(imageHeight), selected, textFrames, lookups,
+                        contours ? imageWidth : Math.round(imageWidth), contours ? imageHeight : Math.round(imageHeight),
+                        selected, textFrames, lookups,
                         frame => presentFrame({...frame, ...structuralDetails}),
-                        panelFrames, objectTracks, visibleChanges(timeMs));
+                        panelFrames, objectTracks, visibleChanges(timeMs), contours);
     if (Array.isArray(inspected?.box) && Math.abs(timeMs - inspected.timeMs) < 100) {
       const [x, y, w, h] = inspected.box;
       ctx.strokeStyle = FRAME_COLORS[inspected.kind] ?? SPEAKING;
@@ -1246,9 +1281,10 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     }
   }
 
+  /** Advance from the native presentation clock, or the ordinary player clock on older hosts. */
   function tick(time) {
     pending = undefined;
-    paint(time);
+    paint(time, frameCallbacks);
     schedule();
   }
 
@@ -1259,12 +1295,14 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     pending = undefined;
   }
 
+  /** Synchronize controls and drawing after any evidence or visibility change. */
   function update() {
     const hasVisualData = evidence?.timeline?.frames?.length || sceneFrame || sceneFrames.length || objectTracks?.rows.length ||
       textFrames.length || panelFrames.length || changeRows.length || graphicRows.length ||
-      geometryLayer.samples.length || rhythmLayer.samples.length || refinedTracks.length;
+      geometryLayer.samples.length || rhythmLayer.samples.length || refinedTracks.length || faceMotion;
     const available = Boolean(ctx && hasVisualData && video.videoWidth);
     options.hidden = !available;
+    if (frameToggles.faceMotion) frameToggles.faceMotion.disabled = !toggle.checked;
     if (changeToggle) {
       changeToggle.closest("label").hidden = !available || !changeRows.length;
       changeToggle.disabled = !toggle.checked;
@@ -1309,6 +1347,8 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     onInspect(mark.kind, currentFrame, mark);
   });
   toggle.addEventListener("change", update);
+  frameToggles.faceMotion?.addEventListener("change", update);
+  video.addEventListener("seeking", () => { if (faceMotion) paint(); });
   changeToggle?.addEventListener("change", update);
   const analysisControls = controls.map(([, control]) => control);
   if (frameToggles.rgb) analysisControls.push(frameToggles.rgb);
@@ -1331,6 +1371,8 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   return {
     /** Draw the pin only beside its measured time, leaving the exported overlays untouched. */
     setInspection(target) { inspected = target; paint(); },
+    /** Install or clear the opt-in interval independently of normal analysis updates. */
+    setFaceMotion(report) { faceMotion = report; update(); },
     exportBody(source, toneMap = false) {
       if (!video.videoWidth || !Number.isFinite(video.duration)) {
         throw new Error(uiText("Дождись загрузки предпросмотра."));
@@ -1349,7 +1391,8 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
       const boundaries = sceneCuts ?? (cuts.length ? cuts : inferredCuts);
       frameAnalysis(context, width, height, boundaries, stamp);
       paintTechnicalFrame(context, evidence, phrases, sceneFrames, boundaries, stamp, width, height,
-                          null, textFrames, lookups, undefined, panelFrames, objectTracks, visibleChanges(stamp));
+                          null, textFrames, lookups, undefined, panelFrames, objectTracks, visibleChanges(stamp),
+                          selectedFaceMotion(stamp));
       const rows = sceneFrameAt(interfaceFrames, boundaries, stamp)?.interfaces ??
         sceneFrameAt(panelFrames, boundaries, stamp, PANEL_RADIUS_MS)?.interfaces ?? [];
       return rows.filter(panel => panel.panelType !== "graphic-ui").map(panel => {

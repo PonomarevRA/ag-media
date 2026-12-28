@@ -25,6 +25,7 @@ _WORKER_MIB = {
     "workers.mrx_audio_worker": 1536,
     "workers.dub_background_worker": 1536,
     "workers.person_layer_worker": 1536,
+    "workers.face_motion_worker": 768,
 }
 # These launchers are charged by their parent before Popen using the selected
 # checkpoint and runtime plan. No environment flag can suppress admission.

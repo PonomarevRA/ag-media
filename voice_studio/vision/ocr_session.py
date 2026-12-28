@@ -77,13 +77,17 @@ class Lane:
                     continue
         return reply.result(timeout=max(0, stop - monotonic()))
 
-    def read(self, pool, binary, paths, deadline):
+    def read(self, pool, binary, paths, deadline, *, compiling=False):
         """Allow one cold initialization, always respecting the caller's earlier deadline."""
         started = monotonic()
         if started >= deadline:
             return None
         cold = self.process is None
         limit = STARTUP_SECONDS if cold else CHUNK_SECONDS
+        if cold and compiling:
+            # A cold ANE compile may outlast 24 s. Keep the original helper alive
+            # within the existing startup + retry budget, reserving one warm batch.
+            limit = max(limit, min(STARTUP_SECONDS + CHUNK_SECONDS, deadline - started - CHUNK_SECONDS))
         stop = min(deadline, started + limit)
         self.calls += 1
         try:
@@ -160,14 +164,14 @@ class Sessions:
             return True
         return any(lane.startup_stalled for lane in self.lanes)
 
-    def read(self, binary, paths, deadline):
+    def read(self, binary, paths, deadline, *, compiling=False):
         """Return a lane on all paths so retries can start a fresh process."""
         try:
             lane = self.ready.get(timeout=max(0, deadline - monotonic()))
         except Empty:
             return None
         try:
-            return lane.read(self.executor, binary, paths, deadline)
+            return lane.read(self.executor, binary, paths, deadline, compiling=compiling)
         finally:
             self.ready.put(lane)
 

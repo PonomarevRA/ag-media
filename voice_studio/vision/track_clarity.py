@@ -15,6 +15,7 @@ from voice_studio.vision.video_revolver import VISION, VISUAL_SLOT, run_worker
 from voice_studio.vision.scene.selection import scene_source_inputs
 
 FRAME_CLOCK = re.compile(r"\bn:\s*(\d+)\s+pts:\s*-?\d+\s+pts_time:\s*(-?[\d.]+)")
+MILLISECOND_CLOCK = re.compile(r"\bn:\s*(\d+)\s+pts:\s*(-?\d+)\s+pts_time:")
 MAX_WINDOW_MS = 760
 ANCHOR_TAIL_MS = 55
 TEXT_TAIL_MS = 245
@@ -45,12 +46,18 @@ def windows_for(plan):
 
 
 def decode_window(source, formats, folder, window, index, timeout, *, max_side=960, max_frames=64,
-                  min_step_ms=None):
+                  min_step_ms=None, playback_clock=False):
     """Decode native presentation times, optionally spacing selected frames by milliseconds."""
     start, end = window["startMs"], window["endMs"]
-    inputs = scene_source_inputs(source, formats, (start, end))
+    # Include timestamps on either side of a rounding boundary, then trim on the integer clock.
+    bounds = (max(0, start - 1), end + 1) if playback_clock else (start, end)
+    inputs = scene_source_inputs(source, formats, bounds)
     prefix = f"clip-{index:02d}-"
     filters = []
+    if playback_clock:
+        # Match the continuous decoder. Rounding after a relative seek can change the visible frame.
+        inputs = ["-copyts", "-start_at_zero", *inputs]
+        filters.extend(("settb=1/1000", f"trim=start_pts={start}:end_pts={end}"))
     if min_step_ms is not None:
         filters.append(f"select='isnan(prev_selected_t)+gte(t-prev_selected_t,{min_step_ms / 1000:.3f})'")
     filters.extend((f"scale='min({max_side},iw)':'min({max_side},ih)':force_original_aspect_ratio=decrease", "showinfo"))
@@ -62,8 +69,9 @@ def decode_window(source, formats, folder, window, index, timeout, *, max_side=9
                str(folder / f"{prefix}%04d.png")]
     result = run_analysis_process(command, check=True, timeout=timeout, capture_output=True, text=True)
     stamps = {}
-    for frame, seconds in FRAME_CLOCK.findall(result.stderr):
-        stamp = start + round(float(seconds) * 1000)
+    clock = MILLISECOND_CLOCK if playback_clock else FRAME_CLOCK
+    for frame, value in clock.findall(result.stderr):
+        stamp = int(value) if playback_clock else start + round(float(value) * 1000)
         filename = f"{prefix}{int(frame):04d}.png"
         if start <= stamp < end and (folder / filename).is_file():
             stamps.setdefault(stamp, filename)

@@ -95,6 +95,30 @@ class VisionRecoveryTests(unittest.TestCase):
             os.environ["AG_DAG_VISION"] = "0"
             self.assertFalse(ocr_session.recover_vision_start())
 
+    def test_slow_compilation_keeps_first_helper_and_the_original_deadline(self):
+        """A 29 s cold start fits the existing budget with eight seconds left for further crops."""
+        rows = [[index] for index in range(49)]
+        chunks = [rows[start:start+12] for start in range(1, 49, 12)]
+        clock = [0.]
+
+        def compile_and_read(timeout):
+            """Advance the simulated clock only for the initial native compilation."""
+            self.assertEqual(timeout, 32)
+            clock[0] = 29.
+            return rows[:1]
+
+        reply = self.pool.submit.return_value.result
+        reply.side_effect = [*chunks]
+        first = Mock()
+        first.result.side_effect = compile_and_read
+        self.pool.submit.side_effect = [first, *([self.pool.submit.return_value] * len(chunks))]
+        with patch.object(ocr_session, "monotonic", side_effect=lambda: clock[0]), \
+             patch.object(scene_ocr, "monotonic", side_effect=lambda: clock[0]):
+            actual = scene_ocr.vision_batches(self.binary, self.jobs, 2, allow_fallback=True)
+        self.assertEqual(actual, rows)
+        self.assertEqual(self.launch.call_count, 1)
+        self.assertTrue(all(call.kwargs["timeout"] <= 8 for call in reply.call_args_list))
+
     def test_cold_stall_recovers_and_preserves_alignment(self):
         """Retry only the failed slot, retain exactly one warm lane and keep the deadline."""
         rows = [[index] for index in range(49)]

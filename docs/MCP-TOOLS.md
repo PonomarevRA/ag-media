@@ -152,6 +152,101 @@ corresponding reference timecode. A status of `ambiguous`, `no-match` or
 `audio-unavailable` means the tool could not estimate a reliable shift. Use
 representative overlapping windows when the recordings start far apart.
 
+## Inspecting facial contours and motion on demand
+
+Call `media_face_motion` with a local source video. This independent operation
+uses the optional MediaPipe Face Landmarker runtime and weights from Mods &
+Models. It does not transcribe speech, start scene analysis or download models.
+
+### Studio and the technical overlay
+
+In **Настройки анализа → Слои видео**, enable **Контуры лица, глаз и губ**
+and use the standard **Открыть файлы** button. Leave the checkbox off to skip
+automatic dense analysis. Studio processes the complete video stream within
+its normal upload limits. The separate **Контуры лица, губ и взгляд** button
+in the monitor toolbar works independently of clothing export. To inspect a
+particular moment, seek to it and request 1–3 seconds with **Построить контуры**.
+Return to the full track without rerunning the models.
+
+An ordinary video upload with `face_contours=1` returns a compact
+`faceMotion` manifest with schema `face-motion/paged-v1`, the source digest,
+the interval, frame and page counts, a private handle and the first face time.
+A single decoder supplies display-oriented frames to one model instance.
+Each page holds at most 48 frames or 768 KiB of uncompressed frame records.
+Track continuity spans pages. The monitor reads the current page and preloads
+the next. No request is made for frames outside the stream.
+
+* Local Studio clients send `POST /api/face-motion-page` with JSON
+  `{"handle":"<local handle>","timeMs":65800}` using the usual same-origin
+  Studio headers. An interval without detected faces still has frame times.
+* **Скачать JSON всего видео** streams the complete `face-motion/v1` track
+  from `GET /api/face-motion-export/<handle>.json`. The monitor does not
+  assemble the full export in JavaScript. Use this download for a lasting
+  copy. Local page databases belong to one Studio profile. Entries unused
+  for 24 hours are eligible for cleanup when starting another analysis.
+* No half-written track is published after cancellation, insufficient disk
+  space or a decoding failure. Dense automatic analysis supports three faces
+  per frame. Manual analysis and the agent tool remain available without it.
+
+### Choosing intervals and measurements for an agent
+
+Use either `start_ms` for one interval or `intervals` for up to eight
+independent requests on one source. Individual intervals override shared
+defaults. The following example measures just the lips and mouth at the first
+position, estimates gaze without returning masks at the second, then exports
+the changed pixels of one eye at the third.
+
+```json
+{
+  "file_path": "/absolute/path/to/video.mp4",
+  "max_frames": 12,
+  "intervals": [
+    {"start_ms": 6000, "duration_ms": 1200, "features": ["lips", "mouth"]},
+    {"start_ms": 43000, "duration_ms": 500, "features": ["gaze"], "detail": "metrics"},
+    {"start_ms": 66120, "duration_ms": 2000, "features": ["eyes"], "parts": ["leftEye"], "detail": "motion_png"}
+  ]
+}
+```
+
+* `features` selects measurements from `face`, `eyes`, `lips`, `mouth`,
+  `gaze`. Omitting it keeps all five. The detector and landmark model
+  are shared. Feature selection skips unrequested postprocessing and
+  suppresses unrelated results. Gaze uses eye geometry internally.
+* A batch returns `face-motion-intervals/v1` with pages in input order.
+  One interval with `start_ms` retains the original `face-motion/v1` shape.
+  Use `max_frames: 1` to inspect the frame visible at the requested position.
+  Frame timestamps are source milliseconds. Intervals are half-open.
+* Durations default to 1000 ms. An agent may request up to two hours, clipped
+  to the actual video. Each call has a 90-frame budget (default 8 per interval),
+  up to four faces per frame (default 2) and a reply budget of 3 MiB. Batches
+  share the frame and byte budgets. For each non-null `nextStartMs`, continue
+  that interval with `start_ms = nextStartMs` and
+  `duration_ms = requestedEndMs - nextStartMs`, preserving feature choices.
+  No complete source timeline is needed in agent context.
+* The optional `region` selects a crop by normalized `[x, y, width, height]`.
+  Results always refer to the entire display-oriented frame with origin at
+  top left. Screen x increases rightward and y downward. Left/right refer
+  to the viewer. `width` and `height` describe the source pixel grid.
+  Inference uses frames with a maximum side of 1536 pixels.
+* `parts` filters masks, defaulting to `face`, `lips`, `mouth`, `leftEye`,
+  `rightEye`, `leftIris`, `rightIris`. For `polygons`, fill `outer` then
+  subtract `holes` in normalized coordinates. The lip ring excludes the
+  opening of the mouth. `png` returns a binary grayscale crop per part.
+  Decode `pngBase64` and place it at `pixelBox` in source pixels.
+* `motion_png` is the pixel XOR of two consecutive masks in screen space.
+  It includes head movement. No change mask is returned for the first frame,
+  after a track break, or when the previous part is missing. `metrics`
+  omits masks. `motion.delta` contains changes over `dtMs`. Track IDs
+  describe local continuity and restart on each independent agent page.
+  The full automatic Studio track preserves continuity between storage pages.
+* Face and iris contours are landmark estimates. A small, occluded or
+  isolated mouth may not have enough face context. Unreliable parts can be
+  omitted. `gaze.horizontal` describes iris position within the eyes.
+  The arrow uses `gaze.screenVector` combining head pose and iris position.
+  It estimates a direction only and cannot locate a point of fixation. `gaze: null` means insufficient evidence. Check `warnings`
+  before interpreting measurements. An empty detection yields `no-faces`
+  while missing runtime or weights yield `unavailable` with a reason.
+
 ## Tracking a character in video
 
 Use a frame from `media_graph_frame` or the source video to select a visible

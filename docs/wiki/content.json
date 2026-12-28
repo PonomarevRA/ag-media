@@ -1788,6 +1788,18 @@
       "en": "Bounded DOM measurements and rendered control discovery for Studio agents.",
       "ru": "Измерение DOM и поиск отображаемых элементов для агентов студии."
     },
+    "face-motion.js": {
+      "ru": "Запускает анализ контуров лица, глаз и губ, связывает результаты с монитором и экспортом.",
+      "en": "Runs facial contour analysis and connects the results to the monitor and export controls."
+    },
+    "face-motion-overlay.js": {
+      "ru": "Отображает контуры лица, губ и глаз на техническом слое текущего кадра.",
+      "en": "Draws face, lip and eye contours on the technical overlay for the current frame."
+    },
+    "face-motion-pages.js": {
+      "ru": "Проверяет манифест анализа и загружает страницы контуров по мере перемещения по видео.",
+      "en": "Checks the analysis manifest and loads contour pages as playback moves through the video."
+    },
     "video-analysis.js": {
       "ru": "Чтение потока прогресса, слияние частичных результатов и восстановление состояния анализа.",
       "en": "Analysis progress stream parsing, partial-result merging and recovery presentation."

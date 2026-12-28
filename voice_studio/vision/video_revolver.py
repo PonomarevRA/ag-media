@@ -214,6 +214,12 @@ def select_phrases(phrases, limit=MAX_PHRASES):
 
 def probe_video(source, formats, *, timing=False):
     """Check the moving video stream and optionally its endpoint on the playback clock."""
+    if timing:
+        from voice_studio.vision.geometry_reuse import verified_video_end
+        end_ms = verified_video_end(source)
+        if end_ms is not None:
+            pilot_event("verified_video_clock", duration_ms=end_ms)
+            return True, end_ms
     try:
         raw = analysis_check_output(
             ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",

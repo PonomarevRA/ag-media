@@ -188,6 +188,12 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/early_activity.py` | Precompute face tracks within one upload, leaving all speech decisions to the normal stage. |
 | `voice_studio/vision/face_appearance.py` | Summarize sampled face appearance without using demographics to match identities. |
 | `voice_studio/vision/face_color_alignment.py` | Cheap eye-aligned source crop used solely by the colour-change sampler. |
+| `voice_studio/vision/face_motion.py` | On-demand face contours for a bounded interval on the original presentation clock. |
+| `voice_studio/vision/face_motion_features.py` | Shared selectors for face measurements and their independently optional polygons. |
+| `voice_studio/vision/face_motion_geometry.py` | Measure MediaPipe face contours and expression changes without temporal state. |
+| `voice_studio/vision/face_motion_polygons.py` | Build normalized face masks from measured contours in oriented source pixels. |
+| `voice_studio/vision/face_motion_store.py` | Index short runs of measured frames in one private, disposable database per upload. |
+| `voice_studio/vision/face_motion_tracks.py` | Local observation continuity. Tracks do not identify people across requests. |
 | `voice_studio/vision/face_reid.py` | Match separate visual tracks within one upload using bounded face signatures. |
 | `voice_studio/vision/face_speakers.py` | Bind the numbered face boxes to transcript speakers using aligned evidence. |
 | `voice_studio/vision/face_track_comparison.py` | Measure selected face pairs on the same local video clock without merging tracks. |
@@ -502,6 +508,8 @@ Tool catalogue, stdio, graph, screenshot and audio APIs over functional modules.
 | `voice_studio/mcp/editor_tools.py` | Explicitly versioned draft tools. Editing authority never crosses this boundary. |
 | `voice_studio/mcp/event_tools.py` | Expose structured, read-only temporal queries over a pinned Studio graph. |
 | `voice_studio/mcp/face_comparison_mcp.py` | Expose local face comparison as evidence for transcript and tracking review. |
+| `voice_studio/mcp/face_motion_mcp.py` | Bounded, read-only source-video queries independent of full speech/scene analysis. |
+| `voice_studio/mcp/face_motion_pages.py` | Bound face-motion replies while keeping complete native frames in every interval. |
 | `voice_studio/mcp/media_graph_mcp.py` | Register the Video as Code workflow on the existing local MCP server. |
 | `voice_studio/mcp/model_tools.py` | Separate model imports and evaluations from settings and interactive MCP requests. |
 | `voice_studio/mcp/recheck_tools.py` | Expose bounded second-pass evidence on the graph render lane. |
@@ -533,6 +541,9 @@ Model processes in isolated environments with bounded input/output contracts.
 | `voice_studio/workers/commercial_voice_worker.py` | Render one speech segment with the pinned MLX runtime. |
 | `voice_studio/workers/dub_background_worker.py` | Extract the accompaniment of a stereo WAV using the installed HDemucs weights. |
 | `voice_studio/workers/dub_take_worker.py` | Evaluate short dry Russian takes in an isolated GigaAM and Sherpa runtime. |
+| `voice_studio/workers/face_motion_raster.py` | Encode cropped binary masks in the display-oriented source pixel grid. |
+| `voice_studio/workers/face_motion_stream.py` | Decode one video stream with bounded pipe backpressure and an integer PTS clock. |
+| `voice_studio/workers/face_motion_worker.py` | Run face mesh inference once per selected native frame in the optional MediaPipe runtime. |
 | `voice_studio/workers/light_asd_worker.py` | Score time-aligned local audio and tracked faces with the pinned Light-ASD model. |
 | `voice_studio/workers/live_face_worker.py` | Track sampled tab faces in one bounded, warm local OpenCV process. |
 | `voice_studio/workers/model_benchmark_vision.py` | Use the optional vision runtime to measure a single provider on one common image. |
@@ -571,6 +582,9 @@ Forms, navigation, capture, players, timelines, inspectors, overlays and WebMCP.
 | `web/editor-workspace.js` | Monitor/inspector/timeline layout, size constraints and persisted workspace preferences. |
 | `web/expression-frame-preview.js` | Expression source-frame preview with head box drawing and video-time synchronization. |
 | `web/external-tts.js` | Displays external synthesis settings and changes across takes. |
+| `web/face-motion-overlay.js` | Draws face, lip and eye contours on the technical overlay for the current frame. |
+| `web/face-motion-pages.js` | Checks the analysis manifest and loads contour pages as playback moves through the video. |
+| `web/face-motion.js` | Runs facial contour analysis and connects the results to the monitor and export controls. |
 | `web/facial-expression-view.js` | Compact presentation of measured expression statistics in face/speaker profiles. |
 | `web/facial-expressions.js` | Expression interval/label normalization, lane groups and bounded UI/MCP statistics. |
 | `web/i18n.js` | Switch interface languages independently of speech, with English fallback for missing translations. |

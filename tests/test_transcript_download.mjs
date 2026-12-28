@@ -3,6 +3,19 @@ import {resolveObjectURL} from "node:buffer";
 import {test} from "node:test";
 import {mountTranscriptJSONDownload} from "../web/media-transcript.js";
 
+test("stream a full contour export through a direct download without serializing the manifest", context => {
+  const originalDocument = globalThis.document;
+  const downloaded = [];
+  globalThis.document = {createElement: () => ({click() { downloaded.push(this.href); }})};
+  context.after(() => { globalThis.document = originalDocument; });
+  const button = {};
+  const url = "/api/face-motion-export/" + "a".repeat(32) + ".json";
+  const manifest = {toJSON() { throw Error("unexpected client-side serialization"); }};
+  mountTranscriptJSONDownload(button, () => manifest, "face-motion.json", () => url);
+  button.onclick();
+  assert.deepEqual(downloaded, [url]);
+});
+
 test("download serializes the latest visible transcript and releases the temporary URL", async context => {
   const downloaded = [];
   context.mock.timers.enable({apis: ["setTimeout"]});

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-design-profile="retro">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -375,6 +375,9 @@
                 <small id="media-people-count-note" class="muted">Оценка по фигурам. Отражения и люди на экране могут увеличить число.</small>
                 <label class="inline-check"><input id="media-body" type="checkbox" checked> Рамки фигур</label>
                 <label class="inline-check"><input id="media-gaze" type="checkbox" checked> Оценить взгляд и поворот головы</label>
+                <label class="inline-check" data-ag-width="content" data-ag-width-min-em="5"><input id="media-face-contours" type="checkbox"
+                  aria-describedby="media-face-contours-note"> Контуры лица, глаз и губ</label>
+                <small id="media-face-contours-note" class="muted" data-ag-width="content" data-ag-width-min-em="5">Всё видео по частям. В мониторе можно отдельно проверить короткий фрагмент.</small>
                 <label class="inline-check"><input id="media-scene" type="checkbox" checked aria-controls="media-object-options"> Сцена: надписи, предметы и камера</label>
                 <label class="inline-check"><input id="media-geometry" type="checkbox" checked> Грани и перспектива</label>
                 <label class="inline-check"><input id="media-rhythm" type="checkbox" checked> Ритмы в кадре</label>
@@ -490,12 +493,36 @@
                 <span data-frame-time></span>
               </header>
               <dl></dl>
+              <p data-frame-face-motion data-ag-width="content" data-ag-width-min-em="4" hidden></p>
               <p data-frame-depth hidden></p>
               <p data-frame-camera-motion hidden></p>
               <p data-frame-empty>На этом кадре нет разметки</p>
             </aside>
           </div>
           <p id="media-preview-status" class="muted" role="status" hidden></p>
+          <details id="media-face-motion" class="capture-options" data-ag-width="fill" hidden>
+            <summary>Контуры лица, губ и взгляд</summary>
+            <p id="media-face-motion-hint" class="muted" data-ag-width="content" data-ag-width-min-em="4">Разовая проверка от текущего кадра · до 90 кадров и 3 лиц. Стрелка показывает оценку направления взгляда.</p>
+            <div class="face-motion-controls" data-ag-width="fill" data-ag-form-row="row">
+              <div class="select-field" data-ag-form-field>
+                <label for="media-face-motion-duration">Длительность, с</label>
+                <select id="media-face-motion-duration">
+                  <option value="1000">1</option>
+                  <option value="2000">2</option>
+                  <option value="3000">3</option>
+                </select>
+              </div>
+              <button id="media-face-motion-submit" type="button" aria-describedby="media-face-motion-hint media-face-motion-status">Построить контуры</button>
+            </div>
+            <p id="media-face-motion-status" role="status" data-ag-width="content" data-ag-width-min-em="4"></p>
+            <button id="media-face-motion-restore" type="button" hidden>Вернуться ко всему видео</button>
+            <button id="media-face-motion-retry" type="button" hidden>Повторить загрузку контуров</button>
+            <div id="media-face-motion-result" class="face-motion-controls" data-ag-width="fill" hidden>
+              <label class="inline-check"><input id="media-face-motion-toggle" type="checkbox" aria-controls="media-overlay" checked> Показать контуры</label>
+              <button id="media-face-motion-seek" type="button">К первому контуру</button>
+              <button id="media-face-motion-json" type="button">Скачать JSON</button>
+            </div>
+          </details>
           <details id="media-motion-evidence" class="capture-options" data-ag-width="fill" hidden></details>
           <div id="media-overlay-options" class="media-overlay-options" hidden>
             <label class="editor-overlay-switch studio-icon" aria-label="Технический режим" title="Технический режим" data-icon="technical" data-hint>
@@ -528,6 +555,9 @@
             <button id="editor-clothing-toggle" class="editor-transport-button studio-icon" data-icon="sparkles" data-hint
                     type="button" aria-label="Маски одежды для монтажа" title="Маски одежды для монтажа"
                     aria-expanded="false" aria-controls="media-clothing-export" hidden></button>
+            <button id="editor-face-motion-toggle" class="editor-transport-button studio-icon" data-icon="face" data-hint
+                    type="button" aria-label="Контуры лица, губ и взгляд" title="Контуры лица, губ и взгляд"
+                    aria-expanded="false" aria-controls="media-face-motion" hidden></button>
             <span id="media-video-export-status" class="muted" role="status"></span>
           </div>
           <details id="media-reference-comparison" class="capture-options reference-comparison" hidden>

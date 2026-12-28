@@ -1,8 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mergeAnalysisPartial, readAnalysisStream, analysisStageStatus, pipelineDuration} from "../web/video-analysis.js";
+import {mergeAnalysisPartial, readAnalysisStream, analysisStageStatus, pipelineDuration, measuredStageStatus} from "../web/video-analysis.js";
 import {studioWebTools} from "../web/web-mcp.js";
 import {visibleSceneFrames} from "../web/video-scene.js";
+
+test("active speaker progress reports real windows and elapsed time, not a serial ETA", () => {
+  const row = {id: "light-asd", name: "YuNet + Light-ASD", started: 126240, progress: "Блок 6 из 9"};
+  assert.equal(measuredStageStatus(row, 146000), "YuNet + Light-ASD · Блок 6 из 9 · прошло 19 с");
+  assert.equal(measuredStageStatus({...row, progress: ""}, 127240), "YuNet + Light-ASD · прошло 1 с");
+  assert.equal(measuredStageStatus({...row, id: "scene"}, 146000), "");
+  assert.equal(measuredStageStatus({...row, started: undefined}, 146000), "");
+});
 
 test("composite vehicle boxes disappear from monitor and selected frame but stay in raw evidence", () => {
   const composite = {label: "truck", box: [.182, .2748, .8181, .632], score: .615};

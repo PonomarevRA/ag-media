@@ -43,6 +43,31 @@ class GeometryReuse(unittest.TestCase):
         reuse.remember_clock(scene_source_inputs(target, FORMATS), self.frames, [])
         return target
 
+    def test_activity_reuses_the_video_endpoint_across_a_probe_timeout(self):
+        """A longer audio tail must not invalidate the nine previously prepared video windows."""
+        from voice_studio.vision.video_activity_chunks import activity_windows
+        from voice_studio.vision.video_revolver import probe_video
+
+        target = self.work / "shared-frames.mkv"
+        target.touch()
+        timeout = subprocess.TimeoutExpired("ffprobe", 10)
+        with patch("voice_studio.vision.video_revolver.analysis_check_output", side_effect=timeout) as probe:
+            with reuse.geometry_scope(self.source, True):
+                reuse.remember_shared(self.source, target, [0, 1 / 30], video_end_ms=83867)
+                video, end = probe_video(target, FORMATS, timing=True)
+                self.assertTrue(video)
+                self.assertEqual(list(activity_windows(end or 83895)), list(activity_windows(83867)))
+                self.assertNotEqual(list(activity_windows(83895)), list(activity_windows(83867)))
+                probe.assert_not_called()
+                self.assertIsNone(reuse.verified_video_end(self.source))
+                target.write_bytes(b"changed")
+                self.assertEqual(probe_video(target, FORMATS, timing=True), (None, None))
+                probe.assert_called_once()
+                reuse.remember_shared(self.source, target, [0], video_end_ms=83867)
+                self.source.write_bytes(b"replaced")
+                self.assertIsNone(reuse.verified_video_end(target))
+            self.assertIsNone(reuse.verified_video_end(target))
+
     def test_worker_lifetime_and_cancellation(self):
         """The parent sees the file after the decode worker exits, then always releases it."""
         with self.assertRaises(AnalysisCancelled), reuse.geometry_scope(self.source, True):

@@ -209,7 +209,7 @@ def start_local_stream(sessions, binary, paths, deadline, scope):
     started = monotonic()
     # The native protocol replies only at the end of a group. Isolate startup
     # from the cost of the other images and keep the first real reading.
-    rows = sessions.read(binary, paths[:1], deadline)
+    rows = sessions.read(binary, paths[:1], deadline, compiling=recover)
     if recover and rows is None and sessions.startup_stalled():
         # Lane.read has killed and reaped the cold helper. Retry just the first real
         # crop before the automatic provider falls back for the entire scene.
