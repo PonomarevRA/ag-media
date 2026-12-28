@@ -91,9 +91,9 @@ class VisionRecoveryTests(unittest.TestCase):
             del os.environ["AG_DAG_VISION"]
             for toggle in ("0", "1"):
                 os.environ["AG_MEDIA_USE_CONTAINER"] = toggle
-                self.assertTrue(scene_ocr.recover_vision_start())
+                self.assertTrue(ocr_session.recover_vision_start())
             os.environ["AG_DAG_VISION"] = "0"
-            self.assertFalse(scene_ocr.recover_vision_start())
+            self.assertFalse(ocr_session.recover_vision_start())
 
     def test_cold_stall_recovers_and_preserves_alignment(self):
         """Retry only the failed slot, retain exactly one warm lane and keep the deadline."""
@@ -133,6 +133,10 @@ class VisionRecoveryTests(unittest.TestCase):
 
     def test_cancel_at_ready_reply_stops_before_split_or_retry(self):
         """A ready Future must not bypass cancellation or start four more chunks."""
+        self.assert_cancelled_on_first_reply()
+
+    def assert_cancelled_on_first_reply(self):
+        """Stop the upload at the first completed crop and require immediate cleanup."""
         stop = Event()
 
         def completed(exchange, child, paths):
@@ -147,6 +151,24 @@ class VisionRecoveryTests(unittest.TestCase):
             scene_ocr.vision_batches(self.binary, self.jobs, 2, allow_fallback=True)
         self.pool.submit.assert_called_once()
         self.launch.return_value.wait.assert_called_once()
+
+    def test_cancel_at_ready_reply_in_default_studio_modes(self):
+        """Test each public switch value without relying on a developer override."""
+        with patch.dict(os.environ, AG_MEDIA_PILOT="1"):
+            del os.environ["AG_DAG_VISION"]
+            for toggle in ("0", "1"):
+                with self.subTest(toggle=toggle):
+                    os.environ["AG_MEDIA_USE_CONTAINER"] = toggle
+                    self.launch.reset_mock()
+                    self.pool.reset_mock()
+                    self.assert_cancelled_on_first_reply()
+                    stop = Event()
+                    pending = Mock()
+                    pending.done.return_value = False
+                    with analysis_cancellation(stop), self.assertRaises(AnalysisCancelled):
+                        stop.set()
+                        ocr_session.Lane()._reply(pending, 0)
+                    pending.result.assert_not_called()
 
     def test_cancel_at_failed_reply_blocks_one_shot_fallback(self):
         """An I/O failure concurrent with cancellation cannot start a new process."""

@@ -18,9 +18,17 @@ STARTUP_SECONDS = 24
 CHUNK_SECONDS = 8
 
 
+def recover_vision_start():
+    """Give a stalled Studio helper one retry. Leave library calls and opt-outs alone."""
+    setting = os.getenv("AG_DAG_VISION")
+    if setting is not None:
+        return setting == "1"
+    return inference_pilot.enabled() and os.getenv("AG_MEDIA_USE_CONTAINER") in ("0", "1")
+
+
 def check_vision_cancelled():
     """Stop an opted-in request before starting another native or fallback operation."""
-    if os.getenv("AG_DAG_VISION") == "1":
+    if recover_vision_start():
         check_cancelled()
 
 
@@ -57,7 +65,7 @@ class Lane:
 
     def _reply(self, reply, stop):
         """Check cancellation while waiting for native I/O, sharing the lane deadline."""
-        if os.getenv("AG_DAG_VISION") == "1" and CANCELLATION.get() is not None:
+        if recover_vision_start() and CANCELLATION.get() is not None:
             while not reply.done():
                 check_cancelled()
                 remaining = stop - monotonic()
