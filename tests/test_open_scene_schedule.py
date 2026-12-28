@@ -1,0 +1,85 @@
+"""Exercise admission, ownership and bounded parallelism without model weights."""
+from contextlib import contextmanager
+import os
+from threading import Event, Lock
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from voice_studio import media_dispatch as dispatch
+from voice_studio.core import memory_budget
+from voice_studio.vision import activity_window_pool as pool, early_activity as early
+
+
+@contextmanager
+def upload(backend="ag-container-open", stamps=(0, 0, 1)):
+    """Simulate a coordinator response while running the real admission logic."""
+    limits = SimpleNamespace(overlap=True, threads=14, resident_mib=6100, gpu=True)
+    with patch.dict(os.environ, AG_MEDIA_DAG="1"), patch.object(dispatch.flow_schedule, "enabled", return_value=True), \
+            patch.object(dispatch.MANAGER, "plan", return_value=limits), \
+            patch.object(dispatch.PLANNER, "plan", return_value=(stamps, backend)), dispatch.dispatch_upload(True):
+        dispatch.admit_group("speech-scene", [([1, 10, 0], 1), ([2, 20, 0], 1)])
+        yield
+
+
+class OpenSceneTests(unittest.TestCase):
+    def setUp(self):
+        """Use three unique owner sessions for the windows of one prepared upload."""
+        self.plan = [(i, i + 1, i, i + 1) for i in range(7)]
+        self.workers = []
+        for i in range(3):
+            keys = {("src", "mp4", a, b, True) for _, _, a, b in self.plan[i::3]}
+            self.workers.append(SimpleNamespace(index=i, prepared=keys, close_child=Mock()))
+        self.enterContext(patch.dict(os.environ, {"AG_MEDIA_ACTIVITY_LANES": "3", "AG_DAG_KEEP_PREPARED": "1"}))
+        os.environ.pop("AG_DAG_RSS_MIB", None)
+
+    def test_only_admitted_open_uploads_opt_in(self):
+        """Fallback, serial decisions and nested uploads cannot inherit the permission."""
+        with upload():
+            self.assertTrue(dispatch.open_scene_admitted())
+            with upload("local"):
+                self.assertFalse(dispatch.open_scene_admitted())
+            with upload(stamps=(0, 1, 2)):
+                self.assertFalse(dispatch.open_scene_admitted())
+            with dispatch.dispatch_upload(False):
+                self.assertFalse(dispatch.open_scene_admitted())
+            self.assertTrue(dispatch.open_scene_admitted())
+        self.assertFalse(dispatch.open_scene_admitted())
+
+    def test_reject_missing_scan_or_memory(self):
+        """Retire the spare child under pressure and on incomplete preprocessing."""
+        with upload(), patch.object(memory_budget, "available_mib", return_value=32) as free:
+            self.assertFalse(early.retain_scan_owners(self.workers, self.plan))
+            free.return_value = 8192
+            self.workers[-1].prepared.pop()
+            self.assertFalse(early.retain_scan_owners(self.workers, self.plan))
+
+    def test_preserve_affinity_and_width(self):
+        """Two concurrent calls may use three prepared owners, preserving output order."""
+        state = dict(taken=False, plan=self.plan, command=["asd"], scene_requested=True,
+                     done=Event(), cancel=Event(), workers=self.workers, tasks=[])
+        token = early.CURRENT.set(state)
+        self.addCleanup(early.CURRENT.reset, token)
+        lock, ready = Lock(), Event()
+        active = peak = 0
+
+        def measure(window, worker):
+            """Synchronize the first pair to exercise the real scoring limit."""
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if active == 2:
+                    ready.set()
+            self.assertTrue(ready.wait(3))
+            with lock:
+                active -= 1
+            return window[0], worker.index
+
+        with upload(), patch.object(memory_budget, "available_mib", return_value=4096), \
+                patch.object(pool, "activity_lanes", return_value=2):
+            result = list(pool.ordered_windows(self.plan, ["asd"], [], measure))
+        self.assertEqual(result, [(i, i % 3) for i in range(7)])
+        self.assertEqual(peak, 2)
+        for worker in self.workers:
+            worker.close_child.assert_called_once()

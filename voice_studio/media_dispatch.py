@@ -12,13 +12,23 @@ from voice_studio.model_manager import MANAGER
 _ACTIVE = ContextVar("media_graph_budget", default=None)
 
 
+_OPEN_SCENE = ContextVar("open_scene_admitted", default=False)
+
+
+def open_scene_admitted():
+    """Allow extra work only inside a scene actually admitted by the open planner."""
+    return _OPEN_SCENE.get()
+
+
 @contextmanager
 def dispatch_upload(active):
     """Apply graph decisions only to eligible uploads and their own context copies."""
     token = _ACTIVE.set(active and flow_schedule.enabled() and os.getenv("AG_MEDIA_DAG", "1") == "1")
+    scene_token = _OPEN_SCENE.set(False)
     try:
         yield
     finally:
+        _OPEN_SCENE.reset(scene_token)
         _ACTIVE.reset(token)
 
 
@@ -28,6 +38,8 @@ def admit_group(phase, tasks):
     Task costs are conservative scheduling hints in CPU slots, MiB and GPU lanes.
     A rejected fan-out retains Studio's sequential implementation of each operation.
     """
+    if phase == "speech-scene":
+        _OPEN_SCENE.set(False)
     if not _ACTIVE.get():
         return True
     check_cancelled()
@@ -44,6 +56,8 @@ def admit_group(phase, tasks):
     parallel = all(stamp == 0 for stamp in slots[:-1])
     policy.event("graph_phase", phase=phase, backend=backend, parallel=parallel,
                  elapsed_us=round((perf_counter() - start) * 1e6), threads=capacity[0], memory=capacity[1])
+    if phase == "speech-scene" and parallel and backend in ("ag-container-open", "ag-container-open-cache"):
+        _OPEN_SCENE.set(True)
     return parallel
 
 

@@ -102,6 +102,30 @@ def finish_scene_tail(worker, windows, index, cancel):
     return 0 < end - start <= 2000
 
 
+def retain_scan_owners(workers, plan):
+    """Retain already loaded sessions only when all their windows can be reused."""
+    from voice_studio.core import memory_budget
+    from voice_studio.core.media_resources import resource_override
+    from voice_studio.media_dispatch import open_scene_admitted
+
+    if (not open_scene_admitted() or os.getenv("AG_DAG_RSS_MIB")
+            or os.getenv("AG_DAG_KEEP_PREPARED") == "0" or len(plan) > 3 * len(workers)
+            or resource_override("AG_MEDIA_ACTIVITY_LANES", 3) < 3):
+        return False
+    for index, worker in enumerate(workers):
+        expected = {(start, end) for _, _, start, end in plan[index::len(workers)]}
+        if not expected or expected != {key[2:4] for key in worker.prepared}:
+            return False
+    budget = MANAGER.plan()
+    if not budget.overlap or budget.threads < 12 or budget.resident_mib < 5120:
+        return False
+    try:
+        # These processes are already resident. Never allocate a replacement here.
+        return memory_budget.available_mib() >= 2048
+    except (memory_budget.MemoryBudgetError, OSError):
+        return False
+
+
 def take_workers(plan, command, width):
     """Join the private sessions once, and only for the same ordered window plan."""
     state = CURRENT.get()
@@ -124,12 +148,15 @@ def take_workers(plan, command, width):
         check_cancelled()
         task.result()
     workers = state["workers"]
-    if shrink:
+    if shrink and width == 2 and retain_scan_owners(workers, plan):
+        event("activity_keep_owners", owners=original_width, lanes=width)
+    elif shrink:
         # Scene masks are plain data on the parent. Retire the surplus native
         # worker before scoring and keep the other scans on their owning pipes.
         for worker in workers[width:]:
             worker.close_child()
         workers = workers[:width]
+    if shrink:
         for worker in workers:
             worker.prepared_width = original_width
         event("activity_resize", prepared_lanes=original_width, lanes=width)

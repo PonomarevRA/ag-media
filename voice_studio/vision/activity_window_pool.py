@@ -5,7 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 import os
 import sys
-from threading import Event
+from threading import BoundedSemaphore, Event
 
 from voice_studio.core.analysis_cancel import POLL_SECONDS, analysis_cancellation, check_cancelled
 from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
@@ -83,10 +83,13 @@ def ordered_windows(plan, command, imports, measure):
         return
 
     stopped = Event()
+    # A parked worker owns prepared faces but does not get another CPU slot.
+    scoring = BoundedSemaphore(width)
 
     def run(window, worker):
         """Let local teardown cancel active decoders without cancelling the parent upload."""
-        with analysis_cancellation(stopped):
+        with scoring, analysis_cancellation(stopped):
+            check_cancelled()
             return measure(window, worker)
 
     with ExitStack() as stack:
@@ -116,7 +119,7 @@ def ordered_windows(plan, command, imports, measure):
                 # Keep each surviving scan on its original worker. Distribute
                 # missing windows across the reduced pool for normal inference.
                 lane = index % prepared_width
-                if lane >= width:
+                if lane >= len(workers):
                     lane = (index // prepared_width) % width
                 pending.append(submit_with_context(lanes[lane], run, window, workers[lane]))
                 if len(pending) == capacity:
