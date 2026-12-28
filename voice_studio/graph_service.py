@@ -113,7 +113,7 @@ def verify(graph, starts):
         if any(starts[p] + nodes[p][2] > start for p in parents):
             raise ValueError("dependency violation")
         events.extend([(start, 1, costs), (start + duration, -1, costs)])
-    used = [0, 0, 0]
+    used = [0] * len(capacity)
     for _, sign, costs in sorted(events):
         for axis, cost in enumerate(costs):
             used[axis] += sign * cost
@@ -221,6 +221,9 @@ class Planner:
         backend = "local"
         try:
             backend = select_backend()
+            if len(graph[0]) == 4 and backend in ("native", "docker"):
+                # Older external worker images only speak the three-resource protocol.
+                return schedule(graph), "local"
             if backend != self.backend:
                 self._close_locked()
                 self.backend = backend

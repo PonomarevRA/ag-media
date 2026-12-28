@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from time import monotonic_ns
 import platform
 import subprocess
 from functools import lru_cache
@@ -52,7 +53,7 @@ def event(name, **fields):
         return
     try:
         with _LOG, open(path, "a", encoding="utf-8") as log:
-            print(json.dumps(dict(event=name, **fields)), file=log)
+            print(json.dumps(dict(event=name, clock_ns=monotonic_ns(), **fields)), file=log)
     except (OSError, ValueError, TypeError):
         pass
 

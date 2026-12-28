@@ -18,7 +18,7 @@ def signature(path):
 
 
 class WindowProxies:
-    """Retain at most two short, private proxy files per serial worker, never audio."""
+    """Keep at most 64 MiB of short, private video proxies per serial worker."""
 
     def __init__(self):
         """Allocate scratch space only when a prepared scan succeeds."""
@@ -32,11 +32,16 @@ class WindowProxies:
         self.sources[window] = source_key
         if not inference_pilot.enabled() or os.getenv("AG_MEDIA_ASD_PROXY", "1") != "1":
             return
-        if window in self.entries or len(self.entries) >= 2:
+        limit = 3 if os.getenv("AG_MEDIA_PROXY_PACK") == "1" else 2
+        if window in self.entries or len(self.entries) >= limit:
             return
         with suppress(OSError), ExitStack() as scratch:
             try:
-                if not 0 < path.stat().st_size <= MAX_PROXY_BYTES:
+                size = path.stat().st_size
+                # The signature records the actual file size before ownership
+                # transfers. A short third tail can fit inside the original cap.
+                used = sum(proxy_key[2] for _, _, proxy_key, _ in self.entries.values())
+                if not 0 < size <= MAX_PROXY_BYTES or used + size > 2 * MAX_PROXY_BYTES:
                     return
                 folder = scratch.enter_context(temporary_directory(prefix="asd-proxy-"))
                 stored = Path(folder) / "video.mp4"

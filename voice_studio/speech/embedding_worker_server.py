@@ -24,11 +24,11 @@ class NativeEmbeddingSession:
     """Own a single extractor and replace it when the resolved artifact/config changes."""
 
     def __init__(self, factory=None, infer=None):
-        """Accept kernel hooks only for direct cache tests; production uses unchanged Sherpa."""
+        """Accept kernel hooks only for direct cache tests; production uses the configured worker."""
         self.builtin = factory is None and infer is None
         if factory is None or infer is None:
-            from voice_studio.speech.speaker_review import native_embedding_extractor, infer_embeddings
-            factory = factory or native_embedding_extractor
+            from voice_studio.speech.speaker_review import worker_extractor, infer_embeddings
+            factory = factory or worker_extractor
             infer = infer or infer_embeddings
         self.factory = factory
         self.infer = infer

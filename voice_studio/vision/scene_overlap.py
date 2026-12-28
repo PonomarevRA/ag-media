@@ -49,6 +49,8 @@ def prepared_view(state):
     for index, (start, end, offset, _) in enumerate(windows):
         window = workers[index % len(workers)].scene_masks.get(offset)
         if not window:
+            event("scene_mask_miss", index=index, expected=len(windows),
+                  ready=sum(len(worker.scene_masks) for worker in workers))
             return None
         local = window["timeline"]["frames"]
         first = (start - offset) // STEP
@@ -131,7 +133,9 @@ class EarlyScene:
                 self.samples = prepare_samples(stack, state, video, self.formats, sampling, prepared[0])
                 from voice_studio.vision.scene.streaming import submit_proposals
                 self.proposals = submit_proposals(stack, self.samples, state, sampling)
+            event("scene_wait_masks")
             view = prepared_view(state)
+            event("scene_masks_ready", complete=view is not None)
             check_cancelled()
             if early and self.samples and "earlyUi" in self.proposals and os.getenv("AG_DAG_BALANCE") == "1":
                 # Bound speculative UI by face readiness, even if it was admitted late.

@@ -155,6 +155,10 @@ def read_whisper_output(output):
 
 def recovery_workers(jobs, threads):
     """Keep both independent decoders within the local offline CPU and memory budget."""
+    if os.getenv("AG_MEDIA_SUSTAINED") == "1":
+        from voice_studio.load_monitor import capacity
+        if capacity(2) == 1:
+            return 1
     if len(jobs) < 2 or os.getenv("VOICE_ASR_PARALLEL", "1") == "0":
         return 1
     budget = pilot_resources()
@@ -187,15 +191,46 @@ def whisper_command(base, jobs):
     return command
 
 
+class RecoveryPreview:
+    """
+    Carry the first two validated reports through an ordinary progress callback.
+
+    The caller creates one instance per independent Turbo batch. Completion count
+    alone cannot identify the preview when a later window finishes first.
+    """
+
+    def __init__(self, progress, publish):
+        """
+        Forward counts to progress and let publish validate the first pair once.
+        """
+        self.progress = progress
+        self.publish = publish
+
+    def __call__(self, completed):
+        """
+        Pass the number of readable reports to the existing progress sink.
+        """
+        self.progress(completed)
+
+
 def watch_whisper_windows(command, jobs, timeout, on_window, *, second=None):
-    """Collect independent CLI results in input order under a single deadline and lock."""
+    """
+    Collect independent CLI results in jobs order under the caller's lock.
+
+    The optional second command shares the same timeout in seconds. A combined
+    preview batch renews its budget once where the original second batch began.
+    Unfinished rows stay None and cancellation always reaps both processes.
+    """
     results = [None] * len(jobs)
     completed = 0
     deadline = monotonic() + timeout
+    preview = on_window if isinstance(on_window, RecoveryPreview) else None
 
     def collect():
-        """A file still being written is retried until it parses."""
-        nonlocal completed
+        """
+        Retry incomplete JSON and emit the preview as soon as both indices exist.
+        """
+        nonlocal completed, deadline, preview
         before = completed
         for index, (_, output) in enumerate(jobs):
             if results[index] is not None:
@@ -207,6 +242,10 @@ def watch_whisper_windows(command, jobs, timeout, on_window, *, second=None):
             completed += 1
         if completed != before:
             on_window(completed)
+            if preview is not None and None not in results[:2]:
+                preview.publish(results[:2])
+                preview = None
+                deadline = monotonic() + timeout
 
     children = []
     try:
@@ -229,6 +268,9 @@ def watch_whisper_windows(command, jobs, timeout, on_window, *, second=None):
         for child in children:
             kill_worker(child, isolated=False)
     collect()
+    if preview is not None:
+        # A failed lane can still leave one usable preview excerpt.
+        preview.publish(results[:2])
     return results
 
 
@@ -287,6 +329,41 @@ def _reuse_candidate(language, model, options):
     if not inference_pilot.enabled() or os.getenv("AG_WHISPER_REUSE", "1") != "1":
         return None
     return _pilot_cpu_binary("reuse-whisper-cli", model)
+
+
+def _recovery_reuse_candidate(model, options, threads):
+    """
+    Select the pinned CPU helper for a single automatic-language Turbo retry.
+
+    The bundled helper reuses the language probe's first encoder output in the
+    same file. Return None for any unqualified model, options or thread count.
+    """
+    if not inference_pilot.enabled() or os.getenv("AG_MEDIA_RECOVERY_REUSE") != "1":
+        return None
+    if os.getenv("AG_WHISPER_REUSE", "1") != "1" or threads != 4:
+        return None
+    if os.getenv("VOICE_WHISPER_CLI") or os.getenv("VOICE_WHISPER_RECOVERY_MODEL"):
+        return None
+    if model != RECOVERY_MODEL or model.name != "ggml-large-v3-turbo-q5_0.bin":
+        return None
+    if options != ["-mc", "0", "-bs", "1", "-bo", "1", "-nf"]:
+        return None
+    helper = inference_pilot.accelerator_dir() / "reuse-whisper-cli"
+    expected_size, expected_digest = whisper_staged.CHECKPOINTS[model.name]
+    try:
+        if helper.is_symlink() or not helper.is_file() or not os.access(helper, os.X_OK):
+            return None
+        if inference_pilot.digest(helper) != "d1378f22c635853cbed2a0dbe1499de514922b84e50d76f7afae7e724bcaa2d3":
+            return None
+        if inference_pilot.digest(current_cli()) != "9f0512e700391da6766c7e7bd9fac75ca197ac183f2032e036f98035cc246ebb":
+            return None
+        if model.is_symlink() or model.stat().st_size != expected_size:
+            return None
+        if inference_pilot.digest(model) == expected_digest:
+            return helper
+    except OSError:
+        return None
+    return None
 
 
 def _known_candidate(language, model, options, threads):
@@ -434,7 +511,7 @@ def _hindi_attempt(args, count, command, job, deadline):
 
 
 def _try_cpu_candidate(binary, backend, command, job, model, language, deadline):
-    """Validate a private CPU run before publication and retry stock within the same deadline."""
+    """Validate an alternate CLI before publication and retry stock within the same deadline."""
     expected = None if language == "auto" else language
     try:
         result = _whisper_attempt([str(binary), *command[1:]], job, deadline,
@@ -585,6 +662,22 @@ def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_wi
     return results
 
 
+def _probe_small(command, job, model, language, deadline):
+    """Measure one opt-in encoder while retaining the ordinary CPU decoder lease."""
+    from voice_studio.speech import encoder_probe
+    probe = encoder_probe.candidate(model)
+    if probe is None:
+        return None
+    try:
+        # Core ML buffers are additional to the already reserved CPU decoder.
+        extra = memory_budget.reserve(512)
+    except memory_budget.MemoryBudgetError:
+        inference_pilot.event("encoder_probe_skip", reason="memory")
+        return None
+    with extra:
+        return _try_cpu_candidate(probe, "coreml-probe", command, job, model, language, deadline)
+
+
 def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_window, deadline, *, scheduled=False):
     """Preserve the original deadline and any scheduled CPU width on direct and fallback CLI calls."""
     if deadline is not None:
@@ -608,7 +701,18 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
             timeout = deadline - started
             if timeout <= 0:
                 raise subprocess.TimeoutExpired(command, 0)
+        if on_window is not None and len(jobs) == 1 and language == "auto" and budget == 40:
+            candidate = _recovery_reuse_candidate(model, options, threads)
+            if candidate is not None:
+                rows = _try_cpu_candidate(candidate, "cpu-recovery-reuse", command, jobs[0],
+                                          model, language, started + timeout)
+                on_window(1)
+                return rows
         if len(jobs) == 1 and on_window is None and timeout is not None:
+            if model == SMALL_MODEL and os.getenv("AG_MEDIA_ENCODER_PROBE") == "1":
+                rows = _probe_small(command, jobs[0], model, language, started + timeout)
+                if rows is not None:
+                    return rows
             if language == "auto":
                 candidate = _reuse_candidate(language, model, options)
                 backend = "cpu-window-reuse"
@@ -631,8 +735,13 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
         # Only context-free recovery windows may be split. Regular clips share
         # decoder history, so they must remain in the original process.
         if parallel:
-            return watch_whisper_windows(whisper_command(command, jobs[::2]), jobs, timeout, on_window,
-                                         second=whisper_command(command, jobs[1::2]))
+            left, right = jobs[::2], jobs[1::2]
+            if isinstance(on_window, RecoveryPreview):
+                # Cross the tails so an expensive preview and a long remaining
+                # lane need not share one decoder. The collector keeps source order.
+                left[0], right[0] = right[0], left[0]
+            return watch_whisper_windows(whisper_command(command, left), jobs, timeout, on_window,
+                                         second=whisper_command(command, right))
         command = whisper_command(command, jobs)
         if on_window is not None:
             return watch_whisper_windows(command, jobs, timeout, on_window)

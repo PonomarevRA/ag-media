@@ -42,6 +42,26 @@ def warm_imports(worker):
     return True
 
 
+def paid_scan(worker, budget):
+    """Continue an admitted worker only while its original process owns the memory lease."""
+    from voice_studio.core import memory_budget
+    from voice_studio.load_monitor import capacity
+
+    if (capacity(2) < 2 or os.getenv("AG_MEDIA_RESIDENT_SCAN") != "1"
+            or not getattr(worker, "admitted_scan", False)
+            or budget.threads < 12 or budget.resident_mib < 2048 or not flow_schedule.enabled()
+            or os.getenv("VOICE_VIDEO_PARALLEL") == "0" or os.getenv("AG_DAG_RSS_MIB")):
+        return False
+    process = getattr(worker, "process", None)
+    if process is None or process.poll() is not None:
+        return False
+    try:
+        # Keep 2 GiB for Studio and a further 2 GiB for speech / the next scene worker.
+        return memory_budget.available_mib() >= 4096
+    except (memory_budget.MemoryBudgetError, OSError):
+        return False
+
+
 def prepare(worker, windows, source, formats, people_count, done, cancel, connection, decoded=None):
     """Bound staged windows per lane and stop adding work once speech is ready."""
     from voice_studio.vision.video_revolver import raw_activity_window
@@ -58,7 +78,14 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
             # Speech owns the same future and propagates any decoder failure on the main path.
             source = decoded.result()
             check_cancelled()
-            if done.is_set() or not flow_schedule.can_prepare(MANAGER.plan()):
+            current_plan = MANAGER.plan()
+            ready = flow_schedule.can_prepare(current_plan)
+            if not done.is_set() and not ready and paid_scan(worker, current_plan):
+                event("face_preload_resident", budget=current_plan.resident_mib)
+                ready = True
+            if done.is_set() or not ready:
+                event("face_preload_skip", finished=done.is_set(), overlap=current_plan.overlap,
+                      threads=current_plan.threads, budget=current_plan.resident_mib)
                 return
         masks = getattr(worker, "scene_masks", None)
         limit = 1 if decoded is not None else 2
@@ -70,7 +97,11 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
             from voice_studio.runtime_policy import span
             started = perf_counter()
         processed = 0
+        from voice_studio.load_monitor import capacity
         for index, (_, _, start, end) in enumerate(windows[:limit]):
+            if capacity(2) < 2:
+                event("face_preload_skip", reason="load")
+                break
             if done.is_set() and not finish_scene_tail(worker, windows, index, cancel):
                 break
             try:
@@ -79,7 +110,10 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
                 if masks is not None and "timeline" in report:
                     masks[start] = report
                     processed += 1
-            except (OSError, ValueError, subprocess.SubprocessError):
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                import traceback
+                site = traceback.extract_tb(exc.__traceback__)[-1]
+                event("face_preload_error", reason=type(exc).__name__, site=site.name, line=site.lineno)
                 worker.close_child()
                 worker.prepared.clear()
                 break
@@ -117,6 +151,8 @@ def retain_scan_owners(workers, plan):
         if not expected or expected != {key[2:4] for key in worker.prepared}:
             return False
     budget = MANAGER.plan()
+    if os.getenv("AG_MEDIA_RESIDENT_SCAN") == "1":
+        return all(paid_scan(worker, budget) for worker in workers)
     if not budget.overlap or budget.threads < 12 or budget.resident_mib < 5120:
         return False
     try:
@@ -134,7 +170,8 @@ def take_workers(plan, command, width):
     state["taken"] = True
     original_width = len(state["workers"])
     shrink = original_width == 3 and width == 2 and state.get("scene_requested")
-    if width == 1 and original_width > 1 and os.getenv("AG_DAG_RSS_MIB"):
+    reuse_single = width == 1 and os.getenv("AG_MEDIA_RESIDENT_SCAN") == "1" and not os.getenv("AG_DAG_RSS_MIB")
+    if width == 1 and original_width > 1 and (os.getenv("AG_DAG_RSS_MIB") or reuse_single):
         shrink = state.get("scene_requested")
     if plan != state["plan"] or command != state["command"] or (width != original_width and not shrink):
         state["cancel"].set()
@@ -148,7 +185,7 @@ def take_workers(plan, command, width):
         check_cancelled()
         task.result()
     workers = state["workers"]
-    if shrink and width == 2 and retain_scan_owners(workers, plan):
+    if shrink and (width == 2 or reuse_single) and retain_scan_owners(workers, plan):
         event("activity_keep_owners", owners=original_width, lanes=width)
     elif shrink:
         # Scene masks are plain data on the parent. Retire the surplus native
@@ -202,7 +239,8 @@ def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
         stack.callback(SLOT.release)
         _, duration = probe_video(source, formats, timing=True)
         plan = list(activity_windows(duration)) if duration else []
-        width = activity_lanes(len(plan))
+        from voice_studio.load_monitor import capacity
+        width = capacity(activity_lanes(len(plan)))
         if width < 2:
             yield
             return
@@ -213,7 +251,9 @@ def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
         # Keep at most three 11.6 s grayscale windows per lane on disk. Only
         # compact box coordinates and timestamps are returned to the parent.
         if scene_masks and decoded is not None and len(plan) <= width * 3 and budget.resident_mib >= 8192:
+            from voice_studio.media_dispatch import container_scene_admitted
             for worker in workers:
+                worker.admitted_scan = container_scene_admitted()
                 worker.scene_masks = {}
                 worker.env["AG_MEDIA_SCENE_MASKS"] = "1"
         speech_width = flow_schedule.shared_speech_width(budget, width) if decoded is not None else None

@@ -18,7 +18,8 @@ import wave
 
 from voice_studio import flow_native, inference_pilot
 from voice_studio.core.worker_process import worker_command
-from voice_studio.core.optional_runtime import runtime_environment
+from voice_studio.core.inference_memory import embedding_mib
+from voice_studio.speech import eres_coreml
 from voice_studio.vision.face_reid import cosine, unit_vector
 from voice_studio.vision.face_speakers import active_face
 from voice_studio.speech.short_reply_review import find_replies, review_short_replies
@@ -68,14 +69,15 @@ def extract_embeddings(wav, spans, *, timeout=None):
         from voice_studio.speech.embedding_worker import close_worker
         threads = min(threads, MANAGER.plan().threads)
         if mode == 'resident':
-            with MANAGER.lease("embedding", 250, close_worker) as resident:
+            with MANAGER.lease("embedding", embedding_mib(), close_worker) as resident:
                 if resident:
                     return _resident_embeddings(wav, spans, threads, timeout)
     elif mode == 'resident':
         return _resident_embeddings(wav, spans, threads, timeout)
     command = worker_command(sys.executable, "voice_studio.speech.speaker_review", wav, threads)
     proc = subprocess.run(command, input=json.dumps(spans),
-                          env=runtime_environment("sherpa", worker_environment()), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env=eres_coreml.worker_environment(worker_environment()),
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           text=True, timeout=35 if timeout is None else timeout, check=True)
     return {int(number): vectors for number, vectors in json.loads(proc.stdout).items()}
 
@@ -117,8 +119,18 @@ def native_embedding_extractor(weights, threads=2):
         str(weights), num_threads=threads))
 
 
+def worker_extractor(weights, threads=2):
+    """Give the opt-in worker its own accelerator without changing native callers."""
+    native = native_embedding_extractor(weights, threads)
+    if eres_coreml.requested():
+        return eres_coreml.GuardedEncoder(weights, threads, native)
+    return native
+
+
 def one_embedding(model, pcm, rate, fast):
     """Process one window, preserving the provider's readiness and normalization rules."""
+    if isinstance(model, eres_coreml.GuardedEncoder):
+        return model.embed(pcm, rate, fast, one_embedding)
     stream = model.create_stream()
     samples = flow_native.pcm_floats(pcm) if fast else array("f", (sample / 32768 for sample in pcm))
     stream.accept_waveform(rate, samples)
@@ -133,7 +145,8 @@ def infer_embeddings(wav, spans, extractor=None, *, native_path=None):
     model = extractor if extractor is not None else embedding_extractor(MODEL_PATH / "embedding.onnx")
     calls = None
     if flow_native.builtin(native_path, "embedding.onnx"):
-        calls = flow_native.NativeCalls(model, "embedding.onnx", "sherpa")
+        backend = "eres_guarded" if isinstance(model, eres_coreml.GuardedEncoder) else "sherpa"
+        calls = flow_native.NativeCalls(model, "embedding.onnx", backend)
     output = {}
     with wave.open(str(wav)) as audio:
         rate = audio.getframerate()
@@ -309,6 +322,6 @@ if __name__ == "__main__":
             raise ValueError("Too many profile references")
         threads = int(sys.argv[2]) if len(sys.argv) > 2 else 2
         weights = model_resource("speech.embedding-resource", "builtin.sherpa-embedding", MODEL_PATH / "embedding.onnx")
-        extractor = native_embedding_extractor(weights, threads)
+        extractor = worker_extractor(weights, threads)
         vectors = infer_embeddings(Path(sys.argv[1]), spans, extractor, native_path=weights)
         print(json.dumps(vectors, allow_nan=False))

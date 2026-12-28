@@ -85,6 +85,12 @@ class ModelManager:
             batch = 1
         resident = resource_override("AG_MEDIA_RESIDENT_MIB", min(memory // 4, max(0, free - 2048)))
         gpu = free >= 4096 and os.getenv("AG_MEDIA_PILOT_DEVICE", "auto") == "auto"
+        if os.getenv("AG_MEDIA_SUSTAINED") == "1":
+            from voice_studio.load_monitor import capacity
+            allowed = capacity(3)
+            if allowed < 3:
+                batch = min(batch, allowed)
+                overlap = overlap and allowed > 1
         return Plan(threads, memory, resident, batch, overlap, gpu)
 
     def face_workers(self, ceiling, *, preparing=False):

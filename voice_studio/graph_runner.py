@@ -15,7 +15,7 @@ class Task:
     """A trusted local operation consuming the results of its named predecessors."""
     name: str
     parents: tuple[str, ...]
-    resources: tuple[int, int, int]
+    resources: tuple[int, int, int] | tuple[int, int, int, int]
     estimate_ms: int
     invoke: Callable
 

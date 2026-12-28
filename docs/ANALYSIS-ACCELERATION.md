@@ -4,6 +4,37 @@ The native desktop service and the loopback server initialize the same policy
 in `voice_studio/inference_pilot.py` before starting workers. MCP connects to
 that service. Importing the package alone leaves the caller's environment alone.
 
+## Adaptive analysis in 0.1.24
+
+Studio enables the open ag-container planner by default. In Settings → Mods and models,
+clear **Use ag-container** to use local scheduling. The public packages work without
+Docker or the private worker SDK.
+
+To try adaptive video analysis in a source checkout, stop the existing server and run
+
+```sh
+AG_MEDIA_SUSTAINED=1 AG_MEDIA_WINDOW_RELEASE=1 \
+AG_MEDIA_DEVICE_GRAPH=1 AG_MEDIA_RESIDENT_SCAN=1 \
+AG_MEDIA_PROXY_PACK=1 AG_MEDIA_RECOVERY_REUSE=1 AG_MEDIA_RECOVERY_QUEUE=1 \
+./run.sh
+```
+
+These switches apply to this launch. Restart without them to restore normal settings.
+The controller samples process-tree RSS during video analysis. macOS also supplies
+thermal pressure. After thermal throttling, each increase in concurrency requires
+ten seconds of low memory usage and normal thermal readings. Loss of the signal
+pauses recovery. On a host without a thermal sensor, memory pressure alone can
+reduce and restore concurrency. If RSS is unavailable, affected work runs serially.
+
+Set `AG_MEDIA_RSS_TARGET_MIB` to lower the scheduling target in MiB. Active work can
+finish above the target. Each mapped range of grayscale frames for active-speaker
+analysis is at most 8 MiB. A borrowed frame can remain valid after its window ends.
+
+The optional Core ML paths for the Light-ASD visual encoder and ERes2Net voice
+embeddings require separately prepared, verified graphs. These graphs and model
+weights are outside this release. The standard paths remain available without
+them. Primary speaker diarization still runs through Sherpa.
+
 ## Operation
 
 * Existing project storage, installed model directories and upload routes stay

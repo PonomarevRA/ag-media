@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from voice_studio.vision.adaptive_faces import ScanFrame
+from voice_studio.vision.activity import window_release
 
 
 def detection_depth(workers, size, plan, target_mib):
@@ -35,17 +36,29 @@ class GrayFrames:
     """Keep decoded image bytes on a temporary file rather than in the worker heap."""
 
     def __init__(self, storage: BinaryIO, width: int, height: int):
+        """Bind one packed grayscale spool to its pixel dimensions and private scoring reader."""
         self.storage = storage
         self.shape = (height, width)
         self.frame_size = width * height
         self.count = 0
         self._pixels = None
+        self._pages = None
         self.views = 0
 
     @contextmanager
     def scoring(self):
-        """Map one sealed window for all tracks. Unmapped spools keep the scratch path."""
+        """Release the current window reader on every exit without invalidating borrowed crops."""
         size = self.count * self.frame_size
+        if self._pages is not None:
+            raise RuntimeError("Cannot replace an active frame reader")
+        if size and window_release.enabled():
+            self._pages = window_release.WindowPages(self)
+            try:
+                yield
+            finally:
+                pages, self._pages = self._pages, None
+                pages.close()
+            return
         if (os.getenv("AG_MEDIA_PILOT") == "1" and os.getenv("AG_DAG_GRAY_VIEW") == "1"
                 and 0 < size <= 96 * 1024**2):
             try:
@@ -64,6 +77,11 @@ class GrayFrames:
         """Borrow immutable pixels, or fill the caller's reusable buffer."""
         if not 0 <= index < self.count:
             raise IndexError(index)
+        if self._pages is not None:
+            frame = self._pages.read(index)
+            if frame is not None:
+                self.views += 1
+                return frame
         if self._pixels is not None:
             self.views += 1
             return self._pixels[index]
@@ -72,7 +90,7 @@ class GrayFrames:
 
     def append(self, frame):
         """Write one packed grayscale frame during the sequential scan."""
-        if self._pixels is not None:
+        if self._pixels is not None or self._pages is not None:
             raise RuntimeError("Cannot append to a mapped frame window")
         self.storage.write(memoryview(frame))
         self.count += 1

@@ -56,6 +56,7 @@ def activity_lanes(count):
 def ordered_windows(plan, command, imports, measure):
     """Yield one ordered result at a time. Callers must close this iterator on early exit."""
     from voice_studio.inference_pilot import event, enabled
+    from voice_studio import load_monitor
     from voice_studio.vision.activity_startup import join_font_scan
     width = activity_lanes(len(plan))
     from voice_studio.vision.early_activity import CURRENT, take_workers
@@ -64,16 +65,23 @@ def ordered_windows(plan, command, imports, measure):
         from voice_studio.stream_resources import prepare_scoring, scoring_lanes
         width = scoring_lanes(width, CURRENT.get(), plan, command)
         prepare_scoring(width)
+    width = load_monitor.capacity(width)
     event("activity_schedule", lanes=width, windows=len(plan))
-    if width == 1 and adaptive:
+    reuse_single = (width == 1 and enabled() and not adaptive
+                    and os.getenv("AG_MEDIA_RESIDENT_SCAN") == "1"
+                    and (CURRENT.get() or {}).get("scene_requested"))
+    if width == 1 and (adaptive or reuse_single):
         ready = take_workers(plan, command, width)
         if ready:
             try:
-                for window in plan:
+                for index, window in enumerate(plan):
                     check_cancelled()
-                    yield measure(window, ready[0])
+                    # Each prepared window belongs to exactly one process. Keep one
+                    # scoring call active even when three owners still hold scans.
+                    yield measure(window, ready[index % len(ready)])
             finally:
-                ready[0].close_child()
+                for worker in ready:
+                    worker.close_child()
             return
     if width == 1:
         with ActivityWorkerSession(command, imports) as worker:
@@ -84,11 +92,12 @@ def ordered_windows(plan, command, imports, measure):
 
     stopped = Event()
     # A parked worker owns prepared faces but does not get another CPU slot.
-    scoring = BoundedSemaphore(width)
+    scoring = (load_monitor.ScoringGate(width) if load_monitor.CURRENT.get() is not None
+               else BoundedSemaphore(width))
 
     def run(window, worker):
         """Let local teardown cancel active decoders without cancelling the parent upload."""
-        with scoring, analysis_cancellation(stopped):
+        with analysis_cancellation(stopped), scoring:
             check_cancelled()
             return measure(window, worker)
 

@@ -10,6 +10,7 @@ import json
 import math
 import os
 import subprocess
+import sys
 from time import monotonic
 
 MAX_REQUEST_BYTES = 64 * 1024
@@ -24,10 +25,19 @@ class ActivityWorkerSession:
         self.command = [*command, "--window-server"]
         if environment is None:
             base = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, imports))}
-            environment = runtime_environment("vision", base, extra_groups=("light-asd",))
+            groups = ("light-asd",)
+            if base.get("AG_MEDIA_PILOT") == "1" and base.get("AG_MEDIA_LIGHT_FP32") == "1":
+                groups += ("gigaam",)
+            environment = runtime_environment("vision", base, extra_groups=groups)
         self.proxies = WindowProxies()
         from voice_studio import service_pool
         self.env = service_pool.prepare(dict(environment)) if service_pool.enabled("asd") else environment
+        if (sys.platform == "darwin" and self.env.get("AG_MEDIA_PILOT") == "1"
+                and self.env.get("AG_MEDIA_WINDOW_RELEASE") == "1"):
+            # The single-worker path also allocates full-resolution native buffers.
+            # Do not cache freed large allocations until the end of a long recording.
+            self.env = dict(self.env)
+            self.env.setdefault("MallocLargeCache", "0")
         self.process = None
         self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-window")
 

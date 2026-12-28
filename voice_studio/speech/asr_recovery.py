@@ -2,16 +2,19 @@
 
 from bisect import bisect_right
 from difflib import SequenceMatcher
+import os
 from pathlib import Path
 import re
 import unicodedata
 import wave
 
+from voice_studio import inference_pilot
 from voice_studio.audio.pauses import quiet_spans
 from voice_studio.core.analysis_stages import ignore_progress, stage
 from voice_studio.mod_runtime import builtin_provider, execution_scope
 from voice_studio.speech.recognition import (
-    MODEL, RECOVERY_MODEL, ready, run_whisper, whisper_checkpoint, whisper_mod_for_model,
+    MODEL, RECOVERY_MODEL, RecoveryPreview, ready, recovery_workers, run_whisper,
+    whisper_checkpoint, whisper_mod_for_model,
 )
 
 TARGET_WINDOW_MS = 8_000
@@ -192,9 +195,30 @@ def decode_windows(jobs, language, model, timeout, on_window):
 
 
 def review_windows(jobs, windows, language, model, native, stronger, on_prefix, emit, *, health=None):
-    """Report completed inputs without restarting Whisper or changing batch boundaries."""
+    """
+    Return accepted cues by window index and the number of completed primary jobs.
+
+    Keep the native language pass and automatic retries separate. The opt-in
+    Turbo queue feeds the same CLI processes beyond the first two preview jobs.
+    """
     candidates = {}
     total = len(jobs)
+    first = min(2, total) if on_prefix and total > 2 else 0
+    queued = (first and stronger and model == RECOVERY_MODEL and language != "auto"
+              and inference_pilot.enabled() and os.getenv("AG_MEDIA_RECOVERY_QUEUE") == "1"
+              and not os.getenv("VOICE_WHISPER_CLI") and not os.getenv("VOICE_WHISPER_RECOVERY_MODEL")
+              and recovery_workers(jobs[:first], 4) == 2)
+
+    def publish_preview(reports):
+        """
+        Project both preview reports onto their original ranges before publication.
+        """
+        prefix = []
+        for index, report in enumerate(reports):
+            if report is not None:
+                prefix.extend(accepted_cues(report, *windows[index], native, stronger))
+        if prefix:
+            on_prefix(prefix)
 
     def publish_progress(completed, count, phase):
         """Publish the counter for the current pass of recovery."""
@@ -206,15 +230,18 @@ def review_windows(jobs, windows, language, model, native, stronger, on_prefix, 
         def advance(finished):
             publish_progress(completed + finished, count, phase)
 
-        reports = decode_windows(batch, batch_language, model, timeout, advance)
+        progress = advance
+        if queued and batch and phase == "primary":
+            progress = RecoveryPreview(advance, publish_preview)
+        reports = decode_windows(batch, batch_language, model, timeout, progress)
         if health is not None and (len(reports) != len(batch) or any(report is None for report in reports)):
             health["incomplete"] = True
         return reports
 
     if total:
         publish_progress(0, total, "primary")
-    first = min(2, total) if on_prefix and total > 2 else 0
-    for begin, end in ((0, first), (first, total)):
+    batches = ((0, total),) if queued else ((0, first), (first, total))
+    for begin, end in batches:
         reports = decode_batch(jobs[begin:end], language, 125, len(candidates), total, "primary")
         for index, report in enumerate(reports, begin):
             if report is not None:

@@ -451,8 +451,8 @@ def audiovisual_embeddings(network, acoustic, visual, audio_worker):
     return acoustic_embedding, visual_embedding
 
 
-def audio_visual_scores(network, classifier, video, audio, *, scratch=None, audio_worker=None):
-    """Average the same six votes, computing identical clipped windows only once."""
+def audio_visual_scores(network, classifier, video, audio, *, scratch=None, audio_worker=None, visual_window=None):
+    """Average the same six votes, optionally borrowing exact visual windows from the FP32 pilot."""
     if scratch is None:
         scratch = AudioVisualScratch()
     durations = (1, 2, 3, 4, 5, 6)
@@ -466,7 +466,11 @@ def audio_visual_scores(network, classifier, video, audio, *, scratch=None, audi
             bounds = (begin, end)
             if bounds not in windows:
                 acoustic, visual = scratch.inputs(video[begin:end], audio[begin * 4:end * 4])
-                embed_a, embed_v = audiovisual_embeddings(network, acoustic, visual, audio_worker)
+                if visual_window is None:
+                    embed_a, embed_v = audiovisual_embeddings(network, acoustic, visual, audio_worker)
+                else:
+                    embed_a = network.forward_audio_frontend(acoustic)
+                    embed_v = visual_window(begin, end, visual)
                 scores = classifier(network.forward_audio_visual_backend(embed_a, embed_v), labels=None)
                 windows[bounds] = scores.tolist()
             window_scores.extend(windows[bounds])
@@ -522,7 +526,7 @@ def prepare_scan(args, storage):
 
 
 def run(args, *, include_identity=False, clothing_worker=None, pending=None, startup=None):
-    """Use a prepared window at most once and keep speech-dependent scoring unchanged."""
+    """Consume each prepared scan once and retire its private storage before photo extraction."""
     start = perf_counter()
     if startup is not None:
         startup.begin(args)
@@ -563,6 +567,13 @@ def run(args, *, include_identity=False, clothing_worker=None, pending=None, sta
             startup.finish()
         result = score_scan(args, signatures, scan, start, include_identity=include_identity,
                             clothing_worker=clothing_worker)
+    if pending is not None and not pending:
+        from voice_studio.vision.activity import window_release
+        if window_release.enabled():
+            # Only the serial window server owns this process. Preparation keeps
+            # its scans live until their corresponding consume requests arrive.
+            del signatures, scan
+            window_release.release_worker_pages()
     if args.photo_source:
         try:
             result["phrasePhotos"] = collect_photos(str(args.photo_source), str(args.yunet),
@@ -597,6 +608,11 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
             and not is_replacement("vision.active-speaker", "builtin.light-asd")):
         from voice_studio.workers.asd_window_audio import attach_window_audio
         shared_audio = attach_window_audio(route)
+    light = None
+    if inference_pilot.enabled() and os.getenv("AG_MEDIA_LIGHT_FP32") == "1":
+        from voice_studio.vision.light_fp32 import select
+        light = select(network, weights, replacement=is_replacement("vision.active-speaker", "builtin.light-asd"),
+                       competing=batch is not None or route.device is not None)
     activity = {}
     threshold = getattr(args, "activity_change_threshold", None)
     remaining = MAX_RECHECKS if threshold or (color and color.mouth) else 0
@@ -607,10 +623,8 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     feature_time = score_time = 0.0
     model_calls = scored_frames = 0
 
-    def infer(video, audio, ranges=()):
-        """Use the resident Light-ASD model for a baseline or clipped follow-up."""
-        nonlocal score_time, model_calls, scored_frames
-        before = perf_counter()
+    def baseline(video, audio, ranges):
+        """Preserve the original route for unsupported tracks, validation and retries."""
         scores = batch.attempt(video, audio, ranges) if batch is not None else None
         # An uncertain result or a lost connection must not retry on the same GPU.
         if scores is None and (batch is None or route.device is None):
@@ -618,6 +632,21 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
         if scores is None:
             scores = audio_visual_scores(network, classifier, video, audio, scratch=inputs,
                                          audio_worker=audio_worker)
+        return scores
+
+    def infer(video, audio, ranges=()):
+        """Use the resident Light-ASD model for a baseline or clipped follow-up."""
+        nonlocal score_time, model_calls, scored_frames
+        before = perf_counter()
+        if light is None:
+            scores = baseline(video, audio, ranges)
+        else:
+            def accelerated(visual_window):
+                """Use the same acoustic network, GRU, classifier and duration votes."""
+                return audio_visual_scores(network, classifier, video, audio, scratch=inputs,
+                                           visual_window=visual_window)
+
+            scores = light.score(video, audio, ranges, accelerated, lambda: baseline(video, audio, ranges))
         score_time += perf_counter() - before
         model_calls += 1
         scored_frames += len(video)
@@ -650,7 +679,7 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
             if len(video) < 2:
                 continue
             ranges = ()
-            if batch is not None:
+            if batch is not None or light is not None:
                 ranges = [(ceil_frame(span["start_ms"]) - first_frame,
                            ceil_frame(span["end_ms"]) - first_frame) for span in overlapping]
             scores = infer(video, audio, ranges)

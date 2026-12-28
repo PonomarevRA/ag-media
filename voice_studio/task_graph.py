@@ -16,7 +16,8 @@ def natural(value, maximum=10**9):
 def validate(graph):
     """Validate a topologically numbered graph without any file or model identifiers."""
     capacity, nodes = graph
-    if len(capacity) != 3 or not 1 <= len(nodes) <= MAX_NODES:
+    # v1 carries CPU, shared MiB and GPU. v2 adds an independent NPU lane.
+    if len(capacity) not in (3, 4) or not 1 <= len(nodes) <= MAX_NODES:
         raise ValueError("invalid dimensions")
     for value in capacity:
         natural(value)
@@ -25,14 +26,14 @@ def validate(graph):
             raise ValueError("duplicate dependency")
         for parent in needs:
             natural(parent, index - 1)
-        if len(costs) != 3 or not natural(duration):
+        if len(costs) != len(capacity) or not natural(duration):
             raise ValueError("invalid task")
         for value, limit in zip(costs, capacity):
             natural(value, limit)
 
 
 def schedule(graph):
-    """Prefer the longest remaining dependency chain, filling spare CPU, memory and GPU slots."""
+    """Prefer the longest remaining dependency chain within each resource limit."""
     validate(graph)
     capacity, nodes = graph
     rank = [0] * len(nodes)

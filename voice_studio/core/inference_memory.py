@@ -1,5 +1,6 @@
 """Working-set estimates for native workers without a tensor layout or measured profile."""
 from contextlib import nullcontext
+import os
 from pathlib import Path
 
 from voice_studio.core import memory_budget
@@ -33,11 +34,20 @@ _PARENT_OWNED = {"workers.resident_tts", "workers.commercial_voice_worker", "wor
 _UTILITIES = {"vision.activity_startup", "workers.capture_isolation_worker"}
 
 
+def embedding_mib():
+    """Allow for both Sherpa and the opt-in ORT/Core ML session in each worker."""
+    if os.getenv("AG_MEDIA_PILOT") == "1" and os.getenv("AG_MEDIA_ERES_COREML") == "1":
+        return 640
+    return _WORKER_MIB["speech.speaker_review"]
+
+
 def worker_reservation(module):
     """Reserve before importing model code, including detached services and cold retries."""
     name = module.removeprefix("voice_studio.")
     if name in _PARENT_OWNED or name in _UTILITIES:
         return nullcontext()
+    if name == "speech.speaker_review":
+        return memory_budget.reserve(embedding_mib())
     return memory_budget.reserve(_WORKER_MIB.get(name, 512))
 
 

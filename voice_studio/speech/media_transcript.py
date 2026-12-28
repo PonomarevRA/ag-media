@@ -241,7 +241,9 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
             scene_job = start_scene(background, decode or source, work, FORMATS, object_sampling, faces_requested,
                                     prepared_scan, publish_mosaic is not None, publish is not None)
         if scene_job:
+            from voice_studio.inference_pilot import event as scene_event
             scene_job.speech_start = perf_counter()
+            scene_event("speech_overlap_start")
         speech_settings = {"language": language, "allowEmpty": allow_empty, "speakers": speakers,
                            "speakerCount": speaker_count, "quality": quality, "mergeSimilar": merge_similar,
                            "clipLanguages": clip_languages}
@@ -256,6 +258,7 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                            publish=(lambda report: publish("base", report)) if publish else None, emit=emit, fallback=empty)
         if scene_job:
             scene_job.speech_end = perf_counter()
+            scene_event("speech_overlap_end")
         if decode is not None:
             source = decode.result()
         if publish is not None and scene and selection.selective:
