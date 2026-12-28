@@ -42,6 +42,15 @@ REVIEWED_BRAND_ASSETS = {
     "packaging/icons/AgMediaStudio.ico": "37f372371dba8b2508dcf560889bd64ccc0e7c1e846287a130873c3d331678dd"
 }
 
+# These four documentation figures were rendered from synthetic scenes.
+# Pin each file so that no other image or replacement inherits its approval.
+REVIEWED_EXAMPLES = {
+    "docs/examples/bike.jpg": "b6627fa2e60030794671509b4fd64715047bcafa1a702fa6eed0ba0385db5eac",
+    "docs/examples/desk.jpg": "082711b6833e2476c84de7688ad015f526833c1e9be293eeeb4d5f33ed48225a",
+    "docs/examples/dialogue.jpg": "7b7eae1264d3a70c5d83f7141d1ab0c13e095c67c36b134ced5ec7d11de6d7e8",
+    "docs/examples/portrait.jpg": "154b8494352a5357e603d6423351819f74022feb158570ef4e2dec40ef9b2cac",
+}
+
 # This upstream notice contains public attribution addresses. Keep them only
 # while the complete file matches the reviewed ONNX Runtime 1.28.2 bytes.
 REVIEWED_NOTICE_EMAILS = {
@@ -237,8 +246,15 @@ def capture_sources(root: Path, profile: dict,
         path = str(target)
         source = ensure_regular(root, relative)
         data = source.read_bytes()
-        approved_digest = REVIEWED_BRAND_ASSETS.get(path)
-        approved_binary = approved_digest is not None and hashlib.sha256(data).hexdigest() == approved_digest
+        if path in REVIEWED_EXAMPLES:
+            # Text masquerading as a JPEG must also fail a changed-digest check.
+            if hashlib.sha256(data).hexdigest() != REVIEWED_EXAMPLES[path]:
+                findings.append(issue(path, 'unreviewed-example'))
+                continue
+            approved_binary = True
+        else:
+            approved_digest = REVIEWED_BRAND_ASSETS.get(path)
+            approved_binary = approved_digest is not None and hashlib.sha256(data).hexdigest() == approved_digest
         findings.extend(scan_bytes(path, b'' if approved_binary else data, username, references))
         sources[path] = data
     if findings:

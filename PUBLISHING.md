@@ -27,7 +27,12 @@ workflow skills and portable synthetic tests. Private research tests stay
 outside both profiles. Review the allowlist before adding new files. The
 exporter rejects symlinks and forbidden paths in selected source.
 
-Selected files are read as UTF-8 source and scanned before writing. Findings
+The README includes four illustrations made from synthetic scenes. The exporter
+accepts those figures and the application icons only at their reviewed paths and
+SHA-256 values. Review any replacement and update its exact digest in
+`tools/export_repository.py` before exporting. Never add user photos or recordings.
+
+The exporter scans the remaining files as UTF-8 source before writing. Findings
 contain relative paths and rule IDs, without matching values. The rules cover
 common credential formats, private keys, credential URLs, account home paths,
 e-mail addresses and the active nongeneric host account name. This is a bounded automated

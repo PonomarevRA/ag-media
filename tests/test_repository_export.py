@@ -81,6 +81,28 @@ class RepositoryExportTests(unittest.TestCase):
                  for p in self.root.rglob('*') if p.is_file()}
         self.assertEqual(before, after)
 
+    def test_documentation_figures_require_the_reviewed_path_and_bytes(self):
+        """A replacement photo or a different path must fail the source scan."""
+        source = MODULE_PATH.parents[1]
+        for name, expected in EXPORT.REVIEWED_EXAMPLES.items():
+            data = (source / name).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), expected)
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            profile = {'files': [name], 'trees': [], 'exclude': []}
+            self.assertEqual(EXPORT.capture_sources(self.root, profile)[name], data)
+            for replacement in (data + b'changed', b'plain text'):
+                target.write_bytes(replacement)
+                with self.assertRaises(EXPORT.ExportError) as caught:
+                    EXPORT.capture_sources(self.root, profile)
+                self.assertEqual(caught.exception.findings[0]['ruleId'], 'unreviewed-example')
+            other = 'docs/examples/other.jpg'
+            (self.root / other).write_bytes(data)
+            profile['files'] = [other]
+            with self.assertRaises(EXPORT.ExportError):
+                EXPORT.capture_sources(self.root, profile)
+
     def test_only_exact_reviewed_brand_bytes_bypass_text_scanning(self):
         """Reviewed icons export intact; replacing one with arbitrary binary fails the existing scanner."""
         source = MODULE_PATH.parents[1]
