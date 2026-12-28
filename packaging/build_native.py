@@ -202,6 +202,24 @@ def audit_macos_minimum(bundle, declared="13.0"):
             "limit": "Load-command audit; execution on earlier OS releases is not verified"}
 
 
+def build_scene_ocr(resources, work):
+    """Compile the same Vision source the public runtime uses for one-shot OCR."""
+    source = resources / "studio/voice_studio/vision/native/scene_ocr.swift"
+    run(["xcrun", "swiftc", "-O", "-target", platform.machine() + "-apple-macosx13.0",
+         "-module-cache-path", work / "swift-cache", source, "-o", resources / "bin/scene-ocr"])
+
+
+def record_scene_ocr(resources):
+    """Bind the stream protocol to the packaged source, signed helper and build host."""
+    source = resources / "studio/voice_studio/vision/native/scene_ocr.swift"
+    binary = resources / "bin/scene-ocr"
+    metadata = {"machine": platform.machine(), "release": platform.release()}
+    for key, path in (("source", source), ("executable", binary)):
+        with path.open("rb") as stream:
+            metadata[key] = file_digest(stream, "sha256").hexdigest()
+    binary.with_suffix(".json").write_text(json.dumps(metadata, sort_keys=True), encoding="utf-8")
+
+
 def sign_bundle(bundle):
     """Use the configured signing identity consistently across builds, including nested code."""
     identity = os.environ.get("AG_MEDIA_CODESIGN_IDENTITY") or "-"
@@ -212,6 +230,8 @@ def sign_bundle(bundle):
             magic = handle.read(4)
         if magic in {b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}:
             run(["/usr/bin/codesign", "--force", "--sign", identity, path])
+    # Signing changes the nested executable. Seal its final hash in the outer bundle.
+    record_scene_ocr(bundle / "Contents/Resources")
     run(["/usr/bin/codesign", "--force", "--sign", identity, bundle])
     run(["/usr/bin/codesign", "--verify", "--deep", "--strict", bundle])
 
@@ -231,11 +251,12 @@ def build_nano_metal(source, resources, work):
 
 
 def build_accelerators(source, resources, work):
-    """Bundle the Metal probe, private SDK provider and optional local Whisper build."""
+    """Build the public Vision and Metal helpers alongside optional local providers."""
     if (resources / "studio/ag_container/resident.py").is_file():
         build_nano_metal(source, resources, work)
     helpers = resources / "bin"
     helpers.mkdir(exist_ok=True)
+    build_scene_ocr(resources, work)
     kernel = source / "voice_studio/vision/native/flow_gpu.swift"
     run(["xcrun", "swiftc", "-O", "-emit-library", "-target", platform.machine() + "-apple-macosx13.0",
          "-module-cache-path", work / "swift-cache", kernel, "-o", helpers / "flow.dylib"])
