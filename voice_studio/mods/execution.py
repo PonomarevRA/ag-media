@@ -79,7 +79,9 @@ def execute(package, capability, payload, settings, *, timeout=DEFAULT_TIMEOUT, 
             """Consume each pipe concurrently, killing the worker before unbounded buffering."""
             try:
                 while True:
-                    chunk = pipe.read(65536)
+                    # A buffered read waits for a full chunk even after the last
+                    # allowed byte. Account for each available burst immediately.
+                    chunk = pipe.read1(65536)
                     if not chunk:
                         return
                     with guard:
@@ -121,10 +123,10 @@ def execute(package, capability, payload, settings, *, timeout=DEFAULT_TIMEOUT, 
                 thread.join(timeout=2)
             if any(thread.is_alive() for thread in [*readers, writer]):
                 raise ModExecutionError("Mod worker descendants retained protocol pipes; cleanup was denied")
-        if timed_out:
-            raise ModExecutionError(f"Mod worker exceeded {timeout:g} seconds")
         if exceeded.is_set():
             raise ModExecutionError("Mod worker exceeded its combined output limit")
+        if timed_out:
+            raise ModExecutionError(f"Mod worker exceeded {timeout:g} seconds")
         try:
             envelope = json.loads(output["stdout"])
         except (ValueError, UnicodeError) as error:

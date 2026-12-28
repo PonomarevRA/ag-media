@@ -237,39 +237,72 @@ class ScreenAnalysis:
         paths = {**frame_paths, **{stamp: path for _, stamp, path, _, _ in supplemental}}
         dense_stamps = {stamp for _, stamp, _, _, _ in supplemental}
         selected.extend((stamp, path, region) for _, stamp, path, region, _ in supplemental)
-        for index, (stamp, path, region) in enumerate(selected):
+        from voice_studio.vision.scene.panel_workers import geometry_enabled, ordered
+        from voice_studio.vision.screen_layout import measure_region
+
+        reuse = geometry_enabled()
+        remaining = 16 << 20
+        geometry = {}
+
+        def prepare(index, row):
+            """Prepare uniquely named OCR files and the outline map for one proposal."""
+            stamp, path, region = row
             image = read_frame(path, cv2)
             if image is None:
-                continue
-            stitched = next((box for box in covered[stamp] if iou(box, region["box"]) >= .4), None)
+                return None
+            stitched = next((box for box in covered.get(stamp, ()) if iou(box, region["box"]) >= .4), None)
             if stamp in dense_stamps and stitched is not None:
-                continue
+                return None
+            crops = []
             if region is not FRAME_LAYOUT:
                 for piece, bounds in enumerate(panel_ocr_regions(region["box"], stitched)):
                     target = path.with_name(f"screen-{index}-{piece}.jpg")
                     if job := crop_job(image, target, bounds, stamp):
-                        jobs.append(job)
+                        crops.append(job)
+            measured = measure_region(image, region) if reuse else None
+            options = {"geometry": measured} if measured is not None else {}
+            labels = [(stamp, path, box) for box in outlined_text_regions(image, region, **options)
+                      if control_outside_content(box, stitched)]
+            return stamp, path, region, crops, labels, measured
+
+        for item in ordered(prepare, enumerate(selected)):
+            if item is None:
+                continue
+            stamp, path, region, crops, labels, measured = item
+            jobs.extend(crops)
             targets[stamp].append(region)
-            controls.extend((stamp, path, box) for box in outlined_text_regions(image, region)
-                            if control_outside_content(box, stitched))
+            controls.extend(labels)
+            # Only this request's immutable file and this exact proposal may share edges.
+            if measured is not None and measured[0].nbytes <= remaining:
+                geometry[stamp, path, id(region)] = measured
+                remaining -= measured[0].nbytes
         screen_readings, statuses = recognize(jobs, line_limit=48, keep_numbers=True)
         label_readings, label_statuses, control_count = read_control_labels(controls)
         statuses.update({f"controls-{key}": value for key, value in label_statuses.items()})
-        results = {}
-        for stamp, path in paths.items():
+
+        def describe(stamp, path):
+            """Apply OCR to this frame's proposals without sharing layout decisions."""
             base = readings.get(stamp, ())
             if stamp in targets:
                 regions = targets[stamp]
             elif stamp not in self.region_frames and len(base) >= 2:
                 regions = (FRAME_LAYOUT,)
             else:
-                continue
+                return stamp, []
             image = read_frame(path, cv2)
-            if image is not None:
-                lines = merge_readings(label_readings.get(stamp, ()), screen_readings.get(stamp, ()), base)
-                layouts = [layout for region in regions if (layout := analyze_interface(image, region, lines))]
-                if layouts:
-                    results[stamp] = layouts
+            if image is None:
+                return stamp, []
+            lines = merge_readings(label_readings.get(stamp, ()), screen_readings.get(stamp, ()), base)
+            layouts = []
+            for region in regions:
+                measured = geometry.get((stamp, path, id(region)))
+                options = {"geometry": measured} if measured is not None else {}
+                layout = analyze_interface(image, region, lines, **options)
+                if layout:
+                    layouts.append(layout)
+            return stamp, layouts
+
+        results = {stamp: rows for stamp, rows in ordered(describe, paths.items()) if rows}
         return results, len(jobs) + control_count, statuses
 
     def retain_panels(self, layouts, pages, extra_samples):
@@ -500,7 +533,7 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
     )
 
     started = perf_counter()
-    image = cv2.imread(str(source))
+    image = read_frame(source, cv2)
     if image is None:
         raise ValueError("Не удалось декодировать скриншот.")
     height, width = image.shape[:2]

@@ -148,10 +148,16 @@ def _geometry(image, box):
     return edges, source_box, boxes[:MAX_OUTLINES], len(filled)
 
 
-def outlined_text_regions(image, region):
-    """Return at most ten tight source-frame crops for independent outlined-control OCR."""
+def measure_region(image, region):
+    """Keep only the edge map and normalized control geometry, never the source image."""
     box = _box(region.get("box"))
-    geometry = _geometry(image, box) if box else None
+    return _geometry(image, box) if box else None
+
+
+def outlined_text_regions(image, region, *, geometry=None):
+    """Return at most ten tight source-frame crops for independent outlined-control OCR."""
+    if geometry is None:
+        geometry = measure_region(image, region)
     if geometry is None:
         return []
     edges, source_box, boxes, filled_count = geometry
@@ -291,12 +297,13 @@ def _outline_element(box, lines, connected):
     return "outlined_region", "outline-and-ocr"
 
 
-def analyze_layout(image, region, lines):
+def analyze_layout(image, region, lines, *, geometry=None):
     """Measure visible text, outlined controls and straight links in one screen proposal."""
     box = _box(region.get("box"))
     if not box:
         return None
-    geometry = _geometry(image, box)
+    if geometry is None:
+        geometry = _geometry(image, box)
     if geometry is None:
         return None
     edges, source_box, boxes, filled_count = geometry

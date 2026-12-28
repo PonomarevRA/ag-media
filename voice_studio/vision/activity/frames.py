@@ -1,11 +1,34 @@
 """Spool decoded frames and measure activity cuts on their original clock."""
 
+from contextlib import contextmanager
+import mmap
+import os
 from typing import BinaryIO
 
 import cv2
 import numpy as np
 
 from voice_studio.vision.adaptive_faces import ScanFrame
+
+
+def detection_depth(workers, size, plan, target_mib):
+    """Let YuNet advance during tracking stalls, bounding extra BGR and gray storage per lane."""
+    base = 2 * workers
+    if not size or target_mib < 4096 or not plan.overlap or plan.threads < 12:
+        return base
+    pixel_mib = 32
+    if plan.resident_mib < 8192:
+        if os.getenv("AG_DAG_SMOOTH_LEAD") != "1":
+            return base
+        # Reuse the 6 GiB admission floor for concurrent face preparation.
+        # Give each lane at most 1/64 of the headroom up to the original cap.
+        pixel_mib = max(0, plan.resident_mib - 6144) // 64
+    width, height = size
+    if width <= 0 or height <= 0:
+        return base
+    # No more than one second of frames or 32 MiB of extra pixels per lane.
+    extra = min(24, (pixel_mib * 1024**2) // (4 * width * height))
+    return base + extra
 
 
 class GrayFrames:
@@ -16,9 +39,41 @@ class GrayFrames:
         self.shape = (height, width)
         self.frame_size = width * height
         self.count = 0
+        self._pixels = None
+        self.views = 0
+
+    @contextmanager
+    def scoring(self):
+        """Map one sealed window for all tracks. Unmapped spools keep the scratch path."""
+        size = self.count * self.frame_size
+        if (os.getenv("AG_MEDIA_PILOT") == "1" and os.getenv("AG_DAG_GRAY_VIEW") == "1"
+                and 0 < size <= 96 * 1024**2):
+            try:
+                self.storage.flush()
+                mapping = mmap.mmap(self.storage.fileno(), size, access=mmap.ACCESS_READ)
+                self._pixels = np.frombuffer(mapping, np.uint8).reshape(self.count, *self.shape)
+            except (OSError, ValueError, MemoryError):
+                self._pixels = None
+        try:
+            yield
+        finally:
+            # A slice retains the mapping even after the worker leaves the scope.
+            self._pixels = None
+
+    def borrow(self, index, scratch):
+        """Borrow immutable pixels, or fill the caller's reusable buffer."""
+        if not 0 <= index < self.count:
+            raise IndexError(index)
+        if self._pixels is not None:
+            self.views += 1
+            return self._pixels[index]
+        self.read_into(index, scratch.frame_bytes)
+        return scratch.frame
 
     def append(self, frame):
         """Write one packed grayscale frame during the sequential scan."""
+        if self._pixels is not None:
+            raise RuntimeError("Cannot append to a mapped frame window")
         self.storage.write(memoryview(frame))
         self.count += 1
 

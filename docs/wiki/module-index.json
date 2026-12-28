@@ -191,7 +191,7 @@
       "summary": "Serve the single-user ag-media-studio on loopback.",
       "summaryRu": "Serve the single-user ag-media-studio on loopback.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b78cc8188e6cf01b58b98c41bb2f55b9b69ae3240c25697dd7d9af8b15f95c06"
+      "sha256": "7b2bd21dd8c31177aa4850e6cef1d128bb25ef897514f2ae091ae8b6ab45c75a"
     },
     {
       "path": "voice_studio/app/shot_backgrounds.py",
@@ -455,7 +455,7 @@
       "summary": "Build a path-free inventory and explain recommendations without starting inference.",
       "summaryRu": "Build a path-free inventory and explain recommendations without starting inference.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "beca8eff038b2ca1d2141edeb07cc73ea1b7b094b16c7cc2dc026f57a1b6cb8b"
+      "sha256": "be430e50fd8509fb7d1a5cd5894e4bc06066f7cfe9db1c15cf3355ef12c6e4c5"
     },
     {
       "path": "voice_studio/builtin_mods/synthesis.py",
@@ -495,7 +495,7 @@
       "summary": "Collect bounded pipeline progress for the local Studio and graph MCP.",
       "summaryRu": "Collect bounded pipeline progress for the local Studio and graph MCP.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "d15677983768f33a3864bb3019050bbd670c5d90fc9a104ffee983df580e7e35"
+      "sha256": "12757bf1f8392ee1fbd22d70699b2aeec2432b492b3ba42d3eb5ab28665cd1f6"
     },
     {
       "path": "voice_studio/core/analysis_stages.py",
@@ -519,7 +519,7 @@
       "summary": "Admission for indivisible MLX checkpoints, including their speech codecs.",
       "summaryRu": "Admission for indivisible MLX checkpoints, including their speech codecs.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "673d67cc82d0d617b94470c3351c27a9b2efb4ed8cea8b5bc193c84d548d7bd7"
+      "sha256": "8648f4be638e94c87b8526ed77290f558d30b34027d34786cdafcde53ff72685"
     },
     {
       "path": "voice_studio/core/host_limits.py",
@@ -551,7 +551,7 @@
       "summary": "Bounded job-local scheduling for graph publication and object enrichment.",
       "summaryRu": "Bounded job-local scheduling for graph publication and object enrichment.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a80d8777e821cd7406f4054f587d266779e0a1a137c910907aa513b4fdbf38fc"
+      "sha256": "d866dddbcadd1ea1297fdbf04d8fdcd2e09f54fe322d7a164170f834548d5320"
     },
     {
       "path": "voice_studio/core/media_limits.py",
@@ -567,7 +567,7 @@
       "summary": "Plan CPU and memory for concurrent local media inference.",
       "summaryRu": "Plan CPU and memory for concurrent local media inference.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c461de364fcf26706b70d9b9b4f459fed58f1aa728dedca45fa8acaf55a96321"
+      "sha256": "b6ab079a7a1cb04d21678af63b1830ffb22e42ec985f9f417d9ec2f3d5346b65"
     },
     {
       "path": "voice_studio/core/media_source.py",
@@ -639,7 +639,7 @@
       "summary": "Compare loading strategies for one supported checkpoint, without loading ML libraries.",
       "summaryRu": "Compare loading strategies for one supported checkpoint, without loading ML libraries.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b3283b4c06b07f73ef5b1ca4270f192b70cac96162b96803621cac79a74ff43a"
+      "sha256": "d75061c58665565837f87b19f3cffa8109911894e5fe4ef7a7a50fd699deaea3"
     },
     {
       "path": "voice_studio/core/synthesis_memory.py",
@@ -647,7 +647,7 @@
       "summary": "Track local weight ceilings and share worker charges across Studio and SDK processes.",
       "summaryRu": "Track local weight ceilings and share worker charges across Studio and SDK processes.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "19d7c099549d9eaeeab7ec3ab33e69cee61e58b0ced94fb9acf498b322d5d9c9"
+      "sha256": "e1cf5a1e7771d7fbdabf7b6f9e3707ffbfaf2c5b4a5c867a35735a8c909712c0"
     },
     {
       "path": "voice_studio/core/tool_names.py",
@@ -663,7 +663,7 @@
       "summary": "Serialize writers to one source's private voice registry without locking UI parsing.",
       "summaryRu": "Serialize writers to one source's private voice registry without locking UI parsing.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b44bdeafac9b716e9cf7af7957183f3a815f1b3e20aeaac5c7dd4767f451285f"
+      "sha256": "b0983013c4ee5f81bd2a36693af2f07171b17c85c6438cf98714be2600edcab5"
     },
     {
       "path": "voice_studio/core/weight_plan.py",
@@ -671,7 +671,7 @@
       "summary": "Calibrate a reusable transformer prefix and one live block from local tensor sizes.",
       "summaryRu": "Calibrate a reusable transformer prefix and one live block from local tensor sizes.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "df5cf3a70470870eac527eefd5cc488c175db6a42414ba92f7dc638c15994f44"
+      "sha256": "94365532e35ef404a3e690e71cfec15120cb202cf6421d13b8094e3e010e6781"
     },
     {
       "path": "voice_studio/core/worker_process.py",
@@ -751,7 +751,7 @@
       "summary": "Identify the longest exposed stages of a request without adding overlapping times.",
       "summaryRu": "Identify the longest exposed stages of a request without adding overlapping times.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "382db9110140d41d4a58ff8bc7eacf5594456c1a41cd7b7ea75e74055856fcf6"
+      "sha256": "766ff8656d394f6fba65e0326e56bfe98c3891296d0f0cd8484a474460431a5b"
     },
     {
       "path": "voice_studio/flow_ui.py",
@@ -770,12 +770,132 @@
       "sha256": "7b436394c4f7299dc433be867cb37199f932a952e9cfbb89452095a495c73b29"
     },
     {
+      "path": "voice_studio/graph/agent_boundaries.py",
+      "group": "graph",
+      "summary": "Optional bounded second look at graph cuts. Preserve every original reference.",
+      "summaryRu": "Optional bounded second look at graph cuts. Preserve every original reference.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "276fed9f34da2a604422b15de94423d3868ea7225365b4b7bfa40a087e5ff73f"
+    },
+    {
+      "path": "voice_studio/graph/agent_edit.py",
+      "group": "graph",
+      "summary": "Source-clock editing evidence for external models. Never infer audience reactions.",
+      "summaryRu": "Source-clock editing evidence for external models. Never infer audience reactions.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "52cc5b5eca445ffb0e75d1e67492299b06bc005b085b54c9ba9370619e361836"
+    },
+    {
+      "path": "voice_studio/graph/agent_evidence.py",
+      "group": "graph",
+      "summary": "Small source-pinned views over existing evidence. No model or media decoding.",
+      "summaryRu": "Small source-pinned views over existing evidence. No model or media decoding.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "e1e3355c22972e0021cc63bc92ad5c0641011c2538d350bec6e78b34a625537f"
+    },
+    {
+      "path": "voice_studio/graph/agent_occurrence.py",
+      "group": "graph",
+      "summary": "Resolve a source observation across immutable snapshots without moving decisions.",
+      "summaryRu": "Resolve a source observation across immutable snapshots without moving decisions.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "2700e88456b424e879f32af9863ff301841c3a6342f6611f682a1c0c579667f2"
+    },
+    {
+      "path": "voice_studio/graph/agent_plan.py",
+      "group": "graph",
+      "summary": "Check an external edit decision list. Never copy media, labels or dialogue from the reference.",
+      "summaryRu": "Check an external edit decision list. Never copy media, labels or dialogue from the reference.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "8384ef2cc6e946674054d3f929395aec95f3afde6f18a18e288cde5e5a35a4dd"
+    },
+    {
+      "path": "voice_studio/graph/agent_trace.py",
+      "group": "graph",
+      "summary": "Bounded breadth-first traversal of one consistent editorial link version.",
+      "summaryRu": "Bounded breadth-first traversal of one consistent editorial link version.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "1565acaeff05c1f1c938816d807f36b2ca51bf099d9fb510be76b1d8d6d6c59d"
+    },
+    {
+      "path": "voice_studio/graph/agent_ui.py",
+      "group": "graph",
+      "summary": "Reconstruct a sampled screen path. A visible transition does not prove input or success.",
+      "summaryRu": "Reconstruct a sampled screen path. A visible transition does not prove input or success.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "cd5aa1f5561be84a0dd5e6f9a14a3d962a68a4b6128b313ca9b51ff56733e42f"
+    },
+    {
       "path": "voice_studio/graph/dialogue_audit_graph.py",
       "group": "graph",
       "summary": "Publish vector-free voice identities and review-required dialogue issues beside raw evidence.",
       "summaryRu": "Publish vector-free voice identities and review-required dialogue issues beside raw evidence.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "e71817c74c10ede9cc9c7affe84ae4111b655ea0750fdef464b1c4ef511ebd09"
+    },
+    {
+      "path": "voice_studio/graph/editor_context.py",
+      "group": "graph",
+      "summary": "A short context and a separate audit trail from one consistent history revision.",
+      "summaryRu": "A short context and a separate audit trail from one consistent history revision.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "d5b4579ae13a17b090bd7d949d5e6de1b2afab302f49c91df7c2db1ebd9cea29"
+    },
+    {
+      "path": "voice_studio/graph/editor_history.py",
+      "group": "graph",
+      "summary": "Read untrusted workspace and project annotations for an explicit draft review.",
+      "summaryRu": "Read untrusted workspace and project annotations for an explicit draft review.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "42a91e60698f5150522eb3a34c0fa06da6d0a27bc87a9e5e894c8898c91a9110"
+    },
+    {
+      "path": "voice_studio/graph/editor_ledger.py",
+      "group": "graph",
+      "summary": "Append-only decisions in the history database. Only trusted paths can decide.",
+      "summaryRu": "Append-only decisions in the history database. Only trusted paths can decide.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "eac4027866d6fb4253eba5781818d1dad3058c3fb65790e1d06f622a39686f8a"
+    },
+    {
+      "path": "voice_studio/graph/editor_local.py",
+      "group": "graph",
+      "summary": "Interactive workstation entry point for one local editorial decision.",
+      "summaryRu": "Interactive workstation entry point for one local editorial decision.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "1e8e5a13bee3d6dc580e30fe576c39ca6c6ba230b0800a4dd8e5bec147f5acdd"
+    },
+    {
+      "path": "voice_studio/graph/editor_match.py",
+      "group": "graph",
+      "summary": "Check explicitly typed constraints. Creative and factual judgments stay outside this check.",
+      "summaryRu": "Check explicitly typed constraints. Creative and factual judgments stay outside this check.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "b8b653136470b9ea6af620d9c1af01b643e89bfe6fef586488ad16a79ac0d994"
+    },
+    {
+      "path": "voice_studio/graph/editor_pages.py",
+      "group": "graph",
+      "summary": "Bound complete editor replies in compact UTF-8 JSON bytes without splitting a row.",
+      "summaryRu": "Bound complete editor replies in compact UTF-8 JSON bytes without splitting a row.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "556e38a4dd890eaec4b0b4a9d7a98025ce13e7215c3cfbc55955a02de5a32d7d"
+    },
+    {
+      "path": "voice_studio/graph/editor_projection_cache.py",
+      "group": "graph",
+      "summary": "Keep a bounded set of versioned editorial projections per live Studio graph store.",
+      "summaryRu": "Keep a bounded set of versioned editorial projections per live Studio graph store.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "3be575cc192436f9c0e8463ace4bf25eb02c9f1a13584a296b5146cfc57f5a0d"
+    },
+    {
+      "path": "voice_studio/graph/editor_validation.py",
+      "group": "graph",
+      "summary": "Bind a technical edit check to the current editorial and plan revisions.",
+      "summaryRu": "Bind a technical edit check to the current editorial and plan revisions.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "1df93d7fd4014a1379e0186c19dedeec6c2af03f4a632d97ed8b2995ae33cbe9"
     },
     {
       "path": "voice_studio/graph/frame_change_graph.py",
@@ -871,7 +991,7 @@
       "summary": "Index local media on its playback clock using bounded transcription windows.",
       "summaryRu": "Index local media on its playback clock using bounded transcription windows.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "d6f5ee10d9ab9b705fa79f0d893d3e396ade3c8750aa4dcaa01df07353ab2068"
+      "sha256": "cbead0f85918bae84c502dd8eaee2ad2b17136f1ee7443ca093c3339eddfe33e"
     },
     {
       "path": "voice_studio/graph/media_graph_interfaces.py",
@@ -951,7 +1071,7 @@
       "summary": "Immutable local media snapshots with indexed time ranges, text and relations.",
       "summaryRu": "Immutable local media snapshots with indexed time ranges, text and relations.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "df8ea8a8ffb337398b7281873b94639ec689e6278574f0ee93cf5f99d418350f"
+      "sha256": "57aa998befcc38629cb03b64804fe7ad3bbdb7220b3d0d7046c4206546065679"
     },
     {
       "path": "voice_studio/graph/media_object_profiles.py",
@@ -967,7 +1087,7 @@
       "summary": "Cache the optional final identity review independently from scene detection.",
       "summaryRu": "Cache the optional final identity review independently from scene detection.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "5bd565ed7d7f1f7bbf9df71ef4b2d1f29d86a0b14e62e47d56c692c27b3b8f11"
+      "sha256": "6699582122d136c3f3e9cecc1037c77b3375eea67c1ad46fdc69a3ed7d3ec9c1"
     },
     {
       "path": "voice_studio/graph/media_recheck.py",
@@ -999,7 +1119,7 @@
       "summary": "Dependency-keyed checkpoints for the common short-media pipeline.",
       "summaryRu": "Dependency-keyed checkpoints for the common short-media pipeline.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "55615f83c0f580f7b29407178bb7cdbf3d791d3ab67cb5b00c341c486e61bf43"
+      "sha256": "a3ca159e7522ea5a4b3b1f1fd3b6dee121eaf5994ef9889969b60f00ac62c133"
     },
     {
       "path": "voice_studio/graph/media_stage_selection.py",
@@ -1042,6 +1162,14 @@
       "sha256": "f1e5bc9bd9ae739e20cf2a4be23f2527256e8117b565963be99f3f44a52655a9"
     },
     {
+      "path": "voice_studio/graph/production_map.py",
+      "group": "graph",
+      "summary": "Map a user's production to source evidence without treating a hypothesis as a fact.",
+      "summaryRu": "Map a user's production to source evidence without treating a hypothesis as a fact.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "a83a52141c89e9fc7b1041b5c3c6d20502059fc6df4067c412f4b2c469d417ac"
+    },
+    {
       "path": "voice_studio/graph/scene_hierarchy.py",
       "group": "graph",
       "summary": "Build a frame-local containment tree while preserving the identity and timing graphs.",
@@ -1058,6 +1186,38 @@
       "sha256": "87b616ceedd819bfaf12a1490d3cd0ccf740eba35d899ae476998f38c5141672"
     },
     {
+      "path": "voice_studio/graph/trace_batch.py",
+      "group": "graph",
+      "summary": "Read related paths under one history snapshot. No data survives across calls.",
+      "summaryRu": "Read related paths under one history snapshot. No data survives across calls.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "4c0e5f466acfb1e714fb5b8c5959d427a1cc9027c8e0dbdb5be626176bdc74e9"
+    },
+    {
+      "path": "voice_studio/graph/trace_coverage.py",
+      "group": "graph",
+      "summary": "Use the same measured layer for traversal and safe incremental reuse.",
+      "summaryRu": "Use the same measured layer for traversal and safe incremental reuse.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "d2dcfb7e4e5427d2ca9c966d244a71805dd75cffd4c0a3c30125c23a2d677900"
+    },
+    {
+      "path": "voice_studio/graph/trace_links.py",
+      "group": "graph",
+      "summary": "Versioned directed evidence links in the same transaction domain as editorial decisions.",
+      "summaryRu": "Versioned directed evidence links in the same transaction domain as editorial decisions.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "be66d75863ed6cef050ad0a5c4c45814f252659f92e6a4afc57d52f23a8d1b1b"
+    },
+    {
+      "path": "voice_studio/graph/trace_rebuild.py",
+      "group": "graph",
+      "summary": "Select reusable proof rows from verified immutable graph publications.",
+      "summaryRu": "Select reusable proof rows from verified immutable graph publications.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "bd0ae36189646fd96a56a9b8e006bb3dbcc2d5542f796d58c7ef624aef7892de"
+    },
+    {
       "path": "voice_studio/graph/ui_activity_graph.py",
       "group": "graph",
       "summary": "Publish raw sampled UI anchors without turning their changes into speech identity.",
@@ -1066,12 +1226,36 @@
       "sha256": "beed44805b460c5486bbc869ab9627451dcf495f0635733aea5b927dda626769"
     },
     {
+      "path": "voice_studio/graph/ui_regions.py",
+      "group": "graph",
+      "summary": "Local OCR changes warrant inspection, even when most of the screen is unchanged.",
+      "summaryRu": "Local OCR changes warrant inspection, even when most of the screen is unchanged.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "7d7f99d145e56c3d4e600df223eaceb02802fa41738fb2356031eecab033b90f"
+    },
+    {
       "path": "voice_studio/graph/vehicle_reappearance.py",
       "group": "graph",
       "summary": "Conservative cross-shot links for vehicles with measured body color.",
       "summaryRu": "Conservative cross-shot links for vehicles with measured body color.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "2b883351d55e2ac569243a3483fcbaeec0f57aa5cbffbb56c673f2f5f6061d62"
+    },
+    {
+      "path": "voice_studio/graph/video_history.py",
+      "group": "graph",
+      "summary": "Local project history for video snapshots. No transcript capture or automatic interpretation.",
+      "summaryRu": "Local project history for video snapshots. No transcript capture or automatic interpretation.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "2a48cfc0a6310b923c5bdf478c38467fbf8e95acbc308ef7a9b8ffaf2b076c90"
+    },
+    {
+      "path": "voice_studio/graph/video_history_events.py",
+      "group": "graph",
+      "summary": "Explicit, bounded annotations supplied by callers of the local video tools.",
+      "summaryRu": "Explicit, bounded annotations supplied by callers of the local video tools.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "6147fbbe1e1660a0ca4a1f1603ed9c55b6db7e9f9e369ff66a2ef9b796a820f8"
     },
     {
       "path": "voice_studio/graph_resident.py",
@@ -1218,6 +1402,22 @@
       "sha256": "18877427445d7d42d77b8d569f92848476bd17475bb4b97e32caf8accad848d1"
     },
     {
+      "path": "voice_studio/mcp/agent_confirmation.py",
+      "group": "mcp",
+      "summary": "Confirm individual proposal responses and history reviews through interactive MCP forms.",
+      "summaryRu": "Confirm individual proposal responses and history reviews through interactive MCP forms.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "1db71823bc4e16dc462a19588b5598b602d6d8b7758cfccce2915d9890ec9557"
+    },
+    {
+      "path": "voice_studio/mcp/agent_video_tools.py",
+      "group": "mcp",
+      "summary": "Agent workflows over a single, explicitly pinned analysis.",
+      "summaryRu": "Agent workflows over a single, explicitly pinned analysis.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "668a5842def4a0f99630e311533e9af6cfa0642a28916a2f888cf5b15be66924"
+    },
+    {
       "path": "voice_studio/mcp/background_mcp.py",
       "group": "mcp",
       "summary": "Expose shot-local background preparation and refinement evidence to agents.",
@@ -1242,6 +1442,14 @@
       "sha256": "c1689f27f83863c5f70ee27e60fb2f352ffa605532da8c0553e223bea7151082"
     },
     {
+      "path": "voice_studio/mcp/editor_tools.py",
+      "group": "mcp",
+      "summary": "Explicitly versioned draft tools. Editing authority never crosses this boundary.",
+      "summaryRu": "Explicitly versioned draft tools. Editing authority never crosses this boundary.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "f9988041c5c84029963fd8993884e2c7294ed17c9b9c06c060c3eca2fdc5eabf"
+    },
+    {
       "path": "voice_studio/mcp/event_tools.py",
       "group": "mcp",
       "summary": "Expose structured, read-only temporal queries over a pinned Studio graph.",
@@ -1263,7 +1471,7 @@
       "summary": "Register the Video as Code workflow on the existing local MCP server.",
       "summaryRu": "Register the Video as Code workflow on the existing local MCP server.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "4fd559f6f41f4835bc53d32ec2f8c5c29aafb06015d6de99515cd411b7e48c05"
+      "sha256": "7fc441f6bee1c63bd1009d21140c54124445cb20b740f6249f58ea02a7c6a633"
     },
     {
       "path": "voice_studio/mcp/model_tools.py",
@@ -1298,6 +1506,14 @@
       "sha256": "84b9df48b62563b69a188d63622fb54fdee45d9ce97d467aa2f23f0c6ff8a633"
     },
     {
+      "path": "voice_studio/mcp/trace_tools.py",
+      "group": "mcp",
+      "summary": "Expose source-pinned evidence and directed editorial links to Studio clients.",
+      "summaryRu": "Expose source-pinned evidence and directed editorial links to Studio clients.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "0001c8477eba1413141b7dc0dc53ce5ed2a94dd7672d75ea89f574c0c0762a45"
+    },
+    {
       "path": "voice_studio/mcp/ui_bridge_mcp.py",
       "group": "mcp",
       "summary": "MCP access to shared semantic tools in a selected live Studio page.",
@@ -1327,7 +1543,7 @@
       "summary": "Discover registered MCP tools by media domain and task.",
       "summaryRu": "Discover registered MCP tools by media domain and task.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "352532dbe59b4f8976f429607c8db97ced5c782e551ba4898cf26638c899021b"
+      "sha256": "ec32253fcbf082c7c63019a2de0a2f8377429f49e776a06f1986c048d8d4823e"
     },
     {
       "path": "voice_studio/mcp/voice_mcp.py",
@@ -1391,7 +1607,7 @@
       "summary": "Connect immutable mod selections to existing native model entrypoints.",
       "summaryRu": "Connect immutable mod selections to existing native model entrypoints.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1e766373bbe8b8983573c894f891db65322846c797c217463cb11d1dea3299cd"
+      "sha256": "359736b20af914e261b7ea2f0201c875dd65119f4d9cad360cdfa4b782c2f144"
     },
     {
       "path": "voice_studio/mod_stage_results.py",
@@ -1407,7 +1623,7 @@
       "summary": "Per-Studio resource budgets and bounded residency for native model workers.",
       "summaryRu": "Per-Studio resource budgets and bounded residency for native model workers.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "4b2c5a31650aa8771530c5619b1f0bfc08c2a38983ebc5da43949aa54fa8ccb6"
+      "sha256": "20c14d2225f708bdd20779020b1b904678deba91b81252ed98814dbee4310a38"
     },
     {
       "path": "voice_studio/mods/benchmark.py",
@@ -1447,7 +1663,7 @@
       "summary": "Bounded subprocess execution of an already captured, explicitly trusted package.",
       "summaryRu": "Bounded subprocess execution of an already captured, explicitly trusted package.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "7b78f79189815be2558592ffbfd51c27ec272066f37c5f9a4a424ab8608cf6c1"
+      "sha256": "a30917954203b9950c73f2b6334a78db67ba5d578907da06711cda6472ab071f"
     },
     {
       "path": "voice_studio/mods/import_progress.py",
@@ -1568,6 +1784,14 @@
       "summaryRu": "Disposable trusted-code JSON worker. This process is not an operating-system sandbox.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "3319cdbd0c6cc010d5a93daa79fed7cd4e665f205522056d2615170a53852c88"
+    },
+    {
+      "path": "voice_studio/overlap_schedule.py",
+      "group": "voice_studio",
+      "summary": "Coordinate optional video work with speech and the remaining face windows of one upload.",
+      "summaryRu": "Coordinate optional video work with speech and the remaining face windows of one upload.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "e2852a74e3dc762c39ca1ba4472da64536fab459e32097a3784646faee197bfd"
     },
     {
       "path": "voice_studio/prosody/anchor_matrix.py",
@@ -1719,7 +1943,7 @@
       "summary": "Coordinate CPU-heavy stages and monitor changes within a single local upload.",
       "summaryRu": "Coordinate CPU-heavy stages and monitor changes within a single local upload.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "a6fcaf9e1b06dcc5874924f61b2eb4927105c97f9e69ede31444fb5b4fe29a1d"
+      "sha256": "a5e6478ac059ce6ddd58b9544aa4ea057c7f1d12e28a1465a4a09ced821d73b2"
     },
     {
       "path": "voice_studio/service_pool.py",
@@ -1743,7 +1967,7 @@
       "summary": "Retry structurally unreliable clip transcripts on their original PCM clock.",
       "summaryRu": "Retry structurally unreliable clip transcripts on their original PCM clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "36d79d98f9a6e6d80706168c8a8d38cd65a9ecbcc9e77421c46e1cea4a3e9c08"
+      "sha256": "72139fecdda4bb17450c233c72464d544eb99a8fc9254c3f2846d1b79b478521"
     },
     {
       "path": "voice_studio/speech/dialogue_audit.py",
@@ -1839,7 +2063,7 @@
       "summary": "Extract local media audio and return segment timestamps and SRT subtitles.",
       "summaryRu": "Extract local media audio and return segment timestamps and SRT subtitles.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "20e3e903810727908c2bf989b36a52ec872e5fe23064a910d4ba82b515c98ae3"
+      "sha256": "bbfe6cf121b773d5ef901ef647c36fdae412353418b9c79813b766be830011b4"
     },
     {
       "path": "voice_studio/speech/native_turn_bounds.py",
@@ -1871,7 +2095,7 @@
       "summary": "Transcribe a local recording with multilingual Whisper.",
       "summaryRu": "Transcribe a local recording with multilingual Whisper.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b6ecee1cc7942a1b9c309020836ee24ff2f3ba0759ac39bf759407d5a369963f"
+      "sha256": "e144a9b5a201934ff2793448bc07f68bfed3d3c673d159561feaf2c226c88f6d"
     },
     {
       "path": "voice_studio/speech/short_reply_review.py",
@@ -1895,7 +2119,7 @@
       "summary": "Run local speaker segmentation and label timed Whisper words.",
       "summaryRu": "Run local speaker segmentation and label timed Whisper words.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1a96fb37d269da1dde73b638f7a85b1316abd1c29f671cbfd4ce25326491744d"
+      "sha256": "b5cc4f7f439e5cce864e9dc4156073968f67ad015bfd76155f774574b1deb56a"
     },
     {
       "path": "voice_studio/speech/speaker_identity.py",
@@ -1911,7 +2135,7 @@
       "summary": "Sample visible faces from local video using YuNet in the vision runtime.",
       "summaryRu": "Sample visible faces from local video using YuNet in the vision runtime.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "58c255fff6839d373f4e6e2c585342001905ff195da9ff9e234be905f95ce4e4"
+      "sha256": "fef1d54829441b365a4713c5a4827a3f47bd6164bf17e831b97e5ec7faf9772f"
     },
     {
       "path": "voice_studio/speech/speaker_pipeline.py",
@@ -2032,6 +2256,22 @@
       "summaryRu": "Strict opt-in for the private single-processor GGML weight loader.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "e49fd123d6bf91e267e39f816d319750051c31c433460e155fe5aab6ed1e5448"
+    },
+    {
+      "path": "voice_studio/stream_resources.py",
+      "group": "voice_studio",
+      "summary": "Local streaming budget and aggregate RSS telemetry, isolated to the Studio tree.",
+      "summaryRu": "Local streaming budget and aggregate RSS telemetry, isolated to the Studio tree.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "832d80cb71f2fb7a07747211e6950e4e5bd9902a42bb6d6e03714db58fcbec2a"
+    },
+    {
+      "path": "voice_studio/stream_tuning.py",
+      "group": "voice_studio",
+      "summary": "Compare real uploads under the same profile, never rerun a user's work for tuning.",
+      "summaryRu": "Compare real uploads under the same profile, never rerun a user's work for tuning.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "7dda59c265681420ac6d4fff26d55aac67731836d0d7328142323ff4b6b3c45a"
     },
     {
       "path": "voice_studio/synthesis/accent_profiles.py",
@@ -2511,7 +2751,7 @@
       "summary": "Spool decoded frames and measure activity cuts on their original clock.",
       "summaryRu": "Spool decoded frames and measure activity cuts on their original clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "9373435116a013c82876a7ffbc80fff4ff64de33b3421eafab77857122e1aae3"
+      "sha256": "4fdad6c87eafd70b7e297f88a674aea80645983ed30347a7094a11ee9a7f1f54"
     },
     {
       "path": "voice_studio/vision/activity_proxies.py",
@@ -2535,7 +2775,7 @@
       "summary": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryRu": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "e35b957c552d4980fbf144545b1241292e7fed987e82efce8b302396ad60ea6a"
+      "sha256": "6729e7a459ac55b79d705b9d0fd6f05abc2f3a562d73419cb7e55d2a8e6933a3"
     },
     {
       "path": "voice_studio/vision/activity_worker_session.py",
@@ -2583,7 +2823,7 @@
       "summary": "Estimate shot-local apparent camera motion from sparse background matches.",
       "summaryRu": "Estimate shot-local apparent camera motion from sparse background matches.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "50c7dd07a6456876e38fb61e1158ad06f00df83b1d8c96fe67f377a9427f3dc9"
+      "sha256": "c72226761eba25d3cc61b23389c0d088c46610ec9b66f4182406ef4dbd9db4ce"
     },
     {
       "path": "voice_studio/vision/character_face_reidentification.py",
@@ -2666,6 +2906,22 @@
       "sha256": "54203d9a06a4e2bdf4a4540253d44141b7d0aa16e1221bfa6bc519ad1f609d0f"
     },
     {
+      "path": "voice_studio/vision/decoder_session.py",
+      "group": "vision",
+      "summary": "Keep at most one idle decoder between windows of one upload's private worker.",
+      "summaryRu": "Keep at most one idle decoder between windows of one upload's private worker.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "a63036add4f307cd10e84343b46f16e4694ff9a9d5929b40e171db2bdc607cc6"
+    },
+    {
+      "path": "voice_studio/vision/decoder_trial.py",
+      "group": "vision",
+      "summary": "Qualify Metal against the CPU on actual requests before adopting a decoder.",
+      "summaryRu": "Qualify Metal against the CPU on actual requests before adopting a decoder.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "3c33ab84bcdef4bac6dd702bed819bebfa940f578d2ba0b2321d0d151e01707d"
+    },
+    {
       "path": "voice_studio/vision/depth_anything.py",
       "group": "vision",
       "summary": "Optional local relative-depth inference with pinned Depth Anything V2 Small weights.",
@@ -2687,7 +2943,7 @@
       "summary": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryRu": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "2c8d4230c99a609dbd2b2a0c40c3e668b9f16d6dc54d76be0e005842bb262863"
+      "sha256": "ea6be8455d8b9dcac539192899832cd8569b81e961b4b7f255531e9754c7ba4f"
     },
     {
       "path": "voice_studio/vision/face_appearance.py",
@@ -2767,7 +3023,7 @@
       "summary": "Bound the lifetime of independent vision computations to one ordered stream.",
       "summaryRu": "Bound the lifetime of independent vision computations to one ordered stream.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "d6d18b1736b7a8a4452417e1f4caa13a40a64c7f94e6dc191866d21851d80195"
+      "sha256": "74f03e5c59b3e0db0c7b5a5bf41ae8da1da4b3abd4b102f215f1dd24b393980a"
     },
     {
       "path": "voice_studio/vision/frame_change_events.py",
@@ -2895,7 +3151,7 @@
       "summary": "Reuse original BGR samples inside one scene worker without mixing video requests.",
       "summaryRu": "Reuse original BGR samples inside one scene worker without mixing video requests.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "fa12caa1319d0f149170edfba891dc95dc6010efd53e34d77c7a05ecf194f66a"
+      "sha256": "8eb89b6baf409ccd26e3624c0c477c72291abb2acfac4ab776852c89441fc8d1"
     },
     {
       "path": "voice_studio/vision/frame_rhythm.py",
@@ -2999,7 +3255,7 @@
       "summary": "Measure optional scene geometry on bounded samples of the native video clock.",
       "summaryRu": "Measure optional scene geometry on bounded samples of the native video clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "cf8ba9ea7f682da9ea82845b35bd50f7f820a67109f6ef3cb89a3609fcf5dc6f"
+      "sha256": "2e92bbc9b78f669882e326b5f5bf7641b9e7b113cde726bf2ff8a97b4d527ebe"
     },
     {
       "path": "voice_studio/vision/graphic_ui_details.py",
@@ -3071,7 +3327,7 @@
       "summary": "Plan bounded native-frame measurements of stabilized local video changes.",
       "summaryRu": "Plan bounded native-frame measurements of stabilized local video changes.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "f1573c969a0c313b4b14ba25249cdb11fd343f08b16c07937bc3e7a084265f8f"
+      "sha256": "88c9a3796f326702325735097daea7ffeefbb8287dbae3b649ffaaa760534617"
     },
     {
       "path": "voice_studio/vision/motion_regions.py",
@@ -3271,7 +3527,7 @@
       "summary": "Bounded optional local-part measurements on original video object crops.",
       "summaryRu": "Bounded optional local-part measurements on original video object crops.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "c95ca20eab74cb9f553f84376a463cb8cd571d7f89769573d38be762621b545f"
+      "sha256": "9866e3a8e92d3791dcc4c177e5cf968388517abe86156152b38638e1611cb0d8"
     },
     {
       "path": "voice_studio/vision/object_track_continuation.py",
@@ -3319,7 +3575,7 @@
       "summary": "Share at most two native Vision processes during one scene analysis.",
       "summaryRu": "Share at most two native Vision processes during one scene analysis.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "0be5757b39aa8ce2759b44b91ca72e6e50e2474dc04716ac68976894c4bf3194"
+      "sha256": "b7140989c8b818959236a74f0c8abdb26b52399b04f342d5528e6c77b8c0715b"
     },
     {
       "path": "voice_studio/vision/ocr_texture_retry.py",
@@ -3335,7 +3591,7 @@
       "summary": "Sample visible people and retry YuNet on source-resolution head crops.",
       "summaryRu": "Sample visible people and retry YuNet on source-resolution head crops.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "bf708463908a6939c97d058f490c72623e68de20dad04fa069e7d78715cce16e"
+      "sha256": "fc6650bf9fe84c7609123d769554069d46f3cf7696da4d366d29d0de0d0e3da2"
     },
     {
       "path": "voice_studio/vision/person_layers.py",
@@ -3378,6 +3634,14 @@
       "sha256": "d0638c1259990858135e682c55c95c834b754f1c234a8bc514db0af8357c63ae"
     },
     {
+      "path": "voice_studio/vision/proxy_ahead.py",
+      "group": "vision",
+      "summary": "Overlap one private FFmpeg encode with the previous face scan, never drop a window.",
+      "summaryRu": "Overlap one private FFmpeg encode with the previous face scan, never drop a window.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "11eccb37795dc8995de785658a57c659dedbf11035a16ca9d3daf10531dc72ba"
+    },
+    {
       "path": "voice_studio/vision/recognition_input_policy.py",
       "group": "vision",
       "summary": "Bound optional photometric corrections to temporary recognition inputs.",
@@ -3391,7 +3655,7 @@
       "summary": "Retry empty OCR crops with photometric corrections and optional enlargement.",
       "summaryRu": "Retry empty OCR crops with photometric corrections and optional enlargement.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "cbbd3a6ac960ef791aea2ff88a5a3a9241726b3d6c958b45cd45a12efabf7bc3"
+      "sha256": "594bd0e4b4a9703b5085e0c36aec57997ad8a508c284a4046cd324365503b52e"
     },
     {
       "path": "voice_studio/vision/recognition_photometry.py",
@@ -3400,6 +3664,14 @@
       "summaryRu": "Measure and condition pixels for recognition while leaving source images intact.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "bccca5ed3881b6656030e8bf17fcd716d9889fee992871e0a313647e1253095e"
+    },
+    {
+      "path": "voice_studio/vision/resident_video.py",
+      "group": "vision",
+      "summary": "A bounded sequential FFmpeg cursor for source-resolution model inputs.",
+      "summaryRu": "A bounded sequential FFmpeg cursor for source-resolution model inputs.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "d0972f344d0c92ad040ca9ccbae53f2e5f1cf603479c1ae4f825834e68da9d05"
     },
     {
       "path": "voice_studio/vision/road_boundary_tracking.py",
@@ -3434,12 +3706,44 @@
       "sha256": "ddc34412c5e46c6d3af0fa4b230cb18eb895d29d19a5acdad7669b123721ad1e"
     },
     {
+      "path": "voice_studio/vision/scene/concurrent_passes.py",
+      "group": "scene",
+      "summary": "Overlap native screen decoding and depth with independent, ordered scene work.",
+      "summaryRu": "Overlap native screen decoding and depth with independent, ordered scene work.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "733e7c36a386a7f456b7f213575b32314d226c11e0df2b19681eb499df18eeb5"
+    },
+    {
       "path": "voice_studio/vision/scene/decoding.py",
       "group": "scene",
       "summary": "Select native video frames for geometry and scene analysis without importing either worker.",
       "summaryRu": "Select native video frames for geometry and scene analysis without importing either worker.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "0e67ddd3144eead6e0b73d3a61ff24bb40201ed7d3c6a62358d0b756df360b62"
+    },
+    {
+      "path": "voice_studio/vision/scene/early_decode.py",
+      "group": "scene",
+      "summary": "Stage only mask-independent scene pixels until the final windows are available.",
+      "summaryRu": "Stage only mask-independent scene pixels until the final windows are available.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "eab04285cfa17bfaeea3a37e9ecf8b3cdef79d62fd3f1b3ef685b06dafa56a35"
+    },
+    {
+      "path": "voice_studio/vision/scene/early_ui.py",
+      "group": "scene",
+      "summary": "Compute only pixel-dependent UI proposals while face windows are pending.",
+      "summaryRu": "Compute only pixel-dependent UI proposals while face windows are pending.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "5b331555854701804e7a177dc3e75dd1158d56d3cf92906048a976f5daa21b08"
+    },
+    {
+      "path": "voice_studio/vision/scene/frame_pages.py",
+      "group": "scene",
+      "summary": "Share immutable image planes across a job's early and final scene workers.",
+      "summaryRu": "Share immutable image planes across a job's early and final scene workers.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "c90091dd16db5d1c2137354d968a9fbd1d1e57bcd80b197d743618a182dea8ef"
     },
     {
       "path": "voice_studio/vision/scene/mosaics.py",
@@ -3455,7 +3759,15 @@
       "summary": "Own NanoDet, per-shot checks and optional object passes for one scene worker.",
       "summaryRu": "Own NanoDet, per-shot checks and optional object passes for one scene worker.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "912c6905c0233c3e0cebca181ec182dc18eb09e34d7e59d30bfc307a6c9bd68c"
+      "sha256": "4abc81d092d2667232e08b4bd750af25431d91057e6bc1fd50ada15fc5bd2c7a"
+    },
+    {
+      "path": "voice_studio/vision/scene/panel_workers.py",
+      "group": "scene",
+      "summary": "Parallelize pixel reads within one layout pass. Keep decisions on the owner thread.",
+      "summaryRu": "Parallelize pixel reads within one layout pass. Keep decisions on the owner thread.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "c9c5e6e8c36e9a287a4fc17e61e333c4bb5c4cc78ade3e9859d0a2c11e4d8398"
     },
     {
       "path": "voice_studio/vision/scene/peaks.py",
@@ -3474,12 +3786,28 @@
       "sha256": "3aa95c3d29b31b51cfc8755740732689dde53efa6834eff1fc18b5d9affacd99"
     },
     {
+      "path": "voice_studio/vision/scene/region_prefetch.py",
+      "group": "scene",
+      "summary": "Hide independent scalar NanoDet crop forwards behind UI layout work.",
+      "summaryRu": "Hide independent scalar NanoDet crop forwards behind UI layout work.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "457aca30ef33a6bc1bdeeca00143616651d3726d410ecec3cbd069a79323fb5e"
+    },
+    {
+      "path": "voice_studio/vision/scene/review_decode.py",
+      "group": "scene",
+      "summary": "Decode already-selected evidence at original timestamps with bounded read-ahead.",
+      "summaryRu": "Decode already-selected evidence at original timestamps with bounded read-ahead.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "75823d12e9f91902cf963e7ec6b88f1256980dede2b6fecdf3b59de60a153c3a"
+    },
+    {
       "path": "voice_studio/vision/scene/screens.py",
       "group": "scene",
       "summary": "Collect dense scroll and native screen evidence, then merge it with primary OCR.",
       "summaryRu": "Collect dense scroll and native screen evidence, then merge it with primary OCR.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "59fe24528c1e4507396f6ddba5573d2e7bcc94eb270851db0fb691fcba016aea"
+      "sha256": "e5ab1a80f7ed70eee0f8b3abf38b929610debbc688fa0c7697318e1cbb81df6b"
     },
     {
       "path": "voice_studio/vision/scene/selection.py",
@@ -3488,6 +3816,22 @@
       "summaryRu": "Select native frame ordinals and keep the source decode clock consistent.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "804e040bdab1c765c4ac1731608476ddec6e5f67108371d1e3f6f092681b0d41"
+    },
+    {
+      "path": "voice_studio/vision/scene/streaming.py",
+      "group": "scene",
+      "summary": "Overlap discardable image computations with the existing face-window producer.",
+      "summaryRu": "Overlap discardable image computations with the existing face-window producer.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "2856e7cb368a332fe8dffa365ebe23b6a51799768e5c26ac625f7600572e8447"
+    },
+    {
+      "path": "voice_studio/vision/scene/window_inference.py",
+      "group": "scene",
+      "summary": "Prepare only the independent NanoDet forwards of ready face windows.",
+      "summaryRu": "Prepare only the independent NanoDet forwards of ready face windows.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "8e593850063c89b5ddb3beec7e689b00d8b4b3b46805d094ae799a1e63523c2b"
     },
     {
       "path": "voice_studio/vision/scene/witnesses.py",
@@ -3503,7 +3847,7 @@
       "summary": "Bound preprocessing, frame reuse and OCR budgets to one worker request.",
       "summaryRu": "Bound preprocessing, frame reuse and OCR budgets to one worker request.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "19c985bc8492f30b7be2df0221f43733f1da0a46ecd0939836a2a6171c28da4d"
+      "sha256": "7856bc3097f1198d96f200654e520f7b635cc345eeb69bd1949600ee554113a2"
     },
     {
       "path": "voice_studio/vision/scene_graphic_ui.py",
@@ -3511,7 +3855,7 @@
       "summary": "Run bounded native UI detail analysis on promising video samples.",
       "summaryRu": "Run bounded native UI detail analysis on promising video samples.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b86ec93d9a085a837c15b01a42346518fa1a210c2ea4e1cfd130170915c4e58c"
+      "sha256": "6a6b0e9ed08c7a506d83770070fcf020fdac6984af460d0d564e6219f671598a"
     },
     {
       "path": "voice_studio/vision/scene_object_motion.py",
@@ -3527,7 +3871,7 @@
       "summary": "Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime.",
       "summaryRu": "Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "ddbed707b30e3fa5417d5602559d8ea7747795562da216d952cb306663dc236c"
+      "sha256": "c7265537b75ba5fecf55fa54f0220c9abaf3d1a4e29b16bb45abdaa151480431"
     },
     {
       "path": "voice_studio/vision/scene_ocr.py",
@@ -3535,7 +3879,7 @@
       "summary": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryRu": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "8695e8f6aead106f2d89a6ff9b6dc17d85d936d00c238943cf384db438e5dc16"
+      "sha256": "e2352c0021417641638a26e2b887f6ab8e463d6a6f42b87da0160857a97e537f"
     },
     {
       "path": "voice_studio/vision/scene_ocr_reuse.py",
@@ -3551,7 +3895,7 @@
       "summary": "Start scene inference from prepared face geometry, validating every input before use.",
       "summaryRu": "Start scene inference from prepared face geometry, validating every input before use.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "83abdf7a1dae0e663b5d01ff4f28e16964cd30d1a72230961334e323b5379293"
+      "sha256": "e3edd5764956275b3f3ef9fdbcb2ad3d302cbaa3937236217474c55211f64eb7"
     },
     {
       "path": "voice_studio/vision/scene_prefetch.py",
@@ -3559,7 +3903,7 @@
       "summary": "Reuse decoded scene pixels for the graphics pass, without caching OCR decisions.",
       "summaryRu": "Reuse decoded scene pixels for the graphics pass, without caching OCR decisions.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "9761c46bc579837dc5a60976aedda24f40fe9d0b43b6b930868503f5e26c915b"
+      "sha256": "6b0df737ccac65ee284e5f8246db9cdd92ddf8023d80b405b8b34bae4479a7eb"
     },
     {
       "path": "voice_studio/vision/scene_sampling.py",
@@ -3575,7 +3919,7 @@
       "summary": "Attach optional video UI evidence to exact source-frame observations.",
       "summaryRu": "Attach optional video UI evidence to exact source-frame observations.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "421a193c60690f0a10f0a72c9a440e2703a049ecf47878f16a69ca815a4e96ea"
+      "sha256": "94ba73c40053f808b4ae86e4f5ebcbe954c7fe96b70dda99c58a82c01c82b60d"
     },
     {
       "path": "voice_studio/vision/scene_text_tracking.py",
@@ -3599,7 +3943,7 @@
       "summary": "Select screen crops and run local OCR without increasing ordinary scene sampling.",
       "summaryRu": "Select screen crops and run local OCR without increasing ordinary scene sampling.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "fa36fd97db5cc3003f5b6c7d84d3ac978dbb6c2ddb04054c09828be23668de2e"
+      "sha256": "4161c439f39cc84b1a5e5c0cd3a7bcc82e497ec8fe76f71b9a93462a0d778af0"
     },
     {
       "path": "voice_studio/vision/screen_control_grid.py",
@@ -3647,7 +3991,7 @@
       "summary": "Recover visible layout evidence from an already decoded frame and its OCR boxes.",
       "summaryRu": "Recover visible layout evidence from an already decoded frame and its OCR boxes.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "6de1a9fd629659bb5ac64dfe74dabd1cfa76a17d50150ca5511503da7c7a92c4"
+      "sha256": "be0149841c89a77fba8d8b71d93c37494fc865bdd2f4b6f59bcfde41f73668a3"
     },
     {
       "path": "voice_studio/vision/screen_mark_profiles.py",
@@ -3687,7 +4031,7 @@
       "summary": "Add bounded, projectively verified display readings to the ordinary scene OCR.",
       "summaryRu": "Add bounded, projectively verified display readings to the ordinary scene OCR.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "f3946aac2c1b3d013647e7969bab5e5da40dad5eaef8f06e2941143d5e304163"
+      "sha256": "2d4bfed813e1ad225344dc2c5fc17549b029a682ef682d05ce617cd6c33c5a8e"
     },
     {
       "path": "voice_studio/vision/screen_regions.py",
@@ -3711,7 +4055,7 @@
       "summary": "Register vertical screen motion and keep each OCR reading on the source clock.",
       "summaryRu": "Register vertical screen motion and keep each OCR reading on the source clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "10801fcaa3ff545a76497271e411ee6dde6ebcb1c69d43e6d41e0314d32eafcd"
+      "sha256": "964f43f430b595145a215c6b47383cff95f30e082142be63e799d2762be18ad9"
     },
     {
       "path": "voice_studio/vision/screen_session.py",
@@ -3735,7 +4079,7 @@
       "summary": "Read independently changing areas of verified panels on their source clock.",
       "summaryRu": "Read independently changing areas of verified panels on their source clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "fcb145e19619c93dffbe3c4b7fc59035f954093601f4969a797ebf37801e1329"
+      "sha256": "5560bbb9131f25c68063998fc36cc742341e9b1a91c8a39e25936ec438d4a81a"
     },
     {
       "path": "voice_studio/vision/screen_states.py",
@@ -3743,7 +4087,7 @@
       "summary": "Find stable screen changes inside a measured viewport and read each representative once.",
       "summaryRu": "Find stable screen changes inside a measured viewport and read each representative once.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "ea75f3c81223c980a9b833389ef2dca0754b7941fd3aa8e02a1e9e9f35cc2786"
+      "sha256": "13733f01ea2bae27d4dee143af9f500e527992f3fdddd8c1b0ea4f8d90f971f3"
     },
     {
       "path": "voice_studio/vision/screen_ui.py",
@@ -3751,7 +4095,7 @@
       "summary": "Shared visual UI interpretation for screenshots, video frames and mosaics.",
       "summaryRu": "Shared visual UI interpretation for screenshots, video frames and mosaics.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "267a1f1bb7b4b1e250ab480f2979b317fd7a0c138f1d0f403b40816df5e0ace6"
+      "sha256": "feeadaa74a7c5659fbee1d5848824b4eb62b7715afcdf0a39e995abd539d1a94"
     },
     {
       "path": "voice_studio/vision/screenshot_structure.py",
@@ -3760,6 +4104,22 @@
       "summaryRu": "Turn OCR lines into conservative list and title-bar evidence for a still image.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "01fcc72b8b1695517b4237a16b4e6410a14f735f10ceafb8cbbeb6ae7b4d74de"
+    },
+    {
+      "path": "voice_studio/vision/seek_policy.py",
+      "group": "vision",
+      "summary": "Choose continuation or an independent seek for each requested video frame.",
+      "summaryRu": "Choose continuation or an independent seek for each requested video frame.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "4aeacb73a6b03775b1af404c59d5286dc879efd360c0c3ef39f508d9c1bb644b"
+    },
+    {
+      "path": "voice_studio/vision/selective_video.py",
+      "group": "vision",
+      "summary": "Deadline-bound request protocol for the optional AG Container selective decoder.",
+      "summaryRu": "Deadline-bound request protocol for the optional AG Container selective decoder.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "a6d683ddcf9521f8820847f595d86b45f17a706fd01a63e22b91f18e706c485d"
     },
     {
       "path": "voice_studio/vision/shared_frames.py",
@@ -3786,6 +4146,14 @@
       "sha256": "d13c6d0b177424b6f1cabd8da001235262f2c6fac7a2397a0e32ea7ced7ebd95"
     },
     {
+      "path": "voice_studio/vision/source_clock.py",
+      "group": "vision",
+      "summary": "Strict source clock for bounded native video readers, independent of proxy fps.",
+      "summaryRu": "Strict source clock for bounded native video readers, independent of proxy fps.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "54fae0d42486bb76683705ad8667f3414290b9c502f3363e393fdb3cf80f482b"
+    },
+    {
       "path": "voice_studio/vision/spatial_color.py",
       "group": "vision",
       "summary": "Measure small spatial colour grids for routing optional visual checks.",
@@ -3799,7 +4167,7 @@
       "summary": "Confirm a short, isolated speaking-face change from original frames.",
       "summaryRu": "Confirm a short, isolated speaking-face change from original frames.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "4d37e8ad1120fec6e88aa581c25a4cb3cb7aec06591c6c008294c9281601ea74"
+      "sha256": "f893a84fb66b24ecc075effcd2626609dbd87af92c659760f208c7a5437a75d5"
     },
     {
       "path": "voice_studio/vision/static_face_evidence.py",
@@ -3887,7 +4255,7 @@
       "summary": "Track sampled visual anchors without inferring speech, people, or identity.",
       "summaryRu": "Track sampled visual anchors without inferring speech, people, or identity.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1263355c6572cf9ec7885e566b8622ade1c4c6aff279037b392921ba420c118c"
+      "sha256": "6f67e1311e63671f0fa893293c8e782df179d50f00c197a59debd0884e63c394"
     },
     {
       "path": "voice_studio/vision/ui_static_regions.py",
@@ -3951,7 +4319,7 @@
       "summary": "Collect visual proposals without rewriting the audio transcript or speaker labels.",
       "summaryRu": "Collect visual proposals without rewriting the audio transcript or speaker labels.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "ddc232ffd55c9082f53ff184c1e1ba1677ecb69fc01c0374d7bcf56a131ef7e8"
+      "sha256": "489bb6cb2f297c913c2be7efa4b500206dcf74f037027952c740eca884c147cb"
     },
     {
       "path": "voice_studio/vision/video_scene.py",
@@ -3959,7 +4327,7 @@
       "summary": "Plan local scene OCR and object recognition without re-running face detection.",
       "summaryRu": "Plan local scene OCR and object recognition without re-running face detection.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "3f6eb136ef96b0fe0860e8f439e6ab8dc78799a823b75508d14ececfd85c9da0"
+      "sha256": "9d0dd849b6ee106d16bbc22d7606ccb1c9738268b63dadd3db06c5c5db348072"
     },
     {
       "path": "voice_studio/vision/video_sync.py",
@@ -4042,6 +4410,14 @@
       "sha256": "c1e1fcf136539572456dd860b75dfe9473e6349018261a3db3d1440f86114cc0"
     },
     {
+      "path": "voice_studio/workers/asd_window_audio.py",
+      "group": "workers",
+      "summary": "Reuse identical CPU audio embeddings across face tracks in a single scoring window.",
+      "summaryRu": "Reuse identical CPU audio embeddings across face tracks in a single scoring window.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "9d228375a1d4894e6c1eb223b78b5f46a34e5db2e1668106650ff188af1b6ce1"
+    },
+    {
       "path": "voice_studio/workers/capture_isolation_worker.py",
       "group": "workers",
       "summary": "Bound the lifetime of optional ML runtimes independently of the desktop server.",
@@ -4087,7 +4463,7 @@
       "summary": "Score time-aligned local audio and tracked faces with the pinned Light-ASD model.",
       "summaryRu": "Score time-aligned local audio and tracked faces with the pinned Light-ASD model.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "3a802d31a3b59939c08526c1179a3e018f8da52a85f876996a108bfe732647f8"
+      "sha256": "771bb1e2a82cd56c2efc346f6dea9b9481d21d839e2811d878ff8cc69be4a20d"
     },
     {
       "path": "voice_studio/workers/live_face_worker.py",
@@ -4127,7 +4503,7 @@
       "summary": "Run body detection, head and gaze estimation, and clothing masks on decoded crops.",
       "summaryRu": "Run body detection, head and gaze estimation, and clothing masks on decoded crops.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "7895e1f2e47f2708acb2a3271315e979b6d3a1270b4288d789c88ce630fae6e7"
+      "sha256": "4376cc3a211c294e0621a297f017b7476eaa5713a04268d7164dbb994be264f7"
     },
     {
       "path": "voice_studio/workers/resident_tts.py",
@@ -4415,7 +4791,7 @@
       "summary": "Media upload/analysis and saved-transcript UI controller with shared report-layer installation.",
       "summaryRu": "UI-контроллер загрузки/анализа медиа, сохранённых транскриптов и общей установки слоёв отчёта.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "eaba97d4ef64b96c3b14e5e6ce0d6e604f1b9cb92bf2bae92a048338be8ecea5"
+      "sha256": "2edda20183a1f4ccbfe352f305cfae36c8690baed768c649557ffc7cd19fb2b3"
     },
     {
       "path": "web/messages-en.js",
@@ -4423,7 +4799,7 @@
       "summary": "English UI message catalogue keyed by the original Russian strings.",
       "summaryRu": "Английский каталог строк интерфейса по исходным русским ключам.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "5c2848a7298622e387ed41f542f5604c01d712e9b261ef6646a07e55782c0cd6"
+      "sha256": "fc0e9e0dbaffa9b71c25f209b880c9a6bef6c7fd48a23959326349329a1d84d6"
     },
     {
       "path": "web/model-trials.js",
@@ -4599,7 +4975,7 @@
       "summary": "Manages model selection and Studio catalog state.",
       "summaryRu": "Управляет выбором моделей и состоянием каталога студии.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "2db4cd3eb10a47cd4bbe20ec2b5fdeb29a4af572bf4e261fd011c02e09f8b8d4"
+      "sha256": "bf620a97dd459bf43deb78ebf32efb0453697901207b651e5e10251f8dbe585e"
     },
     {
       "path": "web/studio-model-install.js",
@@ -4671,7 +5047,7 @@
       "summary": "Matches synthesis settings to available local voices.",
       "summaryRu": "Согласует настройки синтеза с доступными локальными голосами.",
       "summaryOrigin": "reviewed-wiki-module-responsibility",
-      "sha256": "49467d803a2a27ce9fb3b61d9f14cf24c7e387efdf76c0eb7ca600a68e7fbe16"
+      "sha256": "20f576f4552b4aa9e925aab2f8edbe13c7078906a2f9e4d8bd17f2ac6d7df583"
     },
     {
       "path": "web/take-audition.js",

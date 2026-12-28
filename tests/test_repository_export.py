@@ -96,6 +96,42 @@ class RepositoryExportTests(unittest.TestCase):
         with self.assertRaises(EXPORT.ExportError):
             EXPORT.capture_sources(self.root, profile)
 
+    def test_private_profile_lists_all_missing_inputs_and_never_downgrades(self):
+        """A public checkout needs an explicit profile choice before an export can succeed."""
+        (self.root / 'internal/design.md').unlink()
+        config = self.root / 'packaging/export-profiles.json'
+        settings = json.loads(config.read_text())
+        settings['profiles']['private']['files'].append('internal/audio.md')
+        config.write_text(json.dumps(settings))
+        with self.assertRaises(EXPORT.ExportError) as caught:
+            EXPORT.prepare_export(self.root, self.destination('missing'), 'private')
+        findings = caught.exception.findings
+        self.assertEqual([row['path'] for row in findings], ['internal/design.md', 'internal/audio.md'])
+        self.assertTrue(all('--profile public' in row['hint'] for row in findings))
+        self.assertFalse(self.destination('missing').exists())
+        self.write('internal/design.md', 'Internal architecture.')
+        self.write('internal/audio.md', 'Internal audio.')
+        for profile in ('private', 'public'):
+            dest = self.destination(profile)
+            audit = EXPORT.prepare_export(self.root, dest, profile)
+            with zipfile.ZipFile(dest / 'source.zip') as archive:
+                self.assertEqual(len(archive.namelist()), audit['verifiedEntries'])
+                for path in ('internal/design.md', 'internal/audio.md'):
+                    self.assertEqual(path in archive.namelist(), profile == 'private')
+
+    def test_archive_mismatch_aborts_before_publication(self):
+        """Even a valid ZIP is rejected if the writer changed the reviewed bytes or inventory."""
+        write = EXPORT.write_archive
+        for path in ('app/main.py', 'EXPORT_MANIFEST.json', 'unexpected.py'):
+            def alter(archive, sources):
+                """Substitute a single member after capture to exercise final verification."""
+                write(archive, {**sources, path: b'changed'})
+
+            dest = self.destination('changed')
+            with patch.object(EXPORT, 'write_archive', side_effect=alter), self.assertRaises(EXPORT.ExportError):
+                EXPORT.prepare_export(self.root, dest, 'public')
+            self.assertFalse(dest.exists())
+
     def test_stable_archives_and_manifests(self):
         """Compare repeated export bytes and verify a selected file hash."""
         first = EXPORT.prepare_export(self.root, self.destination('one'), 'public')

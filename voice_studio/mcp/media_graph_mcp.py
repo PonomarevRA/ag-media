@@ -2,6 +2,8 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import dataclass
+from traceback import format_exc
 import json
 import logging
 from pathlib import Path
@@ -317,6 +319,13 @@ def _build_snapshot(store, studio_root, file_path, language, analysis_path, visu
     return event_bus.finish(complete)
 
 
+@dataclass(frozen=True)
+class _FailedJob:
+    """Retain only the client diagnostic, never an exception referencing worker locals."""
+
+    message: str
+
+
 class GraphBuildQueue:
     """Keep long media work off the MCP request thread and bound concurrent analysis."""
 
@@ -341,18 +350,24 @@ class GraphBuildQueue:
                     del self.jobs[key]
             job = uuid4().hex
             publication = GraphPublication(job, progressive=progressive) if progressive or self.track_stages else None
-            if publication is None:
-                future = self.worker.submit(operation, *arguments, **options)
-            else:
-                future = self.worker.submit(self.run_tracked, publication, operation, arguments, options)
+            future = self.worker.submit(self.run_job, job, publication, operation, arguments, options)
             self.jobs[job] = future, publication
         return {"jobId": job, "status": "queued"}
 
     @staticmethod
-    def run_tracked(publication, operation, arguments, options):
-        """Bracket only executing work; a queued job has zero measured run time."""
-        with publication.run.execution():
-            return operation(*arguments, publication=publication, **options)
+    def run_job(job, publication, operation, arguments, options):
+        """Freeze failures after stage tracking unwinds, before the executor stores a traceback."""
+        try:
+            if publication is None:
+                return operation(*arguments, **options)
+            with publication.run.execution():
+                return operation(*arguments, publication=publication, **options)
+        except ValueError as error:
+            return _FailedJob(str(error)[:500])
+        except Exception:
+            # Buffered log handlers must not own the traceback and its media payload either.
+            LOGGER.error("Media job %s failed\n%s", job, format_exc())
+            return _FailedJob("Не удалось выполнить задание. Подробности в журнале MCP.")
 
     def status(self, job):
         """Read the build outcome without blocking a client request."""
@@ -376,14 +391,11 @@ class GraphBuildQueue:
             if not future.done():
                 return {"jobId": job, "status": "running" if future.running() else "queued", **latest}
         latest = progress()
-        try:
-            result = future.result()
-        except ValueError as exc:
-            return {"jobId": job, "status": "failed", "error": str(exc)[:500], **latest}
-        except Exception:
-            LOGGER.exception("Media job %s failed", job)
-            return {"jobId": job, "status": "failed", **latest,
-                    "error": "Не удалось выполнить задание. Подробности в журнале MCP."}
+        if future.cancelled():
+            return {"jobId": job, "status": "failed", "error": "Задание отменено.", **latest}
+        result = future.result()
+        if isinstance(result, _FailedJob):
+            return {"jobId": job, "status": "failed", "error": result.message, **latest}
         return {"jobId": job, "status": "done", **latest, self.result_key: result}
 
     def close(self):
@@ -426,10 +438,12 @@ def register_media_graph_tools(mcp, root, studio_root):
     queue = GraphBuildQueue(track_stages=True)
     read_lane = AsyncWorkLane('graph-read', workers=2, capacity=4)
     render_lane = AsyncWorkLane('graph-render', capacity=2)
+    from voice_studio.mcp.agent_video_tools import register_agent_video_tools
     from voice_studio.mcp.event_tools import register_event_tools
     from voice_studio.mcp.recheck_tools import register_recheck_tools
     from voice_studio.mcp.video_tools import register_video_tools
 
+    register_agent_video_tools(mcp, store, read_lane)
     register_event_tools(mcp, store, read_lane)
     register_recheck_tools(mcp, store, render_lane)
     register_video_tools(mcp, store, read_lane, render_lane)

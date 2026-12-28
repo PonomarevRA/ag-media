@@ -27,6 +27,43 @@ class Capacity:
         """Do not lend runtime headroom to tensor storage."""
         return min(self.limit, max(0, self.available - self.reserve))
 
+    def required_mib(self, layout):
+        """
+        Estimate the combined weight and runtime charge of a new worker.
+
+        Args:
+            layout: Minimum and full weight sizes of one checkpoint in MiB.
+
+        Returns:
+            The planned charge, or the smallest possible charge when blocked.
+        """
+        weights = min(layout.full, max(layout.minimum, self.budget))
+        return weights + self.reserve
+
+
+def forecast(sdk, model, layout, capacity):
+    """
+    Explain a cold launch using the same allowance as the admission check.
+
+    Args:
+        sdk: Optional launch selector, absent on local-only installations.
+        model: Builtin synthesis model ID.
+        layout: Supported checkpoint with minimum and full sizes in MiB.
+        capacity: Current allowances after reservations and runtime overhead.
+
+    Returns:
+        The estimated charge in MiB and a reason code shared by both planners.
+    """
+    if sdk:
+        decision = loading(sdk, model, layout, capacity)
+        return decision.required_mib, decision.reason
+    reason = "preferred"
+    if capacity.limit < layout.minimum:
+        reason = "weight_limit"
+    elif capacity.budget < layout.minimum:
+        reason = "memory"
+    return capacity.required_mib(layout), reason
+
 
 def loading(sdk, model, layout, capacity):
     """Prefer all layers, then the largest affordable prefix plus one live block.

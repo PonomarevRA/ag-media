@@ -194,7 +194,22 @@
     ]
   },
   "profiles": {
-    "public": {},
+    "public": {
+      "files": [
+        "docs/AGENT-CONFIRMATION.md"
+      ],
+      "exclude": [
+        "tools/graph_pilot_corpus.py",
+        "tools/graph_pilot_acceptance.py",
+        "tools/check_editor_projection.py",
+        "tools/handoff_controls*.py",
+        "tools/handoff_experiment*.py",
+        "tests/test_handoff_controls.py",
+        "tests/test_handoff_experiment.py",
+        "tests/test_editor_context.py",
+        "tests/test_editor_validation.py"
+      ]
+    },
     "private": {
       "files": [
         "ARCHITECTURE.md",

@@ -19,6 +19,35 @@ export function taskGroups(providers, task) {
 }
 
 /**
+ * Explain a new worker's estimated memory separately from a manual weight budget.
+ * @param plan A live forecast or simulated weight ceiling in MiB.
+ * @returns Localized facts, excluding any amounts that could not be measured.
+ */
+function loadingFacts(plan) {
+  if (plan.reason === "budget_unavailable") return [uiText("Не удалось проверить доступную память")];
+  const facts = [];
+  if (plan.budgetSource === "simulation") facts.push(uiText("Расчёт по заданному бюджету весов"));
+  if (plan.mode === "staged") {
+    facts.push(uiText`Загрузка по слоям, в памяти остаются ${plan.retainedLayers} из ${plan.totalLayers}`);
+  } else if (plan.mode === "blocked") {
+    if (plan.reason === "weight_limit") {
+      facts.push(uiText("Лимит весов ниже минимума для запуска"));
+    } else {
+      const fullOnly = plan.fullMiB > 0 && plan.minimumMiB === plan.fullMiB;
+      facts.push(fullOnly ? uiText("Недостаточно памяти для полной загрузки") : uiText("Недостаточно памяти для одного блока"));
+    }
+  } else if (plan.mode === "full") facts.push(uiText("Полная загрузка"));
+  if (Number.isSafeInteger(plan.requiredMiB) && Number.isSafeInteger(plan.availableMiB)) {
+    facts.push(uiText`Для нового запуска нужно ≈ ${plan.requiredMiB} МиБ ОЗУ, доступно ${plan.availableMiB} МиБ`);
+  }
+  if (Number.isSafeInteger(plan.reserveMiB) && plan.reserveMiB > 0) {
+    facts.push(uiText("Резерв для работы {0} МиБ", plan.reserveMiB));
+  }
+  facts.push(uiText`Для весов доступно ${plan.budgetMiB} МиБ, минимум ${plan.minimumMiB} МиБ`);
+  return facts;
+}
+
+/**
  * Split catalog measurements so the trial can omit unavailable sizes and language lists.
  * @param item A provider from mods/models. The budget is for weights only.
  * @returns Localized status, local file size and weight estimates, with empty strings for missing data.
@@ -38,19 +67,7 @@ export function modelMeasurements(item) {
   const weights = [];
   // A pinned download estimate is useful before installation, but must not replace measured bytes.
   if (item.memoryMiB != null && !size) weights.push(uiText`Веса ≈ ${item.memoryMiB} МиБ`);
-  const plan = item.weightPlan;
-  if (plan) {
-    if (plan.mode === "staged") {
-      weights.push(uiText`Загрузка по слоям, в памяти остаются ${plan.retainedLayers} из ${plan.totalLayers}`);
-    } else if (plan.mode === "blocked") {
-      const fullOnly = plan.fullMiB > 0 && plan.minimumMiB === plan.fullMiB;
-      weights.push(fullOnly ? uiText("Недостаточно памяти для полной загрузки") : uiText("Недостаточно памяти для одного блока"));
-    } else if (plan.mode === "full") weights.push(uiText("Полная загрузка"));
-    if (Number.isSafeInteger(plan.reserveMiB) && plan.reserveMiB > 0) {
-      weights.push(uiText("Резерв для работы {0} МиБ", plan.reserveMiB));
-    }
-    weights.push(uiText`Для весов доступно ${plan.budgetMiB} МиБ, минимум ${plan.minimumMiB} МиБ`);
-  }
+  if (item.weightPlan) weights.push(...loadingFacts(item.weightPlan));
   return {status: status.join(" · "), size, weights: weights.join(" · ")};
 }
 
@@ -61,7 +78,7 @@ export function modelMeasurements(item) {
  */
 export function modelFacts(item) {
   const {status, size, weights} = modelMeasurements(item);
-  const details = [status, size || uiText("Размер неизвестен")];
+  const details = [status, size ? uiText("На диске · {0}", size) : uiText("Размер неизвестен")];
   if (weights) details.push(weights);
   if (item.languages?.length > 5) details.push(uiText`Языков · ${item.languages.length}`);
   else if (item.languages?.length) details.push(item.languages.join(", "));

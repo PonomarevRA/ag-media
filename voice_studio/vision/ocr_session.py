@@ -9,12 +9,19 @@ import subprocess
 from time import monotonic
 
 from voice_studio import inference_pilot, service_pool
+from voice_studio.core.analysis_cancel import AnalysisCancelled, CANCELLATION, POLL_SECONDS, check_cancelled
 
 ACTIVE = ContextVar("scene_vision_sessions", default=None)
 # The first request can compile Vision models on the Neural Engine. Leave
 # room in the 25 s primary pass for a reply without slowing down warm calls.
 STARTUP_SECONDS = 24
 CHUNK_SECONDS = 8
+
+
+def check_vision_cancelled():
+    """Stop an opted-in request before starting another native or fallback operation."""
+    if os.getenv("AG_DAG_VISION") == "1":
+        check_cancelled()
 
 
 class Lane:
@@ -48,6 +55,20 @@ class Lane:
             raise ValueError("misaligned OCR response")
         return rows
 
+    def _reply(self, reply, stop):
+        """Check cancellation while waiting for native I/O, sharing the lane deadline."""
+        if os.getenv("AG_DAG_VISION") == "1" and CANCELLATION.get() is not None:
+            while not reply.done():
+                check_cancelled()
+                remaining = stop - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError()
+                try:
+                    return reply.result(timeout=min(remaining, POLL_SECONDS))
+                except TimeoutError:
+                    continue
+        return reply.result(timeout=max(0, stop - monotonic()))
+
     def read(self, pool, binary, paths, deadline):
         """Allow one cold initialization, always respecting the caller's earlier deadline."""
         started = monotonic()
@@ -59,11 +80,24 @@ class Lane:
         self.calls += 1
         try:
             if cold:
+                check_vision_cancelled()
                 self.process = subprocess.Popen([str(binary), "--stream"], stdin=subprocess.PIPE,
                                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 self.starts += 1
+            check_vision_cancelled()
+            # Prime each cold Vision process once. Its very first response may miss text.
+            initial = None
+            if cold and paths and os.getenv("AG_DAG_OCR_PRIME") == "1":
+                initial = self._reply(pool.submit(self.exchange, self.process, paths[:1]), stop)[0]
+                check_vision_cancelled()
             reply = pool.submit(self.exchange, self.process, paths)
-            rows = reply.result(timeout=max(0, stop - monotonic()))
+            rows = self._reply(reply, stop)
+            if initial is not None:
+                inference_pilot.event("ocr_prime", same=initial == rows[0],
+                                      first=len(initial), second=len(rows[0] or ()))
+                # A priming response is diagnostic only. Keep normal null handling.
+            # A completed future can bypass the polling loop entirely.
+            check_vision_cancelled()
             # Vision returns null for an unreadable crop and [] for a valid blank image.
             if rows and all(row is None for row in rows):
                 raise ValueError("Vision could not process any crop")
@@ -71,8 +105,14 @@ class Lane:
             if cold:
                 inference_pilot.event("ocr_stream_ready", elapsed_ms=round((monotonic() - started) * 1000))
             return rows
+        except AnalysisCancelled:
+            self.close()
+            raise
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             elapsed = monotonic() - started
+            self.close()
+            # Propagate a simultaneous stop before classifying this as a retryable failure.
+            check_vision_cancelled()
             # Vision can also return only nulls after a slow, failed model load.
             # A short adaptive retry or a single unreadable image is not such a signal.
             failed_load = isinstance(error, TimeoutError) or (elapsed >= CHUNK_SECONDS and len(paths) > 1)
@@ -81,7 +121,6 @@ class Lane:
             inference_pilot.event("ocr_stream_error", cold=cold, reason=type(error).__name__,
                                   crops=len(paths), elapsed_ms=round(elapsed * 1000))
             self.errors += 1
-            self.close()
             return None
 
 

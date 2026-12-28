@@ -16,6 +16,7 @@ from threading import Lock
 from time import perf_counter
 
 from voice_paths import ensure_temporary_root, workspace_temp
+from voice_studio.core.analysis_cancel import check_cancelled
 from voice_studio.core.optional_runtime import runtime_path
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver, analysis_fingerprint, file_identity, result_fingerprint
@@ -23,17 +24,25 @@ from voice_studio.graph.frame_change_graph import pilot_ocr_incomplete
 from voice_studio.graph.media_stage_selection import StageSelection
 from voice_studio.vision.recognition_input_policy import OCR_FRAME_SELECTION_ENV, RECOGNITION_INPUT_ENV
 from voice_studio.vision.spatial_color import SPATIAL_COLOR_ENV
+from voice_studio.vision.video_activity_chunks import STEP
+
+DECODER_ENV = ("AG_DAG_CURSOR", "AG_DAG_FRAME_SLOTS", "AG_DAG_RSS_MIB",
+               "AG_DAG_SELECTIVE", "AG_DAG_GPU_BGR", "AG_DAG_ASYNC_BGR",
+               "AG_DAG_DECODER_TRIAL", "AG_DAG_WINDOW_DECODER", "AG_MEDIA_PILOT_DEVICE")
 
 LAYER_ENV = {
-    "object_review": (RECOGNITION_INPUT_ENV,),
+    "object_review": (RECOGNITION_INPUT_ENV, "AG_DAG_PARTIAL"),
     "voice": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
-    "speaker-review": ("VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
+    "speaker-review": (*DECODER_ENV, "VOICE_SPEAKER_EMBEDDING_MODE", "VOICE_SPEAKER_EMBEDDING_TIMEOUT_SECONDS"),
     "speech": ("VOICE_ASR_PARALLEL", "VOICE_WHISPER_CLI", "AG_WHISPER_REUSE"),
     "audio": ("VOICE_AUDIO_CLASSIFIER", "VOICE_PITCH_BACKEND", "VOICE_SOUND_STREAM_CHUNK_MS"),
-    "visual": ("VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV, SPATIAL_COLOR_ENV),
+    "visual": (*DECODER_ENV, "VOICE_YUNET_SAMPLING", "VOICE_PERSON_FACE_PILOT", "VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV, SPATIAL_COLOR_ENV),
     "people": ("VOICE_CLOTHING_PROFILE", RECOGNITION_INPUT_ENV),
-    "scene": ("VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL", RECOGNITION_INPUT_ENV,
+    "scene": (*DECODER_ENV, "AG_DAG_OCR_PRIME", "VOICE_SCENE_OCR", "VOICE_SCENE_OCR_WORKERS", "VOICE_VIDEO_PARALLEL", RECOGNITION_INPUT_ENV,
               SPATIAL_COLOR_ENV, OCR_FRAME_SELECTION_ENV, "AG_MEDIA_ADAPTIVE_FRAMES", "AG_MEDIA_OCR_REUSE",
+              "AG_DAG_GUARD", "AG_DAG_EARLY", "AG_DAG_DELTA", "AG_DAG_POOL", "AG_DAG_SHARE",
+              "AG_DAG_UI", "AG_DAG_VISION", "AG_DAG_WINDOWS",
+              "AG_DAG_UI_LANE", "AG_DAG_AUTO",
               "AG_MEDIA_SCENE_REUSE", "AG_MEDIA_FRAME_POOL_MIB", "AG_MEDIA_FLOW_METAL"),
 }
 
@@ -60,10 +69,13 @@ class IncrementalStages:
             # Metadata reads are not completed worker/checkpoint reuse.
             revolver.add_count("reused", -1)
         self.manifest = manifest if manifest and isinstance(manifest.get("layers"), dict) else {"layers": {}}
+        if not isinstance(self.manifest.get("retryScenes"), dict):
+            self.manifest.pop("retryScenes", None)
 
     def run(self, name, settings, upstream, operation, valid, *, publish=None, emit=None, fallback=None,
-            selection_layer=None):
-        """Load a validated completed result or run the identical production operation.
+            selection_layer=None, retain=None):
+        """
+        Load a validated completed result or run the identical production operation.
 
         The upstream value must contain every measured input consumed by this stage.
         Failed or unavailable results stay usable by callers but never become cache hits.
@@ -102,17 +114,23 @@ class IncrementalStages:
             settings = pointer.get("settings", settings)
         checkpoint = self.revolver.child(name).child(key)
         forced = layer in self.selection.forced
-        saved = None if forced else checkpoint.load("complete", required=("result", "digest"))
+        retry = name == "scene" and key in self.manifest.get("retryScenes", {})
+        saved = None if forced or retry else checkpoint.load("complete", required=("result", "digest"))
+        digest = None
         reused = False
         if saved and isinstance(saved["result"], dict):
             try:
-                reused = saved["digest"] == result_fingerprint(saved["result"]) and valid(saved["result"])
+                digest = result_fingerprint(saved["result"])
+                reused = saved["digest"] == digest and valid(saved["result"])
+                if reused and retain is not None:
+                    reused = retain(saved["result"])
             except (TypeError, ValueError):
                 reused = False
         if saved and not reused:
             self.revolver.add_count("reused", -1)
         if reused:
             result = saved["result"]
+            complete = retained = True
         elif not active:
             state = "invalidated" if pointer else "pending"
             if layer == name:
@@ -129,22 +147,39 @@ class IncrementalStages:
                 # Report a cache miss independently of the real worker stage events.
                 emit({"cacheLayer": name, "cacheHit": False})
             result = operation()
-            if valid(result):
-                checkpoint.save("complete", {"result": result, "digest": result_fingerprint(result)})
-        complete = valid(result)
+            digest = result_fingerprint(result)
+            complete = valid(result)
+            retained = complete and (retain is None or retain(result))
+            if name == "scene":
+                check_cancelled()
+                if forced and not retained and pointer:
+                    # A failed refinement leaves the last good checkpoint intact
+                    # for rollback, but the next active request must retry this key.
+                    with self.pointer_lock:
+                        self.manifest.setdefault("retryScenes", {})[key] = True
+                        self.revolver.save("layer-pointers", self.manifest)
+            if retained:
+                checkpoint.save("complete", {"result": result, "digest": digest})
+        if complete and not retained:
+            # Serve the repaired response, but do not learn speed from degraded OCR.
+            from voice_studio import inference_pilot, runtime_policy
+            runtime_policy.mark_layer(False, False)
+            inference_pilot.event("dag_quality", layer=name, admitted=False, reason="degraded-ocr")
         # Some providers return partial evidence without emitting a terminal UI event.
         if reused or not complete:
             from voice_studio.runtime_policy import mark_layer
             mark_layer(reused, complete)
         if layer == name:
             self.selection.mark(name, "reused" if reused else ("done" if complete else "failed"))
-        if complete:
+        if retained:
             with self.pointer_lock:
+                if retry:
+                    self.manifest["retryScenes"].pop(key, None)
                 self.manifest["layers"][name] = {"key": key, "inputHash": input_hash, "settings": settings}
                 self.revolver.save("layer-pointers", self.manifest)
         elapsed = round((perf_counter() - started) * 1000)
         self.revolver.counts.setdefault("layers", {})[name] = {
-            "reused": reused, "elapsedMs": elapsed, "key": key, "resultHash": result_fingerprint(result),
+            "reused": reused, "elapsedMs": elapsed, "key": key, "resultHash": digest,
         }
         if reused and emit is not None:
             replay_progress(name, settings, result, emit, elapsed)
@@ -170,7 +205,8 @@ class IncrementalStages:
             return {"scene": scene, "mosaics": mosaics}
 
         saved = self.run("scene", {"sampling": sampling, "mosaic": publish_mosaic is not None}, scene_inputs(view),
-                         measure, lambda report: usable_scene(report.get("scene") or {}), emit=emit)
+                         measure, lambda report: usable_scene(report.get("scene") or {}), emit=emit,
+                         retain=retain_scene if os.environ.get("AG_DAG_GUARD") == "1" else None)
         scene = saved.get("scene")
         if scene is None:
             return None
@@ -218,25 +254,81 @@ def incremental_stages(root, source, revolver=None, selection=None):
             yield IncrementalStages(revolver, revision, selection)
 
 
+def complete_activity(coverage, *, require_tail=False):
+    """
+    Require contiguous measured windows on the local video clock in milliseconds.
+
+    Older reports may omit coveredEndMs and durationMs. Where present, these
+    bounds must agree with each window and the final duration respectively.
+    A worker reporting a partial result must have a sub-frame tail to explain it.
+    """
+    windows = coverage.get("windows") if isinstance(coverage, dict) else None
+    if not isinstance(windows, list) or not windows:
+        return False
+    cursor = 0
+    for index, window in enumerate(windows):
+        if not isinstance(window, dict):
+            return False
+        start, end = window.get("startMs"), window.get("endMs")
+        if type(start) is not int or type(end) is not int or start != cursor or start >= end:
+            return False
+        status = window.get("status")
+        if status != "ok":
+            # Only a final remainder shorter than one 25 fps proxy frame is harmless.
+            if status != "no-video" or index == 0 or index != len(windows) - 1 or end - start >= STEP:
+                return False
+        expected = end if status == "ok" else start
+        if window.get("coveredEndMs", expected) != expected:
+            return False
+        cursor = end
+    if require_tail and windows[-1]["status"] != "no-video":
+        return False
+    return cursor == coverage.get("durationMs", cursor)
+
+
 def usable_visual(result):
-    """Reject interrupted/failed workers; tolerate only a sub-frame terminal tail."""
-    evidence = result.get("videoEvidence") or {}
-    stages = evidence.get("stages") or {}
-    if not stages or any(value in ("failed", "busy", "unavailable", "running") for value in stages.values()):
+    """
+    Check face coverage independently of whether active-speaker scoring ran.
+
+    Silence skips scoring but still requires every measured face window. Some
+    older providers publish only successful stage statuses without window data.
+    """
+    evidence = result.get("videoEvidence")
+    stages = evidence.get("stages") if isinstance(evidence, dict) else None
+    if not isinstance(stages, dict) or not stages:
         return False
     if (result.get("speakerReview") or {}).get("status") == "failed":
         return False
-    if stages.get("light-asd") == "partial":
-        windows = (evidence.get("activityCoverage") or {}).get("windows", [])
-        if not windows:
+    partial = False
+    for stage, status in stages.items():
+        if status == "ok" or (status == "no-phrases" and stage in ("light-asd", "yunet")):
+            continue
+        if status != "partial" or stage not in ("light-asd", "facial-expressions"):
             return False
-        for index, window in enumerate(windows):
-            if window.get("status") == "ok":
-                continue
-            span = window.get("endMs", 0) - window.get("startMs", 0)
-            if index != len(windows) - 1 or window.get("status") != "no-video" or not 0 < span < 40:
-                return False
-    return True
+        partial = True
+    if "activityCoverage" in evidence:
+        return complete_activity(evidence["activityCoverage"], require_tail=partial)
+    return not partial
+
+
+def usable_window_visual(result):
+    """
+    Validate a window's saved face evidence before restoring its speaker bindings.
+    """
+    return (isinstance(result.get("segments"), list)
+            and usable_visual({"videoEvidence": result.get("evidence")}))
+
+
+def retain_scene(report):
+    """Keep transient OCR repairs out of trusted checkpoints, including UI-only failures.
+
+    A normal Tesseract-only run remains eligible on a machine without Vision.
+    A valid blank reading is also eligible. No reference text or count is assumed.
+    """
+    scene = report["scene"]
+    changes = (scene.get("frameChanges") or {}).get("recognition") or {}
+    groups = (scene.get("stages"), scene.get("interfaceOcrStatuses"), changes.get("ocr"))
+    return all(value == "ok" for statuses in groups if statuses for value in statuses.values())
 
 
 def usable_scene(result):
@@ -254,10 +346,26 @@ def usable_scene(result):
 
 
 def usable_speech(result):
-    """Reuse completed recovery attempts, preserving explicit uncertainty in their content."""
+    """
+    Retry provider failures while keeping silence and completed recovery with uncertain cues.
+    """
+    if not isinstance(result, dict) or not isinstance(result.get("segments"), list) or result.get("speakerWarning"):
+        return False
+    fallback = result.get("recognitionFallback")
+    if fallback is not None and (not isinstance(fallback, dict) or fallback.get("reason") == "recognition-failed"):
+        return False
     recovery = result.get("recognitionRecovery")
-    return (isinstance(result.get("segments"), list) and not result.get("speakerWarning")
-            and (recovery is None or recovery.get("status") == "done"))
+    return recovery is None or (isinstance(recovery, dict) and recovery.get("status") == "done")
+
+
+def usable_window_speech(result):
+    """
+    Require a finished PCM window and the same recognition guarantees as a short upload.
+    """
+    for key in ("offset", "audioMs"):
+        if type(result.get(key)) is not int or result[key] < 0:
+            return False
+    return result.get("status") in ("ok", "empty") and usable_speech(result.get("local"))
 
 
 def scene_inputs(evidence):
@@ -272,18 +380,21 @@ def scene_inputs(evidence):
 
 
 def replay_progress(name, settings, result, emit, elapsed):
-    """Replay actual UI stage IDs; a cache read never pretends FFmpeg decoded PCM."""
+    """
+    Replay completed or skipped UI stages from a short report or its window wrapper.
+    """
     names = {"object_review": ["object-review"], "audio": ["audio-layers"], "scene": ["scene"], "people": ["person-layer"], "voice": ["voice-profiles"],
              "speaker-review": ["speaker-review"],
              "visual": ["light-asd", "yunet"],
              "speech": ["whisper", "dialogue-pauses"]}[name]
+    speech = result.get("local", result)
     if name == "speech":
-        emit({"durationMs": result.get("durationMs", 0)})
+        emit({"durationMs": speech.get("durationMs", result.get("audioMs", 0))})
         if settings.get("speakers"):
             names.append("diarization")
-        if result.get("recognitionRecovery"):
+        if speech.get("recognitionRecovery"):
             names.append("whisper-recovery")
-    if name == "visual" and not settings.get("separateSpeakerReview"):
+    if name == "visual" and "evidence" not in result and not settings.get("separateSpeakerReview"):
         names.append("speaker-review")
     for stage_name in names:
         state = "done"
@@ -292,10 +403,12 @@ def replay_progress(name, settings, result, emit, elapsed):
         if stage_name == "whisper":
             from voice_studio.speech.gigaam import GIGAAM_MODEL
 
-            if (result.get("local") or result).get("recognitionModel") == GIGAAM_MODEL:
+            if speech.get("recognitionModel") == GIGAAM_MODEL:
                 detail = "GigaAM-v4"
+        if name == "speech" and result.get("status") == "empty":
+            state = "skipped"
         if name in ("visual", "speaker-review"):
-            measured = (result.get("videoEvidence") or {}).get("stages", {})
+            measured = (result.get("videoEvidence") or result.get("evidence") or {}).get("stages", {})
             if stage_name == "speaker-review":
                 review = result.get("speakerReview") or {}
                 if not review or review.get("status") == "skipped":

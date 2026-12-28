@@ -35,12 +35,25 @@ class MediaResources:
         return threads, parallel
 
 
-def resource_override(name, detected):
-    """Apply a positive ceiling without requesting more than the detected resources."""
+def _ceiling(name):
+    """
+    Read a configured resource limit.
+
+    Args:
+        name: Environment variable containing a positive decimal integer.
+
+    Returns:
+        The limit, or None for missing, invalid or disabled overrides.
+    """
     value = os.environ.get(name, "")
     if len(value) > 8 or not value.isascii() or not value.isdecimal():
-        return detected
-    return min(detected, int(value)) if int(value) else detected
+        return None
+    return int(value) or None
+
+
+def resource_override(name, detected):
+    """Apply a positive ceiling without requesting more than the detected resources."""
+    return min(detected, _ceiling(name) or detected)
 
 
 def host_threads():
@@ -59,6 +72,61 @@ def pilot_resources():
         return None
     return MediaResources(resource_override("VOICE_CPU_BUDGET", host_threads()),
                           resource_override("VOICE_MEMORY_MIB", max(1, host_memory_mib())))
+
+
+def speech_resources():
+    """
+    Apply an explicit CPU ceiling to concurrent speech work in either profile.
+
+    Returns:
+        The per-job resources, or None to preserve the ordinary automatic scheduler.
+    """
+    resources = pilot_resources()
+    if resources is not None or _ceiling("VOICE_CPU_BUDGET") is None:
+        return resources
+    return MediaResources(resource_override("VOICE_CPU_BUDGET", host_threads()), host_memory_mib())
+
+
+@dataclass(frozen=True)
+class WhisperThreads:
+    """Hold caller and provider ceilings separately from an automatic four-thread preset."""
+
+    requested: int | None
+    configured: int | None
+    capacity: int
+
+    @property
+    def automatic(self):
+        """Only an unconfigured default may be replaced by a measured width."""
+        return self.requested is None and self.configured is None
+
+    @property
+    def count(self):
+        """Use the smallest explicit ceiling, with four threads as the automatic preset."""
+        if self.automatic:
+            return min(4, self.capacity)
+        return min(self.requested or self.capacity, self.configured or self.capacity, self.capacity)
+
+
+def whisper_threads(requested, configured=None):
+    """
+    Capture the effective CPU budget once for a decoder and its fallbacks.
+
+    Args:
+        requested: Positive caller ceiling or None for automatic selection.
+        configured: Optional maximum from the captured Whisper provider.
+
+    Returns:
+        Separate ceilings and the number of process-visible CPU slots.
+
+    Raises:
+        ValueError: An explicit caller limit is not a positive integer.
+    """
+    if requested is not None and (type(requested) is not int or requested < 1):
+        raise ValueError("Число потоков Whisper должно быть положительным целым числом.")
+    resources = pilot_resources()
+    capacity = resources.threads if resources else resource_override("VOICE_CPU_BUDGET", host_threads())
+    return WhisperThreads(requested, configured, capacity)
 
 
 def stage_threads(default):

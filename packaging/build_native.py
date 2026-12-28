@@ -96,7 +96,7 @@ def bundle_container_sdk(destination, wheel):
                 (target / filename).write_bytes(archive.read("ag_container/" + filename))
 
 
-def copy_sources(source, destination):
+def copy_sources(source, destination, *, existing_sdk=None):
     """Copy the finite application source/assets, excluding every data, engine and model directory."""
     destination.mkdir(parents=True)
     for name in ("ag_media_studio.py", "ag_media_studio_mcp.py", "server.py", "voice_mcp.py", "voice_paths.py",
@@ -113,7 +113,16 @@ def copy_sources(source, destination):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, target)
     copy_agent_skills(source, destination)
-    bundle_container_sdk(destination, sdk_wheel(source))
+    if existing_sdk is None:
+        bundle_container_sdk(destination, sdk_wheel(source))
+    else:
+        shutil.copytree(existing_sdk, destination / "ag_container", symlinks=True)
+    # A local Studio refresh can preserve the provider library from its base.
+    # Keep its shader even if the overlay copies only source assets.
+    if sys.platform == "darwin" and (destination / "ag_container/resident.py").is_file():
+        provider = Path("voice_studio/vision/metal_nano")
+        (destination / provider).mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / provider / "prefix.metal", destination / provider / "prefix.metal")
     for name in ("project.json", "THIRD-PARTY.md", "THIRD_PARTY_NOTICES.md", "LICENSE"):
         if (source / name).is_file():
             shutil.copy2(source / name, destination / name)
@@ -304,6 +313,10 @@ def build(options):
     bootstrap = "import sys,sysconfig,pathlib;sys.path.insert(0,sys.argv[1]);import voice_studio.app.desktop_runtime;assert pathlib.Path(sysconfig.get_config_var('BINDIR')).parent.resolve()==pathlib.Path(sys.base_prefix).resolve();print(sys.executable)"
     run([resources / "runtime/bin/python3", "-I", "-B", "-c", bootstrap, resources / "studio"])
     sign_bundle(bundle)
+    audit = [sys.executable, "-B", source / "packaging/check_studio.py", bundle, "--source", source]
+    if (resources / "studio/ag_container/resident.py").is_file():
+        audit.append("--require-metal")
+    run(audit)
     stem = f"ag-media-studio-{manifest['version']}-macos-{platform.machine()}"
     with tempfile.TemporaryDirectory(prefix="media-dmg-", dir=options.work) as folder:
         image = Path(folder) / "image"

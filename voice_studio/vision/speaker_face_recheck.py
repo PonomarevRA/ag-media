@@ -90,6 +90,14 @@ def run_native_review(source, formats, pairs):
 
 
 def measure_pairs(request):
+    """Share source pixels for adjacent pairs while preserving pair order and fallback."""
+    from voice_studio.vision.resident_video import native_scope
+
+    with native_scope(request["source"], request["formats"]):
+        return _measure_pairs(request)
+
+
+def _measure_pairs(request):
     """Recompute private SFace measurements on source crops, exposing only agreement scores."""
     import cv2
     from voice_studio.mod_runtime import model_resource

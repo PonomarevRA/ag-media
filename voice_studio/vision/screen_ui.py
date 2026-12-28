@@ -76,7 +76,7 @@ def measured_controls(image, scope, lines):
     return controls
 
 
-def analyze_interface(image, region, lines, *, detailed=True):
+def analyze_interface(image, region, lines, *, detailed=True, geometry=None):
     """
     Interpret the same screen geometry on each oriented capture surface.
 
@@ -85,7 +85,8 @@ def analyze_interface(image, region, lines, *, detailed=True):
     shape evidence; video geometry requires meaningful supporting evidence
     before declaring an otherwise unknown region to be an interface.
     """
-    layout = analyze_layout(image, region, lines)
+    options = {"geometry": geometry} if geometry is not None else {}
+    layout = analyze_layout(image, region, lines, **options)
     if not detailed:
         return layout
     observed = measured_controls(image, region["box"], lines)

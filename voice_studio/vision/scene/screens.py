@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 from time import perf_counter
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.mod_runtime import is_replacement, submit_with_context
 from voice_studio.mods.errors import ModError
 from voice_studio.vision.scene.selection import SCROLL_SAMPLE_MS
@@ -67,14 +68,16 @@ def dense_scroll_samples(folder, request, candidates, decode_samples):
         decode_samples(request["scrollInputs"], target, selected, timeout=35)
     except (OSError, ValueError, subprocess.SubprocessError):
         return []
-    samples = []
-    for index, sample in enumerate(selected):
+    from voice_studio.vision.scene.panel_workers import ordered
+
+    def inspect(index, sample):
+        """Read one independent crop while keeping hint selection on its own timestamp."""
         path = target / f"{index:04}.jpg"
         if not path.is_file():
-            continue
-        image = cv2.imread(str(path))
+            return None
+        image = read_frame(path, cv2)
         if image is None:
-            continue
+            return None
         nearby = hints.get(sample["shot"], ())
         stamp = sample["timeMs"]
         index = bisect_left(nearby, stamp, key=lambda item: item[0])
@@ -88,8 +91,19 @@ def dense_scroll_samples(folder, request, candidates, decode_samples):
                   and all(row.get("knownPanel") and iou(row["box"], hint[1]["box"]) >= .9 for _, row in neighbors)):
                 region = hint[1]
         if region := region or side_panel(image):
-            samples.append((sample["shot"], sample["timeMs"], path, region, sample["sourceFrame"]))
-    return samples
+            return sample["shot"], sample["timeMs"], path, region, sample["sourceFrame"]
+        return None
+
+    return [row for row in ordered(inspect, enumerate(selected)) if row is not None]
+
+
+def decode_detail(folder, request, plan, decode_samples):
+    """Resolve the native detail frame paths without reading or changing UI state."""
+    native = folder / "screen-native"
+    native.mkdir()
+    frames = list({row["sourceFrame"]: row for row in plan}.values())
+    decode_samples(request["scrollInputs"], native, frames, native=True, timeout=35)
+    return {row["sourceFrame"]: native / f"{index:04}.png" for index, row in enumerate(frames)}
 
 
 def detail_screen_states(folder, request, screens, interfaces, decode_samples):
@@ -108,14 +122,12 @@ def detail_screen_states(folder, request, screens, interfaces, decode_samples):
     if not plan or not request.get("scrollInputs"):
         return {"status": "no-candidates", "planned": 0, "analyzed": 0}
     native = folder / "screen-native"
-    native.mkdir()
-    # A single decode selects source ordinals; avoid one slow seek per region.
-    frames = list({row["sourceFrame"]: row for row in plan}.values())
+    pending = getattr(screens, "pending_detail", None)
     try:
-        decode_samples(request["scrollInputs"], native, frames, native=True, timeout=35)
+        paths = (pending.result() if pending is not None else
+                 decode_detail(folder, request, plan, decode_samples))
     except (OSError, ValueError, subprocess.SubprocessError):
         return {"status": "partial", "planned": len(plan), "analyzed": 0}
-    paths = {row["sourceFrame"]: native / f"{index:04}.png" for index, row in enumerate(frames)}
     analyzed = 0
     failures = 0
     ocr_jobs = 0
@@ -197,6 +209,7 @@ class SceneScreens:
         self.decode_samples = decode_samples
         self.screens = ScreenAnalysis()
         self.frame_paths = {}
+        self.pending_dense = None
 
     def sample(self, image, path, sample, objects):
         """
@@ -243,22 +256,31 @@ class SceneScreens:
         from voice_studio.vision.screen_analysis import merge_scroll_layouts
         from voice_studio.vision.screen_states import read_screen_states
 
+        from voice_studio.vision.scene.streaming import PhaseTimes
+        timings = PhaseTimes()
         screens = self.screens
         started = perf_counter()
-        screens.retain_recognized_screens(self.readings)
-        self.supplemental = dense_samples(self.folder, self.request, screens.scroll_candidates)
+        if self.pending_dense is None:
+            screens.retain_recognized_screens(self.readings)
+            self.supplemental = dense_samples(self.folder, self.request, screens.scroll_candidates)
+        else:
+            self.supplemental = self.pending_dense.result()
+        timings.end("dense")
         mosaics = {}
         self.scrolls, self.scroll_statuses = screens.scroll(
             mosaics, (row[:4] for row in self.supplemental), folder=self.folder,
             include_mosaic_files=self.request.get("includeMosaicFiles", False),
         )
         self.scroll_ms = round(1000 * (perf_counter() - started))
+        timings.end("registration")
         self.interfaces, self.crops, self.statuses = screens.summarize(
             self.frame_paths, self.readings, self.scrolls, supplemental=self.supplemental,
         )
         merge_scroll_layouts(self.interfaces, mosaics)
         screens.retain_panels(self.interfaces, self.scrolls, self.supplemental)
+        timings.end("summary")
         self.details = detail_states(self.folder, self.request, screens, self.interfaces)
+        timings.end("native")
         # Prefer the original candidate when both observations refer to the same frame.
         state_samples = {(shot, stamp): (shot, stamp, path, region)
                          for shot, stamp, path, region, *_ in [*self.supplemental, *screens.scroll_candidates]}
@@ -267,6 +289,8 @@ class SceneScreens:
         except (OSError, ValueError, self.cv2.error, ModError, subprocess.SubprocessError):
             logging.getLogger(__name__).exception("Screen state analysis failed, preserving scene evidence")
             self.state_count, states = 0, {"screen-state": "failed"}
+        timings.end("states")
+        timings.publish("layout_phases_ms")
         self.state_failed = states.get("screen-state") == "failed"
         self.statuses.update({f"states-{key}": value for key, value in states.items()})
         return self.interfaces

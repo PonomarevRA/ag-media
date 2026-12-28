@@ -3,6 +3,7 @@
 from voice_studio.mod_runtime import model_resource
 
 from collections import Counter
+import os
 import subprocess
 
 import cv2
@@ -225,8 +226,14 @@ class PersonFacePilot:
         if not missing:
             return detections
         before = len(faces)
+        prior = self.last_source_attempt
         self.last_source_attempt = sample.number
         self.rescue_faces(sample, missing, faces, proxy_size)
+        if (os.getenv("AG_DAG_ASYNC_BGR") == "1" and prior >= 0 and sample.number - prior == BODY_STEP
+                and self.last_recovery != sample.number and self.stats["sourceAttempts"] + 2 <= MAX_SOURCE_FRAMES):
+            from voice_studio.vision.resident_video import predict_pair
+            first = self.offset + (sample.number + BODY_STEP) * 40
+            predict_pair(self.source, self.formats, first, first + BODY_STEP * 40)
         if row is not None:
             row["recoveredFaces"] = len(faces) - before
         return faces if len(faces) > before else detections

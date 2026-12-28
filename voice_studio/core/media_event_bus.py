@@ -363,6 +363,9 @@ class MediaEventBus:
                     self.worker.join()
                 with self.condition:
                     self.receipts.clear()
+                    # The publication keeps closed bus metrics available for polling.
+                    # After drain has propagated the failure it no longer needs callback frames.
+                    self.first_error = None
 
 
 @contextmanager

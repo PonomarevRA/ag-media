@@ -102,7 +102,8 @@ class MediaGraphIngestTests(TestCase):
             if phase == "audio":
                 published_spectrograms.append([window["startMs"] for window in preview["audioSpectrograms"]])
 
-        def video(source, work, window, analysis, visual, scene, *, object_sampling, revolver, people_count, emit, body=False, gaze=False):
+        def video(source, work, window, analysis, visual, scene, *, object_sampling, **options):
+            """Supply per-window face and scene samples without running either detector."""
             self.assertEqual(object_sampling, "every-third")
             timeline = {"stepMs": 40, "frames": [[[1, .1, .2, .3, .4, 1, 3]]] * 12, "estimatedFrames": [4]}
             counts = {"samples": [{"timeMs": 1000, "count": 2}], "windows": [{"startMs": 0, "endMs": 2000}]}

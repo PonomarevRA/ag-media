@@ -15,7 +15,7 @@ from voice_paths import model_path
 from voice_studio import flow_native, inference_pilot
 from time import perf_counter
 from voice_studio.speech.diarization_resident import close_worker, get_worker, worker_stats
-from voice_studio.core.media_resources import stage_threads
+from voice_studio.core.media_resources import resource_override, stage_threads
 from voice_studio.core.optional_runtime import runtime_environment, sherpa_ready
 from voice_studio.core.worker_process import worker_command
 
@@ -37,7 +37,7 @@ def detect_turns(wav, speaker_count, *, merge_similar=False, timeout=180):
         raise ValueError("Локальная модель разделения говорящих недоступна.")
     count = speaker_count or -1
     threshold = .72 if merge_similar else .50
-    threads = stage_threads(2)
+    threads = resource_override("VOICE_CPU_BUDGET", stage_threads(2))
     try:
         if inference_pilot.enabled():
             from voice_studio.model_manager import MANAGER
@@ -76,7 +76,8 @@ def infer(wav, count, threshold=.50, threads=None):
     """Open one fresh Sherpa pipeline for the single-use worker."""
     import sherpa_onnx as sherpa
     embedding = model_resource("speech.embedding-resource", "builtin.sherpa-embedding", MODEL_PATH / "embedding.onnx")
-    config = native_config(MODEL_PATH / "segmentation.onnx", embedding, threads or stage_threads(2), count, threshold)
+    threads = resource_override("VOICE_CPU_BUDGET", threads or stage_threads(2))
+    config = native_config(MODEL_PATH / "segmentation.onnx", embedding, threads, count, threshold)
     return infer_turns(wav, sherpa.OfflineSpeakerDiarization(config))
 
 

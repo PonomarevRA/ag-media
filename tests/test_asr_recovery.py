@@ -7,6 +7,8 @@ from unittest import TestCase
 from unittest.mock import patch
 import wave
 
+from voice_studio import mod_runtime
+from voice_studio.speech import asr_recovery, recognition
 from voice_studio.speech.asr_recovery import accepted_cues, recover_clip, retry_spans, window_plan
 from voice_studio.speech.recognition import watch_whisper_windows
 
@@ -20,6 +22,151 @@ def report(text, start=0, end=10_000, language="bn"):
     """Build a minimal Whisper JSON output for one independent window."""
     return {"result": {"language": language},
             "transcription": [{"text": text, "offsets": {"from": start, "to": end}}]}
+
+
+class RecoveryProviderTests(TestCase):
+    """Exercise real provider dispatch with synthetic audio and scripted decoder results."""
+
+    def setUp(self):
+        """
+        Use an isolated registry and two seconds of PCM without opening real weights.
+        """
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.wav = self.root / "source.wav"
+        with wave.open(str(self.wav), "wb") as audio:
+            audio.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            audio.writeframes(bytes(16000 * 2 * 2))
+        self.bad = [cue(0, 2000, "\ufffd")]
+        self.english = [report("Try again", end=2000, language="en")]
+        self.enterContext(patch.dict("os.environ", {
+            "VOICE_MEDIA_MODS_DIR": str(self.root / "mods"),
+            "AG_MEMORY_BUDGET_DIR": str(self.root / "budget"),
+        }, clear=True))
+        self.enterContext(patch.object(mod_runtime, "REGISTRY", None))
+        self.registry = mod_runtime.registry()
+        self.cli = self.enterContext(patch.object(recognition, "watch_whisper_windows", return_value=self.english))
+        self.decoder_ready = self.enterContext(patch.object(recognition, "ready", return_value=True))
+        self.turbo = self.enterContext(patch.object(asr_recovery, "ready", return_value=True))
+
+    def test_recovery_uses_the_checkpoint_in_the_cli_for_trust_and_progress(self):
+        """
+        Permit an English insertion in Hindi only when the command runs Turbo.
+        """
+        base = recognition.MODEL
+        small = recognition.SMALL_MODEL
+        turbo = recognition.RECOVERY_MODEL
+        live = base.with_name("ggml-base-q5_1.bin")
+        for selected, available, expected, label in (
+            ("builtin.whisper-base", False, base, "whisper-base"),
+            ("builtin.whisper-base", True, base, "whisper-base"),
+            ("builtin.whisper-small", False, small, "whisper-small"),
+            ("builtin.whisper-small", True, small, "whisper-small"),
+            ("builtin.whisper-live", True, live, "whisper-live"),
+            ("builtin.whisper-recovery", True, turbo, "whisper-turbo"),
+            (None, False, base, "whisper-base"),
+            (None, True, turbo, "whisper-turbo"),
+        ):
+            with self.subTest(selected=selected, available=available):
+                self.registry.select("speech.asr", selected)
+                self.turbo.return_value = available
+                self.cli.reset_mock()
+                events = []
+                rows, evidence = recover_clip(self.wav, self.root, self.bad, "hi", emit=events.append)
+                self.cli.assert_called_once()
+                command = self.cli.call_args.args[0]
+                self.assertEqual(command[command.index("-m") + 1], str(expected))
+                self.assertEqual(evidence["model"], label)
+                self.assertEqual(events[-1]["detail"], label)
+                if label == "whisper-turbo":
+                    self.assertEqual(rows, [cue(0, 2000, "Try again")])
+                    self.assertEqual(evidence["unresolved"], [])
+                else:
+                    self.assertEqual(rows, [])
+                    self.assertEqual(evidence["unresolved"], [{"startMs": 0, "endMs": 2000}])
+
+    def test_user_provider_does_not_inherit_turbo_trust(self):
+        """
+        Route the named batch to an enabled user package and keep the repair unresolved.
+        """
+        provider = "builtin.custom-asr"
+        catalog = self.registry.create_template(provider, "asr-seconds")
+        entry = next(row for row in catalog["mods"] if row["id"] == provider)
+        self.registry.enable(provider, entry["fingerprint"])
+        self.registry.select("speech.asr", provider)
+        with patch("voice_studio.mods.snapshot.execute", return_value=self.english) as worker:
+            rows, evidence = recover_clip(self.wav, self.root, self.bad, "hi")
+        self.cli.assert_not_called()
+        worker.assert_called_once()
+        self.assertEqual(worker.call_args.args[0].origin, "user")
+        self.assertIsNone(worker.call_args.args[2]["model"])
+        self.assertEqual(evidence["provider"], provider)
+        self.assertEqual(evidence["model"], provider)
+        self.assertEqual(rows, [])
+        self.assertEqual(evidence["unresolved"], [{"startMs": 0, "endMs": 2000}])
+
+    def test_unavailable_explicit_turbo_remains_a_failed_attempt(self):
+        """
+        Keep the selected provider visible when its weights are missing.
+        """
+        self.registry.select("speech.asr", "builtin.whisper-recovery")
+        self.turbo.return_value = False
+        self.decoder_ready.return_value = False
+        rows, evidence = recover_clip(self.wav, self.root, self.bad, "hi")
+        self.cli.assert_not_called()
+        self.decoder_ready.assert_called_once_with(recognition.RECOVERY_MODEL)
+        self.assertEqual((evidence["model"], evidence["status"]), ("whisper-turbo", "failed"))
+        self.assertEqual(rows, [])
+        self.assertEqual(evidence["unresolved"], [{"startMs": 0, "endMs": 2000}])
+
+    def test_alternate_retry_keeps_one_snapshot_across_a_settings_change(self):
+        """
+        Change the registry between decodes without changing the running clip.
+        """
+        self.registry.select("speech.asr", "builtin.whisper-recovery")
+
+        def decode(command, jobs, timeout, on_window):
+            """
+            Switch the next run to Base while simulating an empty primary result.
+            """
+            if command[command.index("-l") + 1] == "hi":
+                self.registry.select("speech.asr", "builtin.whisper-base")
+                return [{"transcription": []}]
+            return self.english
+
+        self.cli.side_effect = decode
+        rows, evidence = recover_clip(self.wav, self.root, self.bad, "hi")
+        self.assertEqual(rows, [cue(0, 2000, "Try again")])
+        self.assertEqual(evidence["model"], "whisper-turbo")
+        self.assertEqual(self.cli.call_count, 2)
+        for call in self.cli.call_args_list:
+            command = call.args[0]
+            self.assertEqual(command[command.index("-m") + 1], str(recognition.RECOVERY_MODEL))
+
+    def test_base_false_acceptances_and_unresolved_ranges_on_labelled_hi_en(self):
+        """
+        Count decisions on labelled two-second intervals, including a valid code switch.
+
+        These measure policy with supplied candidates, independently of ASR accuracy.
+        """
+        self.registry.select("speech.asr", "builtin.whisper-base")
+        hindi = "फिर कोशिश करें"
+        english = "Try again"
+        labels = (
+            ("hi", hindi, report(hindi, language="hi")),
+            ("hi", hindi, report(english, language="en")),
+            ("hi", english, report(english, language="en")),
+            ("en", english, report(english, language="en")),
+        )
+        for available in (False, True):
+            with self.subTest(available=available):
+                self.turbo.return_value = available
+                false_accepts = unresolved = 0
+                for language, reference, candidate in labels:
+                    self.cli.return_value = [candidate]
+                    rows, evidence = recover_clip(self.wav, self.root, self.bad, language)
+                    false_accepts += sum(row["text"] != reference for row in rows)
+                    unresolved += len(evidence["unresolved"])
+                self.assertEqual((false_accepts, unresolved), (0, 2))
 
 
 class ASRRecoveryTests(TestCase):

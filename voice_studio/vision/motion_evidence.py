@@ -272,7 +272,9 @@ def main():
     folder = Path(sys.argv[1])
     plan = json.loads((folder / "plan.json").read_bytes())
     cv2.setNumThreads(0)
-    result = measure_motion(plan, lambda index: cv2.imread(str(folder / f"{index:04}.png")))
+    from voice_studio.vision.frame_pool import read_frame, scene_frame_scope
+    with scene_frame_scope(folder, single_pass=True):
+        result = measure_motion(plan, lambda index: read_frame(folder / f"{index:04}.png", cv2))
     print(json.dumps(result, allow_nan=False))
 
 

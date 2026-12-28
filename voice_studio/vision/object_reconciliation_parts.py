@@ -3,8 +3,12 @@
 ORB describes observed 2D image parts. This does not reconstruct a 3D surface,
 train a model, or change detector predictions. A failed read produces no match.
 """
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, ExitStack
 from copy import deepcopy
 from math import ceil
+import os
 from pathlib import Path
 from time import perf_counter
 
@@ -78,6 +82,32 @@ def coverage(points, size):
     return round(area, 4), len(cells)
 
 
+def reciprocal_pairs(first, second):
+    """
+    Find reciprocal ORB matches in forward query order for two descriptor arrays.
+
+    The pilot narrows reverse queries to surviving destinations. Each destination
+    can yield at most one reciprocal pair. Both searches still use their full
+    training gallery so the nearest two neighbours and ties stay unchanged.
+    """
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    forward = matcher.knnMatch(first, second, k=2)
+    candidates = [pair[0] for pair in forward
+                  if len(pair) == 2 and pair[0].distance < .72 * pair[1].distance]
+    if os.getenv("AG_DAG_REVIEW_FAST") == "1":
+        indices = sorted({best.trainIdx for best in candidates})
+        if len(indices) < 8:
+            return []
+        queries = second[indices]
+    else:
+        indices = range(len(second))
+        queries = second
+    backward = matcher.knnMatch(queries, first, k=2)
+    reverse = {indices[pair[0].queryIdx]: pair[0].trainIdx for pair in backward
+               if len(pair) == 2 and pair[0].distance < .72 * pair[1].distance}
+    return [best for best in candidates if reverse.get(best.trainIdx) == best.queryIdx]
+
+
 def compare_parts(first, second):
     """Verify reciprocal distinctive ORB matches with deterministic projective RANSAC.
 
@@ -86,17 +116,7 @@ def compare_parts(first, second):
     Bounding boxes are not segmentation: visible background inside a crop remains
     a limitation, so downstream temporal, color and ambiguity vetoes still apply.
     """
-    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
-    forward = matcher.knnMatch(first[1], second[1], k=2)
-    backward = matcher.knnMatch(second[1], first[1], k=2)
-    reverse = {pair[0].queryIdx: pair[0].trainIdx for pair in backward
-               if len(pair) == 2 and pair[0].distance < .72 * pair[1].distance}
-    pairs = []
-    for pair in forward:
-        if len(pair) == 2:
-            best, runner = pair
-            if best.distance < .72 * runner.distance and reverse.get(best.trainIdx) == best.queryIdx:
-                pairs.append(best)
+    pairs = reciprocal_pairs(first[1], second[1])
     if len(pairs) < 8:
         return None
     a = np.float32([first[0][pair.queryIdx] for pair in pairs])
@@ -172,6 +192,54 @@ def measure_foreground_matches(image, item, stamp, previous, stats):
     return stamp, item, foreground
 
 
+class ForegroundPass:
+    """Give one ordered lane exclusive ownership of mask history and its time budget."""
+
+    def __init__(self, stats):
+        """Keep counters local to this review and exclude queue waits from mask time."""
+        self.stats = stats
+        self.previous = []
+        self.seconds = 0
+
+    def measure(self, image, stamp, objects):
+        """Compare against earlier timestamps only, never against a sibling in this frame."""
+        current = []
+        for item in objects:
+            if self.seconds >= FOREGROUND_BUDGET_SECONDS:
+                break
+            started = perf_counter()
+            observation = measure_foreground_matches(image, item, stamp, self.previous, self.stats)
+            self.seconds += perf_counter() - started
+            if observation is not None:
+                current.append(observation)
+        self.previous.extend(current)
+
+
+def part_evidence(previous, item, stamp, features, stats):
+    """
+    Collect the edge profile and up to three verified witnesses for this crop.
+
+    Compare current features with compatible views in the previous gallery and
+    increment stats. Delay writes to item until the mask worker has finished
+    so diagnostics keep their original field order at every timestamp in ms.
+    """
+    fields = {}
+    if features[3]:
+        fields["objectEdgeProfile"] = features[3]
+    matches = []
+    for old_stamp, old, descriptor in candidate_views(previous, item, stamp):
+        stats['comparisons'] += 1
+        metrics = compare_parts(descriptor, features)
+        if metrics:
+            matches.append({'timeMs': old_stamp, 'label': old['label'],
+                            'box': list(old['box']), **metrics})
+    matches.sort(key=lambda pair: (-pair['inliers'], -pair['inlierFraction'], pair['timeMs']))
+    if matches:
+        fields['objectPartMatches'] = matches[:3]
+        stats['measuredPairs'] += len(fields['objectPartMatches'])
+    return fields
+
+
 def prepare_object_reconciliation(source: Path, report: dict) -> dict:
     """Return a copied report with bounded measured crop witnesses for optional reconciliation.
 
@@ -223,16 +291,24 @@ def prepare_object_reconciliation(source: Path, report: dict) -> dict:
     capture = cv2.VideoCapture(str(source))
     detector = cv2.ORB_create(nfeatures=MAX_FEATURES, edgeThreshold=12, fastThreshold=12)
     edge_scratch = TextureGridScratch()
-    previous, previous_foregrounds = [], []
-    foreground_seconds = 0
-    try:
+    previous = []
+    foreground = ForegroundPass(stats['foreground'])
+    evidence = []
+    from voice_studio.vision.scene.review_decode import decode_crops, width
+
+    stamps = sorted(by_stamp.keys() | vehicle_by_stamp.keys())
+    with closing(decode_crops(source, capture, stamps, cv2)) as stream, ExitStack() as stack:
         if not capture.isOpened():
+            capture.release()
             stats['status'] = 'source-unavailable'
             return result
-        for stamp in sorted(by_stamp.keys() | vehicle_by_stamp.keys()):
-            capture.set(cv2.CAP_PROP_POS_MSEC, stamp)
-            ok, image = capture.read()
-            if not ok:
+        pool = None
+        pending = deque()
+        if (os.getenv("AG_DAG_REVIEW_FAST") == "1" and foreground_objects
+                and len(stamps) >= 8 and width(capture, cv2) > 1):
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
+        for stamp, image in stream:
+            if image is None:
                 continue
             if stamp in vehicle_by_stamp:
                 siblings, vehicles = vehicle_by_stamp[stamp]
@@ -242,37 +318,29 @@ def prepare_object_reconciliation(source: Path, report: dict) -> dict:
             if stamp not in by_stamp:
                 continue
             stats['decodedFrames'] += 1
-            current, current_foregrounds = [], []
+            current = []
+            if pool is not None:
+                masks = [item for item in by_stamp[stamp] if id(item) in foreground_objects]
+                if masks:
+                    # Retain at most two extra source images, including the running one.
+                    if len(pending) == 2:
+                        pending.popleft().result()
+                    pending.append(pool.submit(foreground.measure, image, stamp, masks))
             for item in by_stamp[stamp]:
-                if id(item) in foreground_objects and foreground_seconds < FOREGROUND_BUDGET_SECONDS:
-                    started = perf_counter()
-                    observation = measure_foreground_matches(image, item, stamp, previous_foregrounds, stats['foreground'])
-                    foreground_seconds += perf_counter() - started
-                    if observation is not None:
-                        current_foregrounds.append(observation)
+                if pool is None and id(item) in foreground_objects:
+                    foreground.measure(image, stamp, [item])
                 features = crop_features(image, item.get('box', []), detector, edge_scratch=edge_scratch)
                 stats['describedCrops'] += 1
                 if features is None:
                     continue
-                if features[3]:
-                    item["objectEdgeProfile"] = features[3]
-                matches = []
-                for old_stamp, old, descriptor in candidate_views(previous, item, stamp):
-                    stats['comparisons'] += 1
-                    metrics = compare_parts(descriptor, features)
-                    if metrics:
-                        matches.append({'timeMs': old_stamp, 'label': old['label'],
-                                        'box': list(old['box']), **metrics})
-                matches.sort(key=lambda pair: (-pair['inliers'], -pair['inlierFraction'], pair['timeMs']))
-                if matches:
-                    item['objectPartMatches'] = matches[:3]
-                    stats['measuredPairs'] += len(item['objectPartMatches'])
+                evidence.append((item, part_evidence(previous, item, stamp, features, stats)))
                 current.append((stamp, item, features))
             previous = (previous + current)[-MAX_GALLERY:]
-            previous_foregrounds.extend(current_foregrounds)
-        stats['foreground']['timeBudgetReached'] = foreground_seconds >= FOREGROUND_BUDGET_SECONDS
+        for task in pending:
+            task.result()
+        for item, fields in evidence:
+            item.update(fields)
+        stats['foreground']['timeBudgetReached'] = foreground.seconds >= FOREGROUND_BUDGET_SECONDS
         if stats['measuredPairs'] or stats['vehicleColorCrops']:
             stats['status'] = 'measured'
-    finally:
-        capture.release()
     return result

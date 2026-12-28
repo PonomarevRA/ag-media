@@ -52,6 +52,8 @@ def profile_upload(fn):
             if event.get("state") in {"partial", "failed"}:
                 run.partial = True
             name = event.get("stage")
+            if name == "whisper" and event.get("state") == "done":
+                run.speech_done.set()
             elapsed = event.get("elapsedMs")
             if isinstance(name, str) and isinstance(elapsed, (int, float)) and elapsed > 0:
                 if event.get("state") in {"done", "partial", "failed"}:
@@ -71,10 +73,46 @@ def profile_upload(fn):
             wall = round(1000 * (perf_counter() - start), 2)
             if run.trial is not None:
                 run.trial.finish(run, wall, result)
+            if run.stream is not None:
+                run.stream.finish(run, wall, result)
             if os.getenv("AG_MEDIA_FLOW_TIMELINE", "1") == "1":
                 clock = run.timeline(intervals)
+                if os.getenv("AG_DAG_PROFILE") == "1":
+                    report_critical_path(clock, wall)
                 policy.event("flow_timeline", wall_ms=wall, stages=rank(clock),
                              intervals=[[k, round(a, 2), round(b, 2)] for k,a,b in clock])
             return result
 
     return measured
+
+
+# Only dependencies observed as finish-to-start in this request contribute.
+# The speculative scene never depends on diarization or speaker review.
+_DAG = {
+    "audio": ("source-probe",), "shared-decode": ("source-probe",),
+    "whisper": ("audio",), "diarization": ("audio",),
+    "dialogue-pauses": ("whisper", "diarization"),
+    "audio-layers": ("dialogue-pauses", "whisper", "diarization"),
+    "light-asd": ("dialogue-pauses", "whisper", "diarization"),
+    "yunet": ("light-asd",), "speaker-review": ("yunet", "light-asd"),
+    "person-layer": ("speaker-review", "yunet"),
+    "scene-scan": ("shared-decode", "source-probe"),
+    "face-preload": ("shared-decode", "source-probe"),
+    "early_decode": ("scene-scan",), "earlyUi": ("early_decode",), "earlyObjects": ("early_decode",),
+    "scene": ("scene-scan", "early_decode", "face-preload", "earlyUi", "earlyObjects"),
+    "geometry+rhythm": ("scene-scan", "light-asd"),
+    "voice-profiles": ("scene", "person-layer", "speaker-review", "audio-layers"),
+    "dialogue-audit": ("voice-profiles",),
+    "object-review": ("scene", "dialogue-audit", "person-layer"),
+}
+
+
+def report_critical_path(clock, wall):
+    """Report a lower bound from measured work and mark gaps without rescheduling."""
+    try:
+        from ag_container.critical_path import critical_path
+        metrics = critical_path(clock, _DAG, wall)
+    except (ImportError, ValueError):
+        policy.event("dag_unavailable")
+        return
+    policy.event("dag_critical_path", wall_ms=wall, **metrics)

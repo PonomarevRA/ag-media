@@ -115,6 +115,16 @@ class ModelManager:
                 with self.lock:
                     self.closing.discard(name)
 
+    def retire_idle(self, name):
+        """Release one inactive model before a predicted peak, respecting active leases."""
+        with self.lock:
+            entry = self.entries.get(name)
+            if entry is None or entry.users:
+                return False
+            victim = self._remove(name)
+        self._release([victim])
+        return True
+
     def close_idle(self):
         """Release every unused worker without interrupting active requests."""
         with self.lock:

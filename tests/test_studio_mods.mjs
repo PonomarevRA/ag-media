@@ -148,3 +148,17 @@ test("catalog separates the runtime reserve from an indivisible checkpoint", () 
   assert.match(text, /512 МиБ, минимум 1628 МиБ/);
   assert.doesNotMatch(modelFacts({weightPlan: {...weightPlan, reserveMiB: undefined}}), /Резерв/);
 });
+
+test("catalog distinguishes disk usage, live launch estimates and manual simulations", () => {
+  const weightPlan = {mode: "blocked", budgetSource: "live", requiredMiB: 1089, availableMiB: 1000,
+    reserveMiB: 1024, minimumMiB: 65, fullMiB: 65, budgetMiB: 0, reason: "memory"};
+  const live = modelFacts({weightPlan, sizeBytes: 1048576});
+  assert.match(live, /На диске · 1 МиБ.*Недостаточно памяти.*≈ 1089 МиБ ОЗУ, доступно 1000 МиБ/);
+  assert.match(live, /Резерв для работы 1024 МиБ.*Для весов доступно 0 МиБ, минимум 65 МиБ/);
+  const manual = modelFacts({weightPlan: {mode: "full", budgetSource: "simulation", minimumMiB: 65, budgetMiB: 65}});
+  assert.match(manual, /Расчёт по заданному бюджету весов.*Полная загрузка/);
+  assert.doesNotMatch(manual, /ОЗУ|Резерв/);
+  const unknown = modelFacts({weightPlan: {mode: "blocked", reason: "budget_unavailable", budgetMiB: 0}});
+  assert.match(unknown, /Не удалось проверить доступную память/);
+  assert.doesNotMatch(unknown, /доступно 0 МиБ|undefined/);
+});

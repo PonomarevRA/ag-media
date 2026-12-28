@@ -84,7 +84,17 @@ def preflight(model, path):
 
 
 def catalog_plan(key, paths, budget=None):
-    """Preview installed builtins only, without exposing local paths or loading a runtime."""
+    """
+    Preview supported synthesis weights without exposing paths or loading a runtime.
+
+    Args:
+        key: Builtin synthesis model ID.
+        paths: Installed model files, with the primary checkpoint first.
+        budget: Optional simulated weight ceiling in MiB. Omit for live headroom.
+
+    Returns:
+        A staged, full or blocked forecast, or None for an unsupported layout.
+    """
     if not paths or key not in {"f5", "omnivoice"}:
         return None
     path = Path(paths[0])
@@ -94,7 +104,7 @@ def catalog_plan(key, paths, budget=None):
             return None
     else:
         path = path.parent / "model.safetensors"
-    details = {}
+    details = {"budgetSource": "simulation"}
     try:
         if budget is None:
             from voice_studio.core.synthesis_memory import preview

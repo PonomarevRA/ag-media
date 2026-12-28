@@ -32,7 +32,22 @@ LAYER_CAPABILITIES = {
 
 
 def _builtin(mod_id, capability, payload, settings):
-    """Invoke the exact selected checkpoint, preserving the previous native runner."""
+    """
+    Invoke the native runner for a selected builtin provider.
+
+    Args:
+        mod_id: Full builtin identifier from the captured registry.
+        capability: Requested operation family.
+        payload: Native arguments and whether the selection was explicit.
+        settings: Frozen overrides for this provider.
+
+    Returns:
+        Native output for the requested operation. Explicit Whisper selections
+        use the same checkpoint mapping as speech recovery.
+
+    Raises:
+        ModError: The caller requested an unregistered Studio operation.
+    """
     if mod_id == 'builtin.gigaam-v4' and capability == 'speech.asr.ru':
         from voice_studio.speech.gigaam import run_gigaam
         return run_gigaam(payload)
@@ -52,15 +67,12 @@ def _builtin(mod_id, capability, payload, settings):
     args, kwargs = payload['_args'], dict(payload['_kwargs'])
     key = mod_id.removeprefix('builtin.')
     if capability == 'speech.asr':
-        from voice_studio.speech.recognition import MODEL, SMALL_MODEL, RECOVERY_MODEL
+        from voice_studio.core.media_resources import whisper_threads
+        from voice_studio.speech.recognition import whisper_checkpoint
         bound = inspect.signature(function).bind(*args, **kwargs)
         if payload.get('_explicit'):
-            bound.arguments['model'] = {'whisper-base': MODEL, 'whisper-small': SMALL_MODEL,
-                                        'whisper-recovery': RECOVERY_MODEL,
-                                        'whisper-live': MODEL.with_name('ggml-base-q5_1.bin')}[key]
-        if 'threads' in settings:
-            from voice_studio.core.media_resources import stage_threads
-            bound.arguments['threads'] = stage_threads(settings['threads'])
+            bound.arguments['model'] = whisper_checkpoint(mod_id)
+        bound.arguments['threads'] = whisper_threads(bound.arguments['threads'], settings.get('threads'))
         return function(*bound.args, **bound.kwargs)
     if capability == 'audio.classification':
         if key == 'apple-sound':
@@ -183,6 +195,11 @@ def model_provider(capability, default):
                 else:
                     bound = signature.bind(*args, **kwargs)
                     bound.apply_defaults()
+                    if capability == 'speech.asr':
+                        from voice_studio.core.media_resources import whisper_threads
+
+                        # Custom providers receive the same numeric field as before.
+                        bound.arguments['threads'] = whisper_threads(bound.arguments['threads']).count
                     payload = json_payload(dict(bound.arguments))
                 result = snapshot.invoke(capability, payload, default=mod_id)
                 if not builtin_provider(snapshot, capability, selected):

@@ -76,6 +76,6 @@ def primary_worker(folder, request, cv2, prepare, allow_graphics):
 
     allow_ui = bool(request.get("scrollInputs")) and allow_graphics()
     with (ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-primary-ocr") as pool,
-          graphic_prefetch(allow_ui) as graphics):
+          graphic_prefetch(allow_ui, request.get("earlyUi")) as graphics):
         primary = pool.submit(context.run, prepare, folder, request["samples"], cv2)
         yield primary, pool, graphics

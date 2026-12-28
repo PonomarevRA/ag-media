@@ -266,16 +266,23 @@ class Handler(LoopbackRequestHandler):
         registry = getattr(self.server, "analysis_runs", None) if track_run else None
         scope = registry.track() if registry is not None else nullcontext()
         with scope as run, Handler.media_analysis_upload(self, limit, run) as path:
-            def analyze(emit=ignore_progress):
+            def perform(emit):
                 """Apply one analysis and send its measured status independently of partial media."""
                 studio = self.server.studio
                 digest = None
 
                 def record_progress(event):
                     """Record stage state before forwarding the original progressive event."""
-                    check_cancelled()
+                    if not run.committing:
+                        check_cancelled()
                     run.observe(event)
-                    emit(event)
+                    try:
+                        emit(event)
+                    except (BrokenPipeError, ConnectionResetError):
+                        # After commit, finish the run before attempting terminal delivery.
+                        # Storage exceptions still propagate from remember_profiles.
+                        if not run.committing:
+                            raise
 
                 notify = record_progress if run is not None else emit
 
@@ -307,6 +314,9 @@ class Handler(LoopbackRequestHandler):
                             digest = source_digest()
                             detected = result["language"]
                             graph = studio.transcripts.recover(detected, digest, result)
+                            check_cancelled()
+                            if run is not None:
+                                run.begin_commit()
                             try:
                                 studio.transcripts.remember_profiles(detected, digest, result)
                             except sqlite3.Error:
@@ -314,18 +324,42 @@ class Handler(LoopbackRequestHandler):
                             if not graph["decisions"] and not result.get("speakerProfileIndex"):
                                 progress_stage["state"] = "skipped"
                     if run is not None:
+                        if not context:
+                            run.begin_commit()
                         run.finish(layers=result.get("analysisStages"))
                         result = {**result, "pipeline": run.snapshot()}
                     return result
-            cancel_event = run.cancel_event if run is not None and progress else None
-            with analysis_cancellation(cancel_event, connection=getattr(self, "connection", None)):
-                if progress:
-                    if run is None:
-                        self.stream_analysis(analyze)
-                    else:
-                        self.stream_analysis(analyze, run)
+
+            def analyze(emit=ignore_progress):
+                """Bind both transports after upload so even an early stop has a terminal record."""
+                event = run.cancel_event if run is not None else None
+                with analysis_cancellation(event, connection=getattr(self, "connection", None)):
+                    try:
+                        return perform(emit)
+                    except (BrokenPipeError, ConnectionResetError):
+                        raise
+                    except Exception as error:
+                        if run is not None:
+                            run.finish(error)
+                            if run.snapshot()["status"] == "cancelled":
+                                raise AnalysisCancelled("Анализ отменён.") from error
+                        raise
+
+            if progress:
+                if run is None:
+                    self.stream_analysis(analyze)
                 else:
-                    self.reply(200, analyze())
+                    self.stream_analysis(analyze, run)
+                return
+            try:
+                result = analyze()
+            except AnalysisCancelled as error:
+                if run is None:
+                    raise
+                run.finish(error)
+                self.reply(409, {"cancelled": True, "error": str(error), "pipeline": run.snapshot()})
+            else:
+                self.reply(200, result)
 
     @contextmanager
     def media_analysis_upload(self, limit, run):
@@ -373,9 +407,9 @@ class Handler(LoopbackRequestHandler):
         try:
             result = analyze(emit=notify)
             check_cancelled()
-        except AnalysisCancelled:
+        except AnalysisCancelled as error:
             if run is not None:
-                run.finish()
+                run.finish(error)
                 notify({"cancelled": True, "pipeline": run.snapshot()})
         except (BrokenPipeError, ConnectionResetError):
             raise

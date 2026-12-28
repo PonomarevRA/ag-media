@@ -9,7 +9,10 @@ import wave
 
 from voice_studio.audio.pauses import quiet_spans
 from voice_studio.core.analysis_stages import ignore_progress, stage
-from voice_studio.speech.recognition import MODEL, RECOVERY_MODEL, ready, run_whisper
+from voice_studio.mod_runtime import builtin_provider, execution_scope
+from voice_studio.speech.recognition import (
+    MODEL, RECOVERY_MODEL, ready, run_whisper, whisper_checkpoint, whisper_mod_for_model,
+)
 
 TARGET_WINDOW_MS = 8_000
 MIN_WINDOW_MS = 5_000
@@ -233,20 +236,60 @@ def review_windows(jobs, windows, language, model, native, stronger, on_prefix, 
     return candidates, primary_done
 
 
+def _recovery_model(snapshot):
+    """
+    Resolve the decoder and its English insertion policy before any repair.
+
+    Args:
+        snapshot: Frozen provider selection shared by every pass of this clip.
+
+    Returns:
+        Checkpoint, diagnostic identity and whether English-only repairs are trusted.
+        User providers own their weights and receive no unrelated native checkpoint.
+
+    Raises:
+        ModError: The selected provider is unavailable or incompatible.
+    """
+    fallback = RECOVERY_MODEL if ready(RECOVERY_MODEL) else MODEL
+    provider = snapshot.selected("speech.asr", default=whisper_mod_for_model(fallback))
+    if not builtin_provider(snapshot, "speech.asr", provider):
+        variant = snapshot.selected_model("speech.asr") or provider
+        return None, {"provider": provider, "model": variant}, False
+    checkpoint = whisper_checkpoint(provider)
+    stronger = provider == "builtin.whisper-recovery"
+    label = "whisper-turbo" if stronger else provider.removeprefix("builtin.")
+    return checkpoint, {"provider": provider, "model": label}, stronger
+
+
 def recover_clip(wav, work, cues, language, *, emit=ignore_progress, on_prefix=None):
-    """Return the original clean cues plus selective repairs and unresolved time ranges."""
+    """
+    Repair unreliable cues with one frozen provider across primary and alternate passes.
+
+    Args:
+        wav: Original PCM file whose clock defines the cue boundaries.
+        work: Directory for extracted retry windows and decoder output.
+        cues: Ordered transcript rows with millisecond offsets.
+        language: Clip language used to check the writing system.
+        emit: Progress callback for the current recovery stage.
+        on_prefix: Optional callback for early validated repairs.
+
+    Returns:
+        Ordered cues and diagnostics with unresolved intervals, or the original
+        cues and no diagnostics when no repair is needed.
+
+    Raises:
+        ModError: A selected provider is invalid or fails its batch contract.
+    """
     spans, indices = retry_spans(cues, language)
     if not spans:
         return cues, None
     native = SCRIPT_HINTS.get(language)
-    stronger = ready(RECOVERY_MODEL)
-    model = RECOVERY_MODEL if stronger else MODEL
     retry_language = language if native else "auto"
-    diagnostics = {"model": "whisper-turbo" if stronger else "whisper-base", "language": retry_language,
-                   "retried": [], "unresolved": []}
-    unresolved = diagnostics["unresolved"]
     recovered = []
-    with stage(emit, "whisper-recovery") as progress:
+    with execution_scope() as snapshot, stage(emit, "whisper-recovery") as progress:
+        model, diagnostics, stronger = _recovery_model(snapshot)
+        unresolved = []
+        diagnostics.update(language=retry_language, retried=[], unresolved=unresolved)
         progress["detail"] = diagnostics["model"]
         # Use measured quiet boundaries when available, without relying on ASR to choose them.
         try:

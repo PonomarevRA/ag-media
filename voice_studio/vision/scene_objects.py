@@ -1,6 +1,7 @@
 """Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime."""
 
 from voice_studio.mod_runtime import model_resource, is_replacement
+from voice_studio.vision.frame_pool import resized_frame, scratch_lease
 from voice_studio.vision.portable_nano import HEADS, QualifiedSession
 from voice_studio.vision.object_tracking_contract import TRACKING_PROPOSAL_SCORE
 
@@ -144,6 +145,7 @@ class ObjectDetector:
         """Bind an already resolved model to private buffers and request state."""
         self.weights = weights
         self.prepared = []
+        self.region_proposals = None
         self.reuse_views = reuse_views
         self.previous_view = None
         self.primary_history = None
@@ -208,6 +210,14 @@ class ObjectDetector:
                 if score == threshold and view.shape == resized.shape and cv2.norm(view, resized, cv2.NORM_INF) == 0:
                     self.prepared.pop(index)
                     return objects
+        if not people and not options and getattr(self, 'region_proposals', None):
+            from voice_studio.vision.scene.region_prefetch import crop_key
+
+            objects = self.region_proposals.pop(crop_key(resized), None)
+            if objects is not None:
+                # Attribute this real forward from the private worker once, to its consumer.
+                self.model_runs += 1
+                return objects
         return self.detect_resized_view(resized, people, **options)
 
     def clear_view_cache(self):
@@ -320,10 +330,23 @@ class ObjectDetector:
         scaled_h, scaled_w = resized.shape[:2]
         left, top = (SIDE - scaled_w) // 2, (SIDE - scaled_h) // 2
         scratch = self.input_scratch()
-        if self.compute is None:
-            data = scratch.prepare(resized, left, top)
-        else:
-            data = self.compute.run("letterbox", lambda x: scratch.prepare(x, left, top), resized)
+        # A boundary retry still reads the original tensor inside decode_view.
+        with scratch_lease((1, 3, SIDE, SIDE), np.float32) as target:
+            def prepare(image):
+                """Write the active slot directly, retaining lane-local fallback semantics."""
+                if target is None:
+                    return scratch.prepare(image, left, top)
+                scratch.prepare(image, left, top, target=target[0])
+                return target
+
+            if self.compute is None:
+                data = prepare(resized)
+            else:
+                data = self.compute.run("letterbox", prepare, resized)
+            return self._infer_view(data, resized, people, minimum_score)
+
+    def _infer_view(self, data, resized, people, minimum_score):
+        """Consume one normalized tensor synchronously, including any reference retry."""
         self.model_runs += 1
 
         def reference():
@@ -404,7 +427,7 @@ def resize_view(image):
     """Produce the same aspect-preserving model view for foreground and queued calls."""
     height, width = image.shape[:2]
     scale = SIDE / max(width, height)
-    return cv2.resize(image, (round(width * scale), round(height * scale)))
+    return resized_frame(image, (round(width * scale), round(height * scale)), cv2)
 
 
 def object_sectors(width, height):

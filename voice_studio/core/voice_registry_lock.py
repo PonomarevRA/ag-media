@@ -6,6 +6,8 @@ from pathlib import Path
 from threading import Lock
 from time import monotonic, sleep
 
+from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled
+
 try:
     import fcntl
 except ImportError:
@@ -24,15 +26,17 @@ def registry_writer(path, *, timeout=120):
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = monotonic() + timeout
     if fcntl is None:
-        if not FALLBACK_LOCK.acquire(timeout=timeout):
+        if not acquire_for_analysis(FALLBACK_LOCK, timeout):
             raise TimeoutError('Голосовой профиль занят другой задачей.')
         try:
+            check_cancelled()
             yield
         finally:
             FALLBACK_LOCK.release()
         return
     with path.with_name(path.name + '.writer.lock').open('a') as handle:
         while True:
+            check_cancelled()
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -40,6 +44,7 @@ def registry_writer(path, *, timeout=120):
                 if monotonic() >= deadline:
                     raise TimeoutError('Голосовой профиль занят другой задачей.') from None
                 sleep(min(.05, max(0, deadline - monotonic())))
+        check_cancelled()
         yield
 
 

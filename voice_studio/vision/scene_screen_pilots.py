@@ -8,6 +8,7 @@ from time import perf_counter
 
 import cv2
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_objects import iou
 from voice_studio.vision.scene_sampling import evenly_spaced
 from voice_studio.mods.errors import ModError
@@ -110,7 +111,7 @@ def sample_panel_gaps(folder, request, candidates, interfaces, decode_samples):
     additions = []
     for index, (shot, stamp, ordinal, hint) in enumerate(frames):
         path = target / f"{index:04}.jpg"
-        image = cv2.imread(str(path)) if path.is_file() else None
+        image = read_frame(path, cv2) if path.is_file() else None
         if image is None:
             continue
         panel = matching_panel(image, hint) if hint.get("changeAssisted") else None
@@ -183,7 +184,7 @@ def measure_small_controls(folder, request, interfaces, source_frames, decode_sa
     added = checked = failed = 0
     for index, (_, panels) in enumerate(selected):
         path = native / f"{index:04}.png"
-        image = cv2.imread(str(path)) if path.is_file() else None
+        image = read_frame(path, cv2) if path.is_file() else None
         if image is None:
             failed += 1
             continue

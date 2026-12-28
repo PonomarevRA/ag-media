@@ -8,6 +8,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.ocr_frame_quality import measure_ocr_frame
 from voice_studio.vision.recognition_input_policy import ocr_selection_mode, suspend_adaptive_inputs
 from voice_studio.vision.scene_ocr import FULL, recognize
@@ -63,7 +64,7 @@ def display_band(width, height):
 
 def measure_display(stamp, shot, path, item):
     """Verify the quadrilateral, then measure quality in rectified coordinates."""
-    image = cv2.imread(str(path))
+    image = read_frame(path, cv2)
     if image is None:
         return None
     label = item["label"]

@@ -4,6 +4,7 @@ from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 import os
+import sys
 from threading import Event
 
 from voice_studio.core.analysis_cancel import POLL_SECONDS, analysis_cancellation, check_cancelled
@@ -57,7 +58,23 @@ def ordered_windows(plan, command, imports, measure):
     from voice_studio.inference_pilot import event, enabled
     from voice_studio.vision.activity_startup import join_font_scan
     width = activity_lanes(len(plan))
+    from voice_studio.vision.early_activity import CURRENT, take_workers
+    adaptive = enabled() and bool(os.getenv("AG_DAG_RSS_MIB"))
+    if adaptive:
+        from voice_studio.stream_resources import prepare_scoring, scoring_lanes
+        width = scoring_lanes(width, CURRENT.get(), plan, command)
+        prepare_scoring(width)
     event("activity_schedule", lanes=width, windows=len(plan))
+    if width == 1 and adaptive:
+        ready = take_workers(plan, command, width)
+        if ready:
+            try:
+                for window in plan:
+                    check_cancelled()
+                    yield measure(window, ready[0])
+            finally:
+                ready[0].close_child()
+            return
     if width == 1:
         with ActivityWorkerSession(command, imports) as worker:
             for window in plan:
@@ -73,7 +90,6 @@ def ordered_windows(plan, command, imports, measure):
             return measure(window, worker)
 
     with ExitStack() as stack:
-        from voice_studio.vision.early_activity import take_workers
         workers = take_workers(plan, command, width)
         if workers is None:
             workers = make_workers(stack, command, imports, width)
@@ -117,8 +133,17 @@ def make_workers(stack, command, imports, width):
     """Allocate a private session per lane within the active upload lifetime."""
     from voice_studio.core.media_resources import resource_override
     workers = [stack.enter_context(ActivityWorkerSession(command, imports)) for _ in range(width)]
-    for worker in workers:
+    for index, worker in enumerate(workers):
         worker.prepared = set()
+        if os.getenv("AG_DAG_RSS_MIB") and width > 1:
+            # Each process already runs several CPU kernels in parallel. Do not
+            # multiply the BLAS thread pools inside every native inference lane.
+            for var in ("VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
+                worker.env.setdefault(var, "1")
+            compact = width == 3 and os.getenv("AG_DAG_KEEP_PREPARED") == "1"
+            if sys.platform == "darwin" and (compact or index):
+                # When retaining a third session, keep all large allocator caches cold.
+                worker.env.setdefault("MallocLargeCache", "0")
         worker.env["AG_MEDIA_FLOW_FACE_LANES"] = str(width)
         if width > 2:
             worker.env["AG_MEDIA_VISION_BATCH"] = str(resource_override("AG_MEDIA_VISION_BATCH", 3))

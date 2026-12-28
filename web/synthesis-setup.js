@@ -86,7 +86,8 @@ export function mountTrialCatalog(find, request, refreshStudio, reportError) {
       return;
     }
     // Only live plans can change while installation and provider IDs stay the same.
-    if ([...providers.values()].some(item => item.weightPlan?.availableMiB != null)) {
+    if ([...providers.values()].some(item =>
+      item.weightPlan?.budgetSource === "live" || item.weightPlan?.availableMiB != null)) {
       read.retryAt = Date.now() + 30000;
     }
     if (read.updateBudget) {

@@ -176,6 +176,10 @@ def _exclusion(row, language, budget):
     if "weightPlan" in row:
         plan = row["weightPlan"]
         if plan["mode"] == "blocked":
+            if plan.get("reason") == "budget_unavailable":
+                return "Не удалось проверить доступную память"
+            if plan.get("reason") == "weight_limit":
+                return "Лимит весов ниже минимума для запуска"
             if plan["fullMiB"] == plan["minimumMiB"]:
                 return f"Для полной загрузки нужно {plan['fullMiB']} МиБ, доступно {plan['budgetMiB']} МиБ"
             return "Недостаточно памяти для одного блока"

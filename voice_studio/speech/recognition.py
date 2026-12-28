@@ -5,7 +5,9 @@ from voice_studio.core import memory_budget
 from voice_studio.core.inference_memory import whisper_mib
 from voice_studio.model_manager import MANAGER
 from voice_studio.core.analysis_cancel import acquire_for_analysis, check_cancelled, kill_worker, run_analysis_process
-from voice_studio.core.media_resources import host_memory_mib, host_threads, pilot_resources
+from voice_studio.core.media_resources import (
+    WhisperThreads, host_memory_mib, host_threads, pilot_resources, resource_override, whisper_threads,
+)
 from voice_studio.mod_runtime import current_snapshot, model_provider
 
 import json
@@ -49,15 +51,15 @@ def transcribe(root, language, audio, *, deadline=None):
 
 
 def recognize_file(wav, output, language, words=False, timeout=90, wait=30, timestamps=True, *,
-                   model=None, threads=4, translate=False):
-    """Run Whisper on prepared mono 16 kHz PCM and return timed segments."""
+                   model=None, threads=None, translate=False):
+    """Return timed segments on mono 16 kHz PCM. Omit threads to allow calibrated selection."""
     return recognize_result(wav, output, language, words, timeout, wait, timestamps,
                             model=model, threads=threads, translate=translate)["transcription"]
 
 
 def recognize_result(wav, output, language, words=False, timeout=90, wait=30, timestamps=True, *,
-                     model=None, threads=4, translate=False):
-    """Read Whisper's timed transcript and native language result from the same pass."""
+                     model=None, threads=None, translate=False):
+    """Read timed text and detected language together, preserving an explicit thread ceiling."""
     options = ["-sow", "-ml", "1"] if words else ([] if timestamps else ["-nt"])
     if translate:
         options.append("-tr")
@@ -76,8 +78,35 @@ def _confident_language(log, language):
     return code.decode("ascii") == language and 0.95 <= float(score) <= 1.0
 
 
+def _record_whisper_threads(stage, policy, threads):
+    """Record the CPU limits and final width without audio paths or transcript data."""
+    if inference_pilot.enabled():
+        inference_pilot.event("whisper_threads", stage=stage, requested=policy.requested,
+                              configured=policy.configured, capacity=policy.capacity, threads=threads)
+
+
 def detect_whisper_language(wav, output, model=None, threads=4, *, require_confidence=False):
-    """Identify the language from Whisper's first 30 seconds without decoding text."""
+    """
+    Identify the language in the first 30 seconds under the captured provider's CPU limit.
+
+    Args:
+        wav: Mono input clip or an isolated probe from one end of a clip.
+        output: Output prefix for the temporary language report.
+        model: Whisper checkpoint, defaulting to Base.
+        threads: Caller ceiling for this probe.
+        require_confidence: Require a matching high-confidence diagnostic from the CLI.
+
+    Returns:
+        The detected language, or None if the probe is unavailable or inconclusive.
+
+    Raises:
+        ValueError: An explicit caller limit is not a positive integer.
+        ModError: The selected speech provider is unavailable.
+    """
+    # Probes call the CLI directly, so they must read the same snapshot as model_provider.
+    settings = current_snapshot().selected_settings("speech.asr", default=whisper_mod_for_model(model))
+    policy = whisper_threads(threads, settings.get("threads"))
+    threads = policy.count
     model = MODEL if model is None else model
     if not ready(model) or not acquire_for_analysis(LOCK, 15):
         return None
@@ -87,6 +116,7 @@ def detect_whisper_language(wav, output, model=None, threads=4, *, require_confi
         command = [str(binary), "-m", str(model), "-f", str(wav), "-l", "auto", "-dl",
                    "-d", "30000", "-ng", "-t", str(threads), "-oj", "-of", str(prefix)]
         with memory_budget.reserve(whisper_mib(model)):
+            _record_whisper_threads("language", policy, threads)
             run = run_analysis_process(command, check=True, timeout=30, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.PIPE if require_confidence else subprocess.DEVNULL)
         result = read_whisper_output(prefix).get("result")
@@ -128,7 +158,7 @@ def recovery_workers(jobs, threads):
     if len(jobs) < 4 or os.getenv("VOICE_ASR_PARALLEL", "1") == "0":
         return 1
     budget = pilot_resources()
-    cores = budget.threads if budget else host_threads()
+    cores = budget.threads if budget else resource_override("VOICE_CPU_BUDGET", host_threads())
     memory = budget.memory_mib if budget else host_memory_mib()
     return 2 if cores >= 2 * threads + 4 and memory >= 16384 else 1
 
@@ -196,6 +226,27 @@ def watch_whisper_windows(command, jobs, timeout, on_window, *, second=None):
             kill_worker(child, isolated=False)
     collect()
     return results
+
+
+def whisper_checkpoint(mod_id):
+    """
+    Return the configured CLI checkpoint for a builtin Whisper provider.
+
+    Args:
+        mod_id: Full provider ID verified by the captured mod registry.
+
+    Returns:
+        The path used both for recovery decisions and explicit CLI overrides.
+
+    Raises:
+        KeyError: The builtin has no Whisper checkpoint mapping.
+    """
+    return {
+        "builtin.whisper-base": MODEL,
+        "builtin.whisper-small": SMALL_MODEL,
+        "builtin.whisper-recovery": RECOVERY_MODEL,
+        "builtin.whisper-live": MODEL.with_name("ggml-base-q5_1.bin"),
+    }[mod_id]
 
 
 def whisper_mod_for_model(model):
@@ -463,32 +514,59 @@ def _hardware_route(jobs, language, options, model, threads, timeout, on_window)
 
 @model_provider('speech.asr', whisper_mod)
 def run_whisper(jobs, language, options, model, threads, timeout, wait, *, on_window=None):
-    """Give explicit staged loading priority over resident, Metal and ordinary CLI routes."""
+    """
+    Select a native decoder and preserve its thread budget through all attempts.
+
+    Args:
+        jobs: Ordered input WAV paths and output prefixes.
+        language: Whisper language code or auto.
+        options: Decoder flags shared by this batch.
+        model: Checkpoint path or None for Base.
+        threads: Explicit width, None for calibration or the provider's captured limits.
+        timeout: Batch timeout in seconds, if bounded.
+        wait: Maximum lock wait in seconds.
+        on_window: Optional callback for completed independent recovery windows.
+
+    Returns:
+        Ordered decoder reports, possibly incomplete for windowed recovery.
+
+    Raises:
+        ValueError: The model is unavailable, the lock times out or decoding fails.
+    """
+    policy = threads if isinstance(threads, WhisperThreads) else whisper_threads(threads)
+    threads = policy.count
     model = MODEL if model is None else model
-    if whisper_staged.requested():
-        return _staged_whisper(jobs, language, options, model, threads, timeout, wait, on_window)
-    if not ready(model):
+    staged = whisper_staged.requested()
+    if not staged and not ready(model):
         raise ValueError("Локальная модель Whisper недоступна.")
+    schedule = None
+    if not staged and policy.automatic:
+        schedule = _hardware_route(jobs, language, options, model, threads, timeout, on_window)
+    if schedule is not None:
+        threads = min(schedule.threads, policy.capacity)
+    _record_whisper_threads("decode", policy, threads)
+    if staged:
+        return _staged_whisper(jobs, language, options, model, threads, timeout, wait, on_window)
     shadow = None
     deadline = None
-    schedule = _hardware_route(jobs, language, options, model, threads, timeout, on_window)
     batch = os.getenv("AG_MEDIA_WHISPER_BATCH") == "1"
     if schedule is not None:
-        # Four can be a measured width as well as the legacy default. Keep its origin on retry.
-        batch, threads = schedule.whisper, schedule.threads
+        batch = schedule.whisper and threads == schedule.threads
+    # A four-thread caller limit must never be mistaken for the tunable default.
+    fixed = schedule is not None or not policy.automatic
     if batch and timeout == 600:
         deadline = monotonic() + timeout
         try:
             device = os.getenv("AG_MEDIA_WHISPER_DEVICE", "cpu")
             shadow = _resident_whisper(jobs, language, options, model, threads, timeout, wait,
-                                       on_window, device, deadline, scheduled=schedule is not None)
+                                       on_window, device, deadline, scheduled=fixed)
         except subprocess.TimeoutExpired as error:
             raise ValueError("Whisper не смог расшифровать запись.") from error
         if shadow is not None and device == "cpu":
             inference_pilot.event("whisper_selected", backend="cpu-resident", model=model.name)
             return [shadow]
     results = _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_window, deadline,
-                             scheduled=schedule is not None)
+                             scheduled=fixed)
     if shadow is not None:
         # Metal changes some timestamps and words. Keep this an observation-only lane.
         equal = all(shadow.get(k) == results[0].get(k) for k in ("result", "transcription"))
@@ -542,7 +620,7 @@ def _stock_whisper(jobs, language, options, model, threads, timeout, wait, on_wi
                 return _run_qualified_whisper(binary, [*args, *parallelism], command, jobs[0], model, started + timeout)
             finally:
                 MANAGER.gpu_slot.release()
-        inference_pilot.event("whisper_selected", backend="cpu", model=model.name)
+        inference_pilot.event("whisper_selected", backend="cpu", model=model.name, threads=threads)
         # Only context-free recovery windows may be split. Regular clips share
         # decoder history, so they must remain in the original process.
         if parallel:

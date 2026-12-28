@@ -146,7 +146,13 @@ def detect_source_frames(source, create_detector, sampling, *, weights=None, siz
             if width and not is_replacement("vision.faces", "builtin.yunet"):
                 yield from tensor_detections(source, weights, create_detector, workers=count, width=width)
                 return
-            yield from parallel_detections(source, create_detector, workers=count, reuse_identical=True)
+            depth = 2 * count
+            if preparing and os.getenv("AG_DAG_FRAME_LEAD") == "1":
+                from voice_studio.stream_resources import target_mib
+                from voice_studio.vision.activity.frames import detection_depth
+                depth = detection_depth(count, size, MANAGER.plan(), target_mib())
+            yield from parallel_detections(source, create_detector, workers=count, reuse_identical=True,
+                                           depth=depth)
             return
     elif sampling == "dense":
         if workers == "3" and cores >= 10:
@@ -163,7 +169,7 @@ def detect_source_frames(source, create_detector, sampling, *, weights=None, siz
             yield sample, detector.detect(sample.color)[1], True
 
 
-def parallel_detections(source, create_detector, *, workers=2, reuse_identical=False):
+def parallel_detections(source, create_detector, *, workers=2, reuse_identical=False, depth=None):
     """Keep ordered source frames in a bounded queue with one YuNet per thread."""
     state = local()
 
@@ -183,7 +189,8 @@ def parallel_detections(source, create_detector, *, workers=2, reuse_identical=F
             result = result.copy()
         return sample, result, True
 
-    depth = 2 * workers if reuse_identical else 4
+    if depth is None:
+        depth = 2 * workers if reuse_identical else 4
     previous = future = None
     repeats = count = 0
     with ThreadPoolExecutor(max_workers=workers, initializer=initialize, thread_name_prefix="yunet") as executor:
@@ -205,7 +212,7 @@ def parallel_detections(source, create_detector, *, workers=2, reuse_identical=F
             yield ordered(pending.popleft())
     if reuse_identical:
         from voice_studio.inference_pilot import event
-        event("yunet_batch", workers=workers, frames=count, identical=repeats)
+        event("yunet_batch", workers=workers, frames=count, identical=repeats, depth=depth)
 
 
 def scan_tracks(detections_by_frame, signatures, frames, width, height, pilot=None, expressions=None):
@@ -369,8 +376,8 @@ def build_features(frames, track, samples, *, scratch=None, acoustic=None):
     if scratch is None:
         scratch = CropScratch(frames.shape)
     for index in range(count):
-        frames.read_into(frame_indices[index], scratch.frame_bytes)
-        crop = mouth_crop(scratch.frame, sizes[index], centers_x[index], centers_y[index], scratch=scratch)
+        frame = frames.borrow(frame_indices[index], scratch)
+        crop = mouth_crop(frame, sizes[index], centers_x[index], centers_y[index], scratch=scratch)
         cv2.resize(crop, (224, 224), dst=scratch.resized)
         crops[index] = scratch.resized[56:168, 56:168]
     return crops, mfcc[:count * 4]
@@ -384,7 +391,9 @@ def load_model(weights_path):
 
     # Six threads capture most of the measured CPU speedup on larger hosts.
     cores = stage_threads(host_threads())
-    torch.set_num_threads(min(cores, 6 if cores >= 10 else 4))
+    from voice_studio.core.media_resources import resource_override
+    threads = min(cores, 6 if cores >= 10 else 4)
+    torch.set_num_threads(resource_override("AG_DAG_SCORE_THREADS", threads))
     weights = torch.load(weights_path, map_location='cpu', weights_only=True)
     network = ASD_Model()
     classifier = lossAV()
@@ -505,8 +514,10 @@ def prepare_scan(args, storage):
                                 args.person_pilot_offset, args.person_pilot_model, args.yunet,
                                 count_only=args.person_pilot_count_only)
     expressions = ExpressionClassifier(getattr(args, "expressions_model", None))
-    scan = load_frames(args.video, args.yunet, signatures, storage, args.yunet_sampling, pilot, expressions,
-                       preparing=bool(args.prepare))
+    from voice_studio.vision.resident_video import native_scope
+    with native_scope(pilot.source if pilot else None, pilot.formats if pilot else None):
+        scan = load_frames(args.video, args.yunet, signatures, storage, args.yunet_sampling, pilot, expressions,
+                           preparing=bool(args.prepare))
     return signatures, scan
 
 
@@ -515,6 +526,11 @@ def run(args, *, include_identity=False, clothing_worker=None, pending=None, sta
     start = perf_counter()
     if startup is not None:
         startup.begin(args)
+    if not args.prepare:
+        from voice_studio.vision.decoder_session import current
+        session = current()
+        if session:
+            session.discard()
     if args.prepare and pending is not None:
         masks = os.environ.get("AG_MEDIA_SCENE_MASKS") == "1"
         if len(pending) >= (3 if masks else 2) or args.prepare in pending:
@@ -576,6 +592,11 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     if os.getenv("AG_MEDIA_ASD_BATCH") == "1" and not is_replacement("vision.active-speaker", "builtin.light-asd"):
         from voice_studio.workers import asd_batch
         batch = asd_batch.select(asd_compute, weights)
+    shared_audio = None
+    if (os.getenv("AG_DAG_ASD_FAST") == "1" and batch is None and route.scorer is not None
+            and not is_replacement("vision.active-speaker", "builtin.light-asd")):
+        from voice_studio.workers.asd_window_audio import attach_window_audio
+        shared_audio = attach_window_audio(route)
     activity = {}
     threshold = getattr(args, "activity_change_threshold", None)
     remaining = MAX_RECHECKS if threshold or (color and color.mouth) else 0
@@ -609,7 +630,8 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
     can_overlap = cores >= 14 and 2 * torch.get_num_threads() + 2 <= cores
     audio_scope = ThreadPoolExecutor(max_workers=1, thread_name_prefix="light-asd-audio") if can_overlap else nullcontext()
     batch_scope = closing(batch) if batch is not None else nullcontext()
-    with batch_scope, torch.inference_mode(), audio_scope as audio_worker:
+    pixel_scope = frames.scoring() if isinstance(frames, GrayFrames) else nullcontext()
+    with batch_scope, torch.inference_mode(), pixel_scope, audio_scope as audio_worker:
         for number, track in enumerate(tracks, 1):
             if len(track) < 12:
                 continue
@@ -654,7 +676,10 @@ def score_spans(args, frames, tracks, aliases, spans, color=None):
                         result["changeReview"] = 1
                         rechecks["accepted"] += 1
                     span['candidates'].append(result)
+    if shared_audio is not None:
+        inference_pilot.event("asd_audio_reuse", hits=shared_audio.hits, misses=shared_audio.misses)
     inference_pilot.event("asd_scores", tracks=len(activity), model_calls=model_calls, frames=scored_frames,
+                          gray_views=getattr(frames, "views", 0),
                           mfcc_hits=acoustic.cache_info().hits if acoustic is not None else 0,
                           ready_ms=round((ready - started) * 1000), features_ms=round(feature_time * 1000),
                           score_ms=round(score_time * 1000), elapsed_ms=round((perf_counter() - started) * 1000))
@@ -818,15 +843,18 @@ def serve_windows():
     from contextlib import redirect_stdout
     from voice_studio.workers.asd_startup import WorkerStartup
 
+    from voice_studio.vision.decoder_session import worker_decoders
     output = sys.stdout
     pending = {}
-    with clothing_worker_session() as clothing, closing(WorkerStartup()) as startup:
+    with clothing_worker_session() as clothing, closing(WorkerStartup()) as startup, worker_decoders() as decoders:
         for line in sys.stdin:
             try:
                 with redirect_stdout(sys.stderr):
                     result = handle_window(json.loads(line), pending, clothing, startup)
                 reply = json.dumps({"result": result}, separators=(",", ":"), allow_nan=False)
             except (Exception, SystemExit):
+                if decoders:
+                    decoders.discard()
                 reply = '{"error":"window-failed"}'
             output.write(reply + "\n")
             output.flush()

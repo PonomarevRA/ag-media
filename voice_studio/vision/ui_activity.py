@@ -39,7 +39,7 @@ def _valid_box(box):
 class UIActivity:
     """Bounded per-shot ROI measurements; optional seeds never assert observed presence."""
 
-    def __init__(self, region_seeds=(), *, discovery_interval_ms=2000, edge_pool=None):
+    def __init__(self, region_seeds=(), *, discovery_interval_ms=2000, edge_pool=None, early=None):
         """Keep 24x24 signatures; region_seeds are normalized boxes supplied by a caller.
 
         Seeds allow static arbitrary interfaces to be studied before a border appears.
@@ -47,6 +47,8 @@ class UIActivity:
         """
         self.panels = []
         self.edge_pool = edge_pool
+        self.early = early
+        self.reused = 0
         self.samples = []
         self.previous = {}
         self.truncated = False
@@ -78,6 +80,16 @@ class UIActivity:
         self.panels.append(panel)
         return panel
 
+    def _discover(self, image, view):
+        """Reuse only raw proposals. Final shot boundaries control when discovery runs."""
+        if self.early:
+            from voice_studio.vision.scene.early_ui import lookup
+            row = lookup(self.early, image)
+            if row and isinstance(row.get("outlines"), list):
+                self.reused += 1
+                return row["outlines"]
+        return outline_candidates(view, edge_pool=self.edge_pool)
+
     def add(self, image, sample):
         """Measure one decoded frame at local timeMs/shot; gaps retain unknown state.
 
@@ -99,7 +111,7 @@ class UIActivity:
         view = analysis_view(image)
         live = [row for row in self.panels if row['shot'] == shot and 'retiredMs' not in row]
         discover = not live or self.last_discovery is None or stamp-self.last_discovery >= self.discovery_interval_ms
-        candidates = outline_candidates(view, edge_pool=self.edge_pool) if discover else []
+        candidates = self._discover(image, view) if discover else []
         if discover:
             self.last_discovery = stamp
         for candidate in candidates:
@@ -182,6 +194,9 @@ class UIActivity:
 
     def summary(self):
         """Export sampled evidence; temporal runs are comparisons, not continuous presence proof."""
+        if self.early:
+            from voice_studio.inference_pilot import event
+            event("scene_early_ui_reuse", outlines=self.reused)
         panels = []
         for panel in self.panels:
             row = dict(panel)

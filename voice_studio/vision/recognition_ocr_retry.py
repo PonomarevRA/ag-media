@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from voice_paths import temporary_directory
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.recognition_input_policy import MEASUREMENT_LIMITS, RETRY_LIMITS, current_recognition_inputs
 
 MIN_RECOVERY_SCORE = .66
@@ -34,7 +35,7 @@ def prepared_ocr_job(job, folder, index, diagnostics):
     stamp, path, bounds, width, height = job
     if not Path(path).is_file():
         return None
-    image = cv2.imread(str(path))
+    image = read_frame(path, cv2)
     if image is None or image.shape[:2] != (height, width):
         return None
     try:

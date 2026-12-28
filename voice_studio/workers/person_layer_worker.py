@@ -12,6 +12,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame, scene_frame_scope
 from voice_studio.vision.head_pose import head_pose
 from voice_studio.vision.gaze_tracking import continuous, measure_gaze, shot_starts, stabilize_tracks
 from voice_studio.vision.scene_objects import ObjectDetector
@@ -215,7 +216,7 @@ def analyze(work, request, detector, mp, eyes, segmenter):
             cache.clear()
             face_times.clear()
             continue
-        image = cv2.imread(str(work / filename))
+        image = read_frame(work / filename, cv2)
         if image is None:
             continue
         sample_height, sample_width = image.shape[:2]
@@ -260,7 +261,8 @@ def main(path):
     request = json.loads(path.read_text(encoding="utf-8"))
     with ExitStack() as stack:
         models = open_models(stack, request["plan"], request["models"])
-        result = analyze(path.parent, request, *models)
+        with scene_frame_scope(path.parent, single_pass=True):
+            result = analyze(path.parent, request, *models)
     cpu_ms, peak_mib = process_usage()
     result.update(plan=request["plan"], workerMs=round((perf_counter() - started) * 1000),
                   gazeUnavailable=request["plan"]["gaze"] and models[2] is None,

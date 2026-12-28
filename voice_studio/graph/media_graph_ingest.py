@@ -33,6 +33,9 @@ from voice_studio.vision.person_layers import person_layer_input
 from voice_studio.vision.gaze_targets import attach_gaze_targets
 from voice_studio.graph.media_graph_model import object_layers
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver, result_fingerprint
+from voice_studio.graph.media_stage_cache import (
+    scene_inputs, usable_scene, usable_speech, usable_window_speech, usable_window_visual,
+)
 from voice_studio.graph.media_stage_selection import StageSelection
 from voice_studio.core.media_resources import run_batch_stage
 from voice_studio.core.voice_registry_lock import serialize_voice_windows
@@ -166,7 +169,9 @@ def shifted_spans(items, offset, maximum, id_base=0):
 
 
 def face_coverage(visual, start, end, **facts):
-    """Use measured window coverage so empty or failed frames never mean analyzed."""
+    """
+    Project measured windows to source time, including old records with only a status.
+    """
     windows = (visual.get("activityCoverage") or {}).get("windows")
     if windows:
         rows = []
@@ -175,7 +180,8 @@ def face_coverage(visual, start, end, **facts):
             right = min(end, start + window["endMs"])
             if left >= right:
                 continue
-            covered = min(right, start + window["coveredEndMs"])
+            fallback = window["endMs"] if window["status"] == "ok" else window["startMs"]
+            covered = min(right, start + window.get("coveredEndMs", fallback))
             if covered > left:
                 rows.append(interval(left, covered, "sampled", **facts))
             if covered < right:
@@ -460,11 +466,15 @@ def scene_coverage(scene, start, end, samples):
 
 
 def speech_coverage(start, end, report, status="ok", offset=0):
-    """Keep pending and unresolved speech spans explicit on the source clock."""
+    """
+    Preserve unfinished recognition and unresolved spans on the source clock.
+    """
     if start >= end:
         return []
     recovery = report.get("recognitionRecovery") or {}
     preview = recovery.get("state") == "running"
+    if status in ("ok", "empty") and not usable_speech(report):
+        status = "partial"
     marked = recovery.get("previewRanges" if preview else "unresolved") or ()
     base_status, marked_status = ("pending", "partial") if preview else (status, "unresolved")
     facts = {"recognitionModel": report.get("recognitionModel"), "speakerWarning": report.get("speakerWarning")}
@@ -536,31 +546,19 @@ def collect_faces(clip, analysis, duration, *, people_count=None, people_origin=
     return local["videoEvidence"]
 
 
-def scene_revolver(stages, evidence, object_sampling):
-    """Bind scene reuse to the cut timestamps and occupancy, omitting face thumbnails."""
-    from voice_studio.vision.recognition_input_policy import ocr_selection_mode
-
-    editor = evidence.get("editorTimeline", {})
-    cuts = [row["startMs"] for row in editor.get("shots", [])]
-    inputs = {"cuts": cuts, "timeline": evidence.get("timeline"),
-              "shotColorsVersion": 1, "objectAppearanceVersion": 1, "interfaceVersion": 5,
-              "objectSampling": object_sampling, "ocrFrameSelection": ocr_selection_mode(),
-              "providers": layer_fingerprint("scene")}
-    return stages.child_for_input("scene-full-window", inputs)
-
-
-def collect_visual(source, work, window, analysis, visual, scene, *, object_sampling=DEFAULT_OBJECT_SAMPLING,
-                   revolver=None, people_count=None, emit=ignore_progress, body=False, gaze=False):
-    """Reuse face and scene checkpoints while scanning objects on the entire original window."""
-    if not (visual or scene):
-        return {}, {}
-    stages = revolver or AnalysisRevolver()
-    face = stages.load("face-reid-windowed-1", required=("evidence", "segments")) if visual else None
+def collect_window_faces(source, work, window, analysis, stages, *, people_count, emit, body=False, gaze=False):
+    """
+    Restore only usable face bindings and retain independent person measurements.
+    """
+    face = stages.load("face-reid-windowed-1", required=("evidence", "segments"))
+    if face is not None and not usable_window_visual(face):
+        # The legacy reader counts every decoded file as a hit, even an incomplete one.
+        stages.add_count("reused", -1)
+        face = None
     if face is not None:
         analysis["segments"][:] = face["segments"]
     evidence = face["evidence"] if face is not None else {}
-    face_complete = face is not None or not visual
-    if visual and face is None:
+    if face is None:
         start, end = window
         clip = work / "scene.mp4"
         try:
@@ -570,10 +568,10 @@ def collect_visual(source, work, window, analysis, visual, scene, *, object_samp
         else:
             evidence = collect_faces(clip, analysis, end - start, people_count=people_count,
                                      people_origin=(source, start), emit=emit)
-            face_complete = all(status in {"ok", "no-phrases"} for status in evidence.get("stages", {}).values())
-            if face_complete:
-                stages.save("face-reid-windowed-1", {"evidence": evidence, "segments": analysis["segments"]})
-    if visual and (body or gaze):
+            face = {"evidence": evidence, "segments": analysis["segments"]}
+            if usable_window_visual(face):
+                stages.save("face-reid-windowed-1", face)
+    if body or gaze:
         person_stage = stages.child_for_input('person-details', {'timeline': evidence.get('timeline'),
                                                                 'body': body, 'gaze': gaze})
         people = person_stage.load('complete', required=('frames',))
@@ -588,50 +586,30 @@ def collect_visual(source, work, window, analysis, visual, scene, *, object_samp
                 person_stage.save('complete', people)
         if people is not None:
             evidence['personLayer'] = people
-    if not scene:
-        return evidence, {}
-    scene_stage = scene_revolver(stages, evidence, object_sampling)
-    scene_data = scene_stage.load("analysis", required=("status", "frames"))
-    if scene_data is None:
-        with stage(emit, 'scene'):
-            scene_data = run_batch_stage(review_scene, source, work, FORMATS, evidence,
-                                         object_sampling=object_sampling, window=window)
-        if scene_data.get("status") == "ok":
-            try:
-                scene_data["moodbook"] = build_moodbook(source, FORMATS, scene_data, evidence,
-                                                        window[1] - window[0], window=window)
-            except (OSError, ValueError, subprocess.SubprocessError):
-                scene_data["moodbookStatus"] = "unavailable"
-        scene_complete = scene_data.get("status") == "ok" and all(
-            status == "ok" for status in scene_data.get("stages", {}).values())
-        scene_complete = scene_complete and scene_data.get("interfaceStatus", "ok") == "ok"
-        if face_complete and scene_complete:
-            scene_stage.save("analysis", scene_data)
-    return evidence, scene_data
+    return evidence
 
 
-
-def collect_selected_visual(source, work, window, analysis, visual, scene, cache, *,
-                            object_sampling, people_count, emit, body, gaze):
-    """Use the same bounded workers and shared layer cache for incremental window runs."""
-    from voice_studio.graph.media_stage_cache import usable_visual, usable_scene, scene_inputs
-
+def collect_selected_faces(source, work, window, analysis, visual, cache, *, people_count, emit, body, gaze):
+    """
+    Restore selected face and person layers without reading the inner face checkpoint.
+    """
     def faces():
         """A forced face pass bypasses its legacy inner checkpoint as well."""
         local = deepcopy(analysis)
-        evidence, _ = collect_visual(source, work, window, local, True, False,
-                                      revolver=AnalysisRevolver(), people_count=people_count, emit=emit,
-                                      object_sampling=object_sampling)
+        evidence = collect_window_faces(source, work, window, local, AnalysisRevolver(),
+                                        people_count=people_count, emit=emit)
         return {"evidence": evidence, "segments": local["segments"]}
 
     evidence = {}
-    if visual or "visual" in cache.manifest["layers"]:
+    restore = cache.selection.requested is not None
+    if visual or (restore and "visual" in cache.manifest["layers"]):
         face = cache.run("visual", {"peopleCount": people_count}, analysis["segments"], faces,
-                         lambda value: usable_visual({"videoEvidence": value.get("evidence") or {}}), emit=emit)
+                         usable_window_visual, emit=emit)
         evidence = face.get("evidence") or {}
         if "segments" in face:
             analysis["segments"][:] = face["segments"]
-    if (body or gaze or "people" in cache.manifest["layers"]) and (evidence.get("timeline") or {}).get("frames"):
+    want_people = body or gaze or (restore and "people" in cache.manifest["layers"])
+    if want_people and (evidence.get("timeline") or {}).get("frames"):
         def people():
             """Keep the production figure/gaze worker and its source-clock proxy."""
             clip = work / "scene.mp4"
@@ -644,23 +622,71 @@ def collect_selected_visual(source, work, window, analysis, visual, scene, cache
                           lambda value: isinstance(value.get("frames"), list) and not value.get("gazeUnavailable"), emit=emit)
         if layer:
             evidence["personLayer"] = layer
-    scene_data = {}
-    if scene or "scene" in cache.manifest["layers"]:
-        def measure_scene():
-            """Measure scene inputs independently from optional person details."""
-            with stage(emit, "scene"):
-                measured = run_batch_stage(review_scene, source, work, FORMATS, evidence,
-                                           object_sampling=object_sampling, window=window)
+    return evidence
+
+
+def collect_window_scene(source, work, window, evidence, cache, *, source_id, object_sampling, emit):
+    """
+    Read or replace one scene checkpoint for every analysis mode.
+
+    Include the source and window bounds even when callers supply a scratch
+    directory. This also isolates older records saved under incomplete keys.
+    """
+    def measure():
+        """
+        Run the detector and finish its window-local palette before publishing the stage.
+        """
+        with stage(emit, "scene") as progress:
+            measured = run_batch_stage(review_scene, source, work, FORMATS, evidence,
+                                       object_sampling=object_sampling, window=window)
+            check_cancelled()
             if measured.get("status") == "ok":
                 try:
                     measured["moodbook"] = build_moodbook(source, FORMATS, measured, evidence,
                                                           window[1] - window[0], window=window)
                 except (OSError, ValueError, subprocess.SubprocessError):
                     measured["moodbookStatus"] = "unavailable"
+            check_cancelled()
+            if not usable_scene(measured):
+                progress["state"] = "partial" if measured.get("status") in ("ok", "partial") else "failed"
             return measured
 
-        scene_data = cache.run("scene", {"sampling": object_sampling}, scene_inputs(evidence), measure_scene,
-                               usable_scene, emit=emit)
+    inputs = scene_inputs(evidence)
+    # The palette uses body boxes alongside the detector's face timeline and cuts.
+    inputs.update(sourceDigest=source_id, window=window, people=(evidence.get("personLayer") or {}).get("frames", []))
+    return cache.run("scene", {"sampling": object_sampling}, inputs, measure, usable_scene, emit=emit)
+
+
+def collect_visual(source, work, window, analysis, visual, scene, *, cache, speech, source_id,
+                   object_sampling, people_count, emit, body, gaze):
+    """
+    Choose the face inputs and publish exactly the scene returned by the window cache.
+    """
+    evidence = {}
+    if cache.selection.selective:
+        evidence = collect_selected_faces(source, work, window, analysis, visual, cache,
+                                          people_count=people_count, emit=emit, body=body, gaze=gaze)
+    elif visual:
+        face_input = deepcopy(analysis["segments"])
+        child = cache.revolver.child_for_input("vision", {"revision": cache.revision, "speech": speech,
+                                                          "peopleCount": people_count})
+        evidence = collect_window_faces(source, work, window, analysis, child,
+                                        people_count=people_count, emit=emit, body=body, gaze=gaze)
+        # An earlier selective hit must not hide a gap in the active face measurement.
+        measured = {"evidence": {key: value for key, value in evidence.items() if key != "personLayer"},
+                    "segments": analysis["segments"]}
+        face_complete = usable_window_visual(measured)
+        cache.run("visual", {"peopleCount": people_count}, face_input,
+                  lambda: measured, lambda value: face_complete and usable_window_visual(value))
+        if evidence.get("personLayer"):
+            cache.run("people", {"body": body, "gaze": gaze}, person_layer_input(evidence, gaze),
+                      lambda: evidence["personLayer"], lambda value: isinstance(value.get("frames"), list))
+
+    scene_data = {}
+    restore = cache.selection.requested is not None and "scene" in cache.manifest["layers"]
+    if scene or restore or "scene" in cache.selection.forced:
+        scene_data = collect_window_scene(source, work, window, evidence, cache, source_id=source_id,
+                                          object_sampling=object_sampling, emit=emit)
     return evidence, scene_data
 
 
@@ -716,7 +742,12 @@ def window_profiles(source, start, local, evidence, id_base):
 
 def recognize_window(audio_file, language, speaker_count, known_silent, work, *, speakers=True, emit=ignore_progress,
                      quality=True, merge_similar=False):
-    """Return the speech result and PCM coverage without saving a temporary WAV path."""
+    """
+    Retain ASR diagnostics even if a fallback produces no cues.
+
+    Use the same deferred audio pass as short uploads. Without it the decoder
+    raises NO_SPEECH before returning the reason it had to switch providers.
+    """
     wav, offset, audio_ms = audio_file()
     local = {"segments": []}
     status = "empty"
@@ -724,8 +755,8 @@ def recognize_window(audio_file, language, speaker_count, known_silent, work, *,
         try:
             local = transcribe_wav(wav, work, language, offset, speakers=speakers,
                                    speaker_count=speaker_count, quality=quality, merge_similar=merge_similar,
-                                   clip_languages=True, emit=emit)
-            status = "ok"
+                                   clip_languages=True, emit=emit, audio_layers=True, defer_audio=True)
+            status = "ok" if local["segments"] else "empty"
         except ValueError as exc:
             if str(exc) != NO_SPEECH:
                 raise
@@ -759,7 +790,11 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                     publish=None, people_count=None, speakers=True, emit=ignore_progress,
                     quality=True, merge_similar=False, body=False, gaze=False, selection=None, cache_revision=None,
                     object_reconciliation=False):
-    """Combine bounded stages, retaining window labels beside source-scoped voice identities."""
+    """
+    Combine bounded stages, retaining window labels beside source-scoped voice identities.
+
+    Return partial evidence immediately and retry unfinished windows on the next active run.
+    """
     from voice_studio.graph.media_stage_cache import IncrementalStages
     selection = selection or StageSelection()
     duration = metadata["durationMs"]
@@ -819,8 +854,7 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
                         "quality": quality, "mergeSimilar": merge_similar}
             if language == "ru":
                 settings["emptyRussianFallback"] = 1
-            speech = cache.run("speech", settings, None, measure_speech,
-                               lambda value: "local" in value and not value["local"].get("speakerWarning"), emit=emit,
+            speech = cache.run("speech", settings, None, measure_speech, usable_window_speech, emit=emit,
                                fallback={"local": {"segments": []}, "offset": 0, "audioMs": 0, "status": "pending"})
             local = speech["local"]
             merge_window_language(result, local, language, speech_languages)
@@ -872,29 +906,9 @@ def analyze_windows(studio_root, source, metadata, language, visual, scene, spea
             evidence = {}
             if is_video:
                 analysis = {**local, "audio_file": audio_file, "offset": offset}
-                if selection.selective:
-                    evidence, scene_data = collect_selected_visual(
-                        source, work, (start, end), analysis, visual, scene, cache, object_sampling=object_sampling,
-                        people_count=people_count, emit=emit, body=body, gaze=gaze)
-                else:
-                    from voice_studio.graph.media_stage_cache import usable_visual, usable_scene, scene_inputs
-                    face_input = deepcopy(local["segments"])
-                    child = window.child_for_input("vision", {"revision": cache.revision, "speech": speech,
-                                                               "peopleCount": people_count if visual else False})
-                    evidence, scene_data = collect_visual(source, work, (start, end), analysis, visual, scene,
-                                                          object_sampling=object_sampling, revolver=child,
-                                                          people_count=people_count, emit=emit, body=body, gaze=gaze)
-                    if visual:
-                        cache.run("visual", {"peopleCount": people_count}, face_input,
-                                  lambda: {"evidence": {key: value for key, value in evidence.items() if key != "personLayer"},
-                                           "segments": analysis["segments"]},
-                                  lambda value: usable_visual({"videoEvidence": value.get("evidence") or {}}))
-                    if evidence.get("personLayer"):
-                        cache.run("people", {"body": body, "gaze": gaze}, person_layer_input(evidence, gaze),
-                                  lambda: evidence["personLayer"], lambda value: isinstance(value.get("frames"), list))
-                    if scene:
-                        cache.run("scene", {"sampling": object_sampling}, scene_inputs(evidence),
-                                  lambda: scene_data, usable_scene)
+                evidence, scene_data = collect_visual(
+                    source, work, (start, end), analysis, visual, scene, cache=cache, speech=speech, source_id=source_id,
+                    object_sampling=object_sampling, people_count=people_count, emit=emit, body=body, gaze=gaze)
                 apply_visual_evidence(result, evidence, start, end, part * ID_BLOCK, start)
                 if scene_data:
                     apply_scene_evidence(result, scene_data, start, end)

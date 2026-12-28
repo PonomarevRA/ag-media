@@ -1,5 +1,6 @@
 """Plan local scene OCR and object recognition without re-running face detection."""
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.core.analysis_stages import ignore_progress, queued_stage_slot
 from voice_studio.core.process_usage import process_usage
 from voice_studio.mod_runtime import current_snapshot, model_provider, is_replacement, submit_with_context
@@ -85,6 +86,25 @@ def prepare_scene_during_faces(source, formats, delay):
             cancel.set()
 
 
+def scene_plan(scan, supplied_cuts, object_sampling):
+    """
+    Merge supplied_cuts into scan and return cuts, start times in ms and ordered samples.
+
+    Use object_sampling for the baseline. Augmentation updates scan change evidence in place.
+    """
+    frames, native_cuts, changes = scan[:3]
+    cuts = merge_shot_cuts(frames, native_cuts, supplied_cuts)
+    shot_starts = [frames[index][1] for index in sorted(cuts) if 0 < index < len(frames)]
+    plan = sample_plan(frames, cuts, object_sampling)
+    if len(scan) == 4:
+        from voice_studio.vision.scene.peaks import augment_peaks
+
+        augment_peaks(plan, frames, cuts, scan[3])
+    if changes and changes["status"] == "ok":
+        augment_samples(plan, frames, cuts, native_cuts, shot_starts, changes)
+    return cuts, shot_starts, plan
+
+
 @model_provider('vision.scene-batch', 'builtin.scene-batch')
 def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAULT_OBJECT_SAMPLING, window=None, colors_only=False,
                  publish_mosaic=None, emit=ignore_progress, publish_preview=ignore_progress,
@@ -117,21 +137,13 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
 
             remember_clock(inputs, frames, native_cuts)
             supplied_cuts = evidence.get("editorTimeline", {}).get("shots", [])
-            cuts = merge_shot_cuts(frames, native_cuts, supplied_cuts)
-            shot_starts = [frames[index][1] for index in sorted(cuts) if 0 < index < len(frames)]
+            cuts, shot_starts, plan = scene_plan(scan, supplied_cuts, object_sampling)
             if not colors_only and not window:
                 from voice_studio.compute_schedule import scene_ready
                 if job:
                     job.starts = shot_starts
                 else:
                     scene_ready(formats, shot_starts, evidence)
-            plan = sample_plan(frames, cuts, object_sampling)
-            if len(scan) == 4:
-                from voice_studio.vision.scene.peaks import augment_peaks
-
-                augment_peaks(plan, frames, cuts, scan[3])
-            if changes and changes["status"] == "ok":
-                augment_samples(plan, frames, cuts, native_cuts, shot_starts, changes)
             if not plan:
                 return {"status": "no-video"}
             preview_seconds = 0.0
@@ -142,11 +154,24 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
                 preview = {"status": "partial", "shotStartsMs": shot_starts, "frameChanges": changes}
                 publish_preview(deepcopy(preview))
                 preview_seconds = perf_counter() - publishing
+            batch = job.samples if job and not colors_only and not window else None
+            resolved = None
+            if batch is not None:
+                from voice_studio.inference_pilot import event
+                resolved, reused = batch.resolve(source, inputs, shot_starts, plan, root)
+                event("scene_early_reuse", reused=reused, samples=len(plan), missing=len(plan) - reused)
+            # Mask routing always uses the completed view, including on a pixel cache hit.
             label_visible_faces(plan, evidence.get("timeline") or {})
-            decode_samples(inputs, root, plan, thumbnails=colors_only)
+            if resolved is not None:
+                root = resolved
+            else:
+                decode_samples(inputs, root, plan, thumbnails=colors_only)
             decoded = perf_counter()
             request = {"sampling": "shots", "objectSampling": object_sampling, "samples": plan,
                        "colorsOnly": colors_only}
+            if resolved is not None and reused and getattr(job, "proposals", None):
+                from voice_studio.vision.scene.streaming import attach_ready
+                attach_ready(request, job.proposals)
             features = {} if colors_only else scene_pilot_features()
             if not colors_only:
                 request["includeMosaicFiles"] = publish_mosaic is not None
@@ -301,7 +326,7 @@ def read_shot_colors(folder, samples, cv2):
     """Average tiny decoded thumbnails without loading object or text recognition."""
     colors = {}
     for index, sample in enumerate(samples):
-        image = cv2.imread(str(folder / f"{index:04}.jpg"))
+        image = read_frame(folder / f"{index:04}.jpg", cv2)
         if image is not None:
             add_shot_color(colors, sample, image, cv2)
     return {"status": "ok", "shotColors": summarize_shot_colors(colors)}
@@ -345,18 +370,19 @@ def analyze_scene_frames(folder, request, cv2, *, ocr=None):
     """Optionally overlap independent OCR and object work in a single scene worker."""
     if not parallel_primary_ocr(request):
         return measure_scene_frames(folder, request, cv2, ocr=ocr)
-    with primary_worker(folder, request, cv2, prepare_primary_ocr, graphic_preparation_parallel) as pending:
+    from voice_studio.vision.scene.streaming import ui_lane
+    with primary_worker(folder, request, cv2, prepare_primary_ocr, graphic_preparation_parallel) as pending, ui_lane() as ui:
         primary, pool, graphics = pending
         # A dedicated, bounded pool avoids waiting behind OCR in the auxiliary lane.
         edges = (ThreadPoolExecutor(max_workers=2, thread_name_prefix="ui-edge")
                  if graphic_preparation_parallel() else nullcontext(None))
         with edges as edge_pool:
             return measure_scene_frames(folder, request, cv2, ocr=ocr, primary=primary,
-                                        auxiliary=pool, graphics=graphics, edge_pool=edge_pool)
+                                        auxiliary=pool, graphics=graphics, edge_pool=edge_pool, ui=ui)
 
 
 def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxiliary=None,
-                         graphics=None, edge_pool=None):
+                         graphics=None, edge_pool=None, ui=None):
     """
     Measure the ordered samples in folder and return a scene report for request.
 
@@ -372,20 +398,23 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
     from voice_studio.vision.scene.screens import SceneScreens
     from voice_studio.vision.ui_activity import UIActivity
 
+    from voice_studio.vision.scene.streaming import PhaseTimes
+    phases = PhaseTimes()
     objects = SceneObjects(folder, request, cv2, model_path("vision", "nanodet.onnx"), is_replacement)
     frames, jobs, history = [], [], {}
     ocr_scratch = OcrSignatureScratch() if primary is None else None
     colors = {}
     camera = CameraMotion()
     screens = SceneScreens(folder, request, cv2, decode_samples)
-    ui_activity = UIActivity(edge_pool=edge_pool)
+    ui_activity = UIActivity(edge_pool=edge_pool, early=request.get("earlyUi"))
     motion_seconds = 0
     for sample, path, image in objects.samples():
         if graphics is not None and sample["ocr"]:
             graphics.submit(path, image)
         if not sample.get("changeOnly"):
             add_shot_color(colors, sample, image, cv2)
-            ui_activity.add(image, sample)
+            if ui is None:
+                ui_activity.add(image, sample)
             motion_started = perf_counter()
             camera.add(image, sample)
             motion_seconds += perf_counter() - motion_started
@@ -396,26 +425,60 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
             frame["panelChecked"] = True
             if primary is None:
                 jobs.extend(ocr_jobs(image, path, sample, history, scratch=ocr_scratch))
-            screens.sample(image, path, sample, frame["objects"])
+            if ui is None:
+                screens.sample(image, path, sample, frame["objects"])
+        if ui is not None:
+            ui.submit(ui_activity, screens, image, path, sample, frame["objects"])
         frames.append(frame)
-    small_report = objects.confirm(frames)
+    if ui is not None:
+        ui.finish()
+        from voice_studio.vision.scene import concurrent_passes
+        concurrent_passes.predecode(ui.worker, screens, decode_samples)
+        concurrent_passes.start_dense(auxiliary, edge_pool, primary, screens, objects, dense_scroll_samples)
+    phases.end("frames")
+    try:
+        small_report = objects.confirm(frames)
+    finally:
+        # The nested pixel readers must finish before the edge pool can close.
+        if screens.pending_dense is not None:
+            screens.pending_dense.exception()
+    phases.end("confirmation")
     if primary is None:
         readings, ocr_stages, primary_crops, ocr_ms = recognize_primary_ocr(jobs, request["samples"])
     else:
         readings, ocr_stages, primary_crops, ocr_ms = primary.result()
+    phases.end("ocr_wait")
     screens.prepare(readings, objects.display_candidates, auxiliary, graphics, graphic_preparation_parallel)
-    interfaces = screens.layouts(dense_scroll_samples, detail_screen_states)
-    change_objects, change_recognition = recognize_changes(
-        objects.detector, request["samples"], frames, folder, interfaces, ocr, recognize,
-    )
+    phases.end("prepare")
+    from voice_studio.vision.scene.panel_workers import panel_workers
+    from voice_studio.vision.scene.region_prefetch import consume, region_prefetch
+    with region_prefetch(ui, objects.detector, folder, request["samples"]) as pending_regions:
+        with panel_workers(edge_pool if ui is not None else None):
+            interfaces = screens.layouts(dense_scroll_samples, detail_screen_states)
+    phases.end("layouts")
+    with consume(objects.detector, pending_regions):
+        change_objects, change_recognition = recognize_changes(
+            objects.detector, request["samples"], frames, folder, interfaces, ocr, recognize,
+        )
+    phases.end("changes")
+    pending_depth = None
+    if ui is not None and not objects.track and objects.signals is None:
+        pending_depth = concurrent_passes.start_depth(ui.worker, frames, request["samples"], folder, cv2)
     pilot_results = screens.pilots(frames, ocr, recognize)
+    phases.end("pilots")
     objects.finish(frames, pilot_results)
     stages = {"nanodet": objects.status}
     for feature, result in pilot_results.items():
         if result.get("status") in ("failed", "partial"):
             stages[feature] = result["status"]
     interface_report = screens.merge(frames, stages)
-    depth_assist = annotate_depth(frames, request["samples"], folder, cv2)
+    phases.end("tracks")
+    if pending_depth is not None:
+        depth_assist = concurrent_passes.apply_depth(pending_depth, frames, request["samples"], folder, cv2)
+    else:
+        depth_assist = annotate_depth(frames, request["samples"], folder, cv2)
+    phases.end("depth")
+    phases.publish()
     cpu_ms, peak_mib = process_usage()
     object_report = objects.report()
     result = {

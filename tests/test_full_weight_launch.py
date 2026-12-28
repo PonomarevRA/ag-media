@@ -57,6 +57,17 @@ class FullWeightTests(unittest.TestCase):
         self.assertEqual(launch.catalog_plan("qwen", 1)["mode"], "blocked")
         self.assertEqual(launch.catalog_plan("qwen", 2)["mode"], "full")
 
+    def test_full_group_without_sdk_still_obeys_live_headroom(self):
+        """
+        Keep the tokenizer in the charge even if only the local planner is installed.
+        """
+        self.planner.return_value = None
+        with patch.dict(os.environ, AG_MEMORY_BUDGET_MIB="1025"):
+            estimate = launch.catalog_plan("qwen")
+            self.assertEqual((estimate["mode"], estimate["requiredMiB"]), ("blocked", 1026))
+            manual = launch.catalog_plan("qwen", 2)
+            self.assertEqual((manual["mode"], manual["budgetSource"]), ("full", "simulation"))
+
     def test_pinned_tokenizer(self):
         """A broken or replaced S3 snapshot must invalidate its cost immediately."""
         directory = self.folder.parent / "chatterbox"

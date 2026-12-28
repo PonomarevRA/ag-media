@@ -99,7 +99,10 @@ def read_profile(config_path: Path, profile: str) -> dict:
         raise ExportError([issue('<configuration>', 'unknown-profile')])
     selected = config['profiles'][profile]
     base = config.get('common', {})
-    return {key: list(base.get(key, [])) + list(selected.get(key, [])) for key in ('files', 'trees', 'exclude')}
+    result = {key: list(base.get(key, [])) + list(selected.get(key, [])) for key in ('files', 'trees', 'exclude')}
+    if profile == 'private':
+        result['privateInputs'] = selected.get('files', [])
+    return result
 
 
 def ensure_regular(root: Path, relative: PurePosixPath) -> Path:
@@ -117,15 +120,25 @@ def ensure_regular(root: Path, relative: PurePosixPath) -> Path:
 def selected_files(root: Path, profile: dict) -> dict[PurePosixPath, PurePosixPath]:
     """Enumerate only declared files and source trees without following links."""
     result = {}
+    missing = []
     for value in profile['files']:
         relative = relative_path(value['source'] if isinstance(value, dict) else value)
         target = relative_path(value['target'] if isinstance(value, dict) else value)
         if denied(relative) or denied(target):
             raise ExportError([issue(str(target), 'forbidden-path')])
-        ensure_regular(root, relative)
+        try:
+            ensure_regular(root, relative)
+        except ExportError as error:
+            if value not in profile.get('privateInputs', ()) or error.findings[0]['ruleId'] != 'missing-regular-file':
+                raise
+            missing.append({**issue(str(relative), 'missing-private-input'),
+                            'hint': 'Use a full internal checkout or explicitly select --profile public.'})
+            continue
         if target in result and result[target] != relative:
             raise ExportError([issue(str(target), 'duplicate-target')])
         result[target] = relative
+    if missing:
+        raise ExportError(missing)
     for tree in profile['trees']:
         relative = relative_path(tree['path'])
         tree_root = root.joinpath(*relative.parts)
@@ -252,6 +265,27 @@ def write_archive(path: Path, sources: dict[str, bytes]) -> None:
             archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
+def verify_archive(path: Path, sources: dict[str, bytes]) -> None:
+    """Compare the finished ZIP, including its manifest, with the scanned source snapshot."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) != len(sources) or set(archive.namelist()) != set(sources):
+                raise ExportError([issue('<archive>', 'archive-file-set-mismatch')])
+            manifest = sources['EXPORT_MANIFEST.json']
+            if archive.read('EXPORT_MANIFEST.json') != manifest:
+                raise ExportError([issue('<archive>', 'archive-manifest-mismatch')])
+            hashes = json.loads(manifest)['files']
+            if set(hashes) != sources.keys() - {'EXPORT_MANIFEST.json'}:
+                raise ExportError([issue('<archive>', 'manifest-file-set-mismatch')])
+            for name, expected in hashes.items():
+                actual = hashlib.sha256(archive.read(name)).hexdigest()
+                if actual != expected or actual != hashlib.sha256(sources[name]).hexdigest():
+                    raise ExportError([issue(name, 'archive-content-mismatch')])
+    except zipfile.BadZipFile as error:
+        raise ExportError([issue('<archive>', 'invalid-archive')]) from error
+
+
 def publish_output(temporary: Path, destination: Path) -> None:
     """Claim a fresh target atomically, then move completed output into that owned directory."""
     try:
@@ -295,10 +329,12 @@ def prepare_export(root: Path, destination: Path, profile_name: str, config_path
             target.chmod(0o755 if name.endswith('.sh') else 0o644)
         archive = temporary / 'source.zip'
         write_archive(archive, sources)
+        verify_archive(archive, sources)
         scan_rules = [*RULES, 'host-account-name', 'binary-source', 'non-utf8-source']
         if rejected_references:
             scan_rules.append('excluded-reference')
         audit = {'schema': 'ag-media-source-audit-v1', 'profile': profile_name, 'findings': [],
+                 'verifiedEntries': len(sources),
                  'fileCount': len(sources), 'archiveSha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
                  'manifestSha256': hashlib.sha256(sources['EXPORT_MANIFEST.json']).hexdigest(),
                  'scanRuleIds': sorted(scan_rules)}

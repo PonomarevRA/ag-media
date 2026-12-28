@@ -1,7 +1,9 @@
 """Start scene inference from prepared face geometry, validating every input before use."""
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 from contextvars import ContextVar
 from copy import deepcopy
+import os
 from pathlib import Path
 from threading import Lock
 from time import perf_counter
@@ -11,6 +13,7 @@ from voice_studio.core.analysis_stages import ignore_progress
 from voice_studio.inference_pilot import event
 from voice_studio.mod_runtime import submit_with_context
 from voice_studio.vision.geometry_reuse import identity
+from voice_studio.vision.scene.early_decode import prepare_samples, window_shots
 from voice_studio.vision.video_activity_chunks import STEP
 
 SPECULATIVE = ContextVar("active_scene_lane", default=None)
@@ -52,10 +55,7 @@ def prepared_view(state):
         count = (end - start + STEP - 1) // STEP
         for i, row in enumerate(local[first:first + count], start // STEP):
             rows[i] = row
-        for shot in window["editorTimeline"]["shots"]:
-            stamp = shot["startMs"] + offset
-            if start <= stamp < end and (shot["startMs"] or not offset):
-                shots.append({"startMs": stamp})
+        shots.extend(window_shots(window, start, end, offset))
     return {"timeline": {"frames": rows, "stepMs": STEP}, "editorTimeline": {"shots": shots}}
 
 
@@ -96,6 +96,8 @@ class EarlyScene:
         self.mosaics = []
         self.preview = None
         self.confirmed = False
+        self.samples = None
+        self.proposals = {}
 
     def capture(self, index, path, markdown=None):
         """Keep mosaic ownership private until validation and normal cache publication."""
@@ -108,20 +110,42 @@ class EarlyScene:
         self.preview = value
 
     def run(self, source, sampling, state, scan, mosaic, preview, connection):
-        """Time only full inference after shared decoding, clock and face masks have settled."""
+        """
+        Stage source pixels from scan while masks arrive, then run full inference.
+
+        Apply sampling only on the admitted lane. Keep mosaic and preview private until
+        the caller confirms state against the final timeline. Respect connection cancellation.
+        """
         from voice_studio.vision.video_scene import review_scene
         from voice_studio import runtime_policy
 
-        with analysis_cancellation(self.cancel, connection=connection):
+        with analysis_cancellation(self.cancel, connection=connection), ExitStack() as stack:
             video = source.result() if isinstance(source, Future) else source
+            early = state is not None and os.getenv("AG_DAG_EARLY") == "1"
+            if early:
+                self.source_id = identity(video)
+                prepared = deepcopy(scan())
+                check_cancelled()
+                if prepared is None:
+                    return None
+                self.samples = prepare_samples(stack, state, video, self.formats, sampling, prepared[0])
+                from voice_studio.vision.scene.streaming import submit_proposals
+                self.proposals = submit_proposals(stack, self.samples, state, sampling)
             view = prepared_view(state)
             check_cancelled()
+            if early and self.samples and "earlyUi" in self.proposals and os.getenv("AG_DAG_BALANCE") == "1":
+                # Bound speculative UI by face readiness, even if it was admitted late.
+                (self.samples.folder / ".ui-complete").touch()
             if view is None:
                 event("scene_overlap_skip", reason="missing-window")
                 return None
-            prepared = deepcopy(scan())
+            if not early:
+                prepared = deepcopy(scan())
             check_cancelled()
             if prepared is None:
+                return None
+            if early and self.source_id != identity(video):
+                event("scene_overlap_skip", reason="source-changed")
                 return None
             self.source_id = identity(video)
             self.signature = scene_signature(view)

@@ -42,6 +42,7 @@ class AnalysisRun:
         self.kind = kind
         self.lock = Lock()
         self.cancel_event = Event()
+        self.committing = False
         self.started = None
         self.ended = None
         self.status = "queued"
@@ -113,9 +114,18 @@ class AnalysisRun:
     def request_cancel(self):
         """Cancel an active run once without altering completed results."""
         with self.lock:
-            if self.ended is None:
-                self.cancel_event.set()
-                self.status = "cancelling"
+            if self.ended is not None or self.committing:
+                return False
+            self.cancel_event.set()
+            self.status = "cancelling"
+            return True
+
+    def begin_commit(self):
+        """Choose exactly one winner between cancellation and durable profile updates."""
+        with self.lock:
+            if self.cancel_event.is_set():
+                raise AnalysisCancelled("Анализ отменён.")
+            self.committing = True
 
     def set_layers(self, layers):
         """Attach the selective-run manifest while retaining separate worker outcomes."""
@@ -130,7 +140,7 @@ class AnalysisRun:
             if self.ended is not None:
                 return
             self.ended = monotonic()
-            cancelled = self.cancel_event.is_set() or isinstance(error, AnalysisCancelled)
+            cancelled = not self.committing and (self.cancel_event.is_set() or isinstance(error, AnalysisCancelled))
             self.error = stage_error(error) if error is not None and not cancelled else None
             self.status = "cancelled" if cancelled else "failed" if error is not None else "done"
             for name, row in self.rows.items():
@@ -186,8 +196,8 @@ class AnalysisRuns:
             run = self.runs.get(run_id)
         if run is None:
             raise ValueError("Запуск анализа не найден в текущем сеансе студии.")
-        run.request_cancel()
-        return run.snapshot()
+        accepted = run.request_cancel()
+        return {**run.snapshot(), "cancelAccepted": accepted}
 
     def status(self, run_id=None):
         """Return an addressed run or the latest local Studio analysis."""

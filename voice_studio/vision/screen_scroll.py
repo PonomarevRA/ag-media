@@ -8,6 +8,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_ocr import FULL, pixel_view, recognize
 from voice_studio.vision.scene_objects import iou
 
@@ -273,7 +274,7 @@ def vertical_delta(previous, current):
 
 def view_for(path, bounds, stamp, *, content_only=False):
     """Load the stable panel interior and retain the exact rounded source transform."""
-    image = cv2.imread(str(path))
+    image = read_frame(path, cv2)
     if image is None:
         return None
     x, y, w, h = bounds
@@ -346,14 +347,19 @@ def collect_pages(candidates):
     for _, group in stable_runs(candidates):
         dimensions = np.median([region["box"] for _, _, region in group], axis=0)
         page = None
-        for stamp, path, region in group:
-            view = view_for(path, dimensions, stamp, content_only=region.get("contentOnly", False))
+        from voice_studio.vision.scene.panel_workers import ordered
+
+        def read(stamp, path, region):
+            """Prepare a source viewport without modifying the sequential page state."""
+            return view_for(path, dimensions, stamp, content_only=region.get("contentOnly", False))
+
+        for view in ordered(read, group):
             if view is None:
                 continue
             if page is None:
                 page = Page(view, view)
                 continue
-            gap = stamp - page.last.stamp
+            gap = view.stamp - page.last.stamp
             raw_view = view
             header_changed = False
             if page.fixed_top is not None:

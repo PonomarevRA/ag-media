@@ -180,6 +180,8 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/clothing_match.py` | Use segmented clothing as corroboration for borderline within-video face matches. |
 | `voice_studio/vision/clothing_review.py` | Sample a small set of outfit references between the face and audio stages. |
 | `voice_studio/vision/container_compute.py` | Use the optional ag-container SDK at pure, independently measurable graph boundaries. |
+| `voice_studio/vision/decoder_session.py` | Keep at most one idle decoder between windows of one upload's private worker. |
+| `voice_studio/vision/decoder_trial.py` | Qualify Metal against the CPU on actual requests before adopting a decoder. |
 | `voice_studio/vision/depth_anything.py` | Optional local relative-depth inference with pinned Depth Anything V2 Small weights. |
 | `voice_studio/vision/depth_scene.py` | Order existing scene detections when their exclusive regions have distinct depths. |
 | `voice_studio/vision/early_activity.py` | Precompute face tracks within one upload, leaving all speech decisions to the normal stage. |
@@ -269,9 +271,11 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/perspective_tracking.py` | Corroborate measured geometry in two samples of the same shot. |
 | `voice_studio/vision/portable_nano.py` | Optional single-image NanoDet provider, preserving OpenCV decoding and recovery. |
 | `voice_studio/vision/projective_families.py` | Fit several vanishing directions, including directions at infinity. |
+| `voice_studio/vision/proxy_ahead.py` | Overlap one private FFmpeg encode with the previous face scan, never drop a window. |
 | `voice_studio/vision/recognition_input_policy.py` | Bound optional photometric corrections to temporary recognition inputs. |
 | `voice_studio/vision/recognition_ocr_retry.py` | Retry empty OCR crops with photometric corrections and optional enlargement. |
 | `voice_studio/vision/recognition_photometry.py` | Measure and condition pixels for recognition while leaving source images intact. |
+| `voice_studio/vision/resident_video.py` | A bounded sequential FFmpeg cursor for source-resolution model inputs. |
 | `voice_studio/vision/road_boundary_tracking.py` | Carry a missing lane boundary across one verified pair of frames in a shot. |
 | `voice_studio/vision/scene_graphic_ui.py` | Run bounded native UI detail analysis on promising video samples. |
 | `voice_studio/vision/scene_object_motion.py` | Measure scene-relative displacement from tracked boxes and supported background geometry. |
@@ -305,9 +309,12 @@ Shots, faces, visible speaking, bodies, gaze, clothing, objects, OCR, UI analysi
 | `voice_studio/vision/screen_states.py` | Find stable screen changes inside a measured viewport and read each representative once. |
 | `voice_studio/vision/screen_ui.py` | Shared visual UI interpretation for screenshots, video frames and mosaics. |
 | `voice_studio/vision/screenshot_structure.py` | Turn OCR lines into conservative list and title-bar evidence for a still image. |
+| `voice_studio/vision/seek_policy.py` | Choose continuation or an independent seek for each requested video frame. |
+| `voice_studio/vision/selective_video.py` | Deadline-bound request protocol for the optional AG Container selective decoder. |
 | `voice_studio/vision/shared_frames.py` | Request-local frame store for repeated analysis of short constant-rate video. |
 | `voice_studio/vision/shot_moodbook.py` | Extract a compact shot palette and visible-person statistics from sampled video pixels. |
 | `voice_studio/vision/small_object_pass.py` | Add detail from production anchor crops without replacing the baseline observations. |
+| `voice_studio/vision/source_clock.py` | Strict source clock for bounded native video readers, independent of proxy fps. |
 | `voice_studio/vision/spatial_color.py` | Measure small spatial colour grids for routing optional visual checks. |
 | `voice_studio/vision/speaker_face_recheck.py` | Confirm a short, isolated speaking-face change from original frames. |
 | `voice_studio/vision/static_face_evidence.py` | Conservative static/frozen face-crop veto for unverified visual inferences. |
@@ -341,7 +348,22 @@ Normalized observations, time windows, object identity/containment, provenance a
 
 | Source | Module responsibility |
 | --- | --- |
+| `voice_studio/graph/agent_boundaries.py` | Optional bounded second look at graph cuts. Preserve every original reference. |
+| `voice_studio/graph/agent_edit.py` | Source-clock editing evidence for external models. Never infer audience reactions. |
+| `voice_studio/graph/agent_evidence.py` | Small source-pinned views over existing evidence. No model or media decoding. |
+| `voice_studio/graph/agent_occurrence.py` | Resolve a source observation across immutable snapshots without moving decisions. |
+| `voice_studio/graph/agent_plan.py` | Check an external edit decision list. Never copy media, labels or dialogue from the reference. |
+| `voice_studio/graph/agent_trace.py` | Bounded breadth-first traversal of one consistent editorial link version. |
+| `voice_studio/graph/agent_ui.py` | Reconstruct a sampled screen path. A visible transition does not prove input or success. |
 | `voice_studio/graph/dialogue_audit_graph.py` | Publish vector-free voice identities and review-required dialogue issues beside raw evidence. |
+| `voice_studio/graph/editor_context.py` | A short context and a separate audit trail from one consistent history revision. |
+| `voice_studio/graph/editor_history.py` | Read untrusted workspace and project annotations for an explicit draft review. |
+| `voice_studio/graph/editor_ledger.py` | Append-only decisions in the history database. Only trusted paths can decide. |
+| `voice_studio/graph/editor_local.py` | Interactive workstation entry point for one local editorial decision. |
+| `voice_studio/graph/editor_match.py` | Check explicitly typed constraints. Creative and factual judgments stay outside this check. |
+| `voice_studio/graph/editor_pages.py` | Bound complete editor replies in compact UTF-8 JSON bytes without splitting a row. |
+| `voice_studio/graph/editor_projection_cache.py` | Keep a bounded set of versioned editorial projections per live Studio graph store. |
+| `voice_studio/graph/editor_validation.py` | Bind a technical edit check to the current editorial and plan revisions. |
 | `voice_studio/graph/frame_change_graph.py` | Expose geometric change witnesses as first-class source-clock graph nodes. |
 | `voice_studio/graph/media_analysis_revolver.py` | Persist successful media-analysis stages so a local graph build can resume. |
 | `voice_studio/graph/media_attention.py` | Plan review frames from frozen measurements without decoding or modifying the source. |
@@ -375,10 +397,18 @@ Normalized observations, time windows, object identity/containment, provenance a
 | `voice_studio/graph/object_reappearance.py` | Link non-overlapping object track groups using bounded comparisons of measured views. |
 | `voice_studio/graph/object_reconciliation.py` | Optional conservative identity reconciliation from measured source-crop parts. |
 | `voice_studio/graph/object_screens.py` | Infer display context from timed UI evidence without replacing detector observations. |
+| `voice_studio/graph/production_map.py` | Map a user's production to source evidence without treating a hypothesis as a fact. |
 | `voice_studio/graph/scene_hierarchy.py` | Build a frame-local containment tree while preserving the identity and timing graphs. |
 | `voice_studio/graph/speech_screen_evidence.py` | Link timed speech to independently observed on-screen text. |
+| `voice_studio/graph/trace_batch.py` | Read related paths under one history snapshot. No data survives across calls. |
+| `voice_studio/graph/trace_coverage.py` | Use the same measured layer for traversal and safe incremental reuse. |
+| `voice_studio/graph/trace_links.py` | Versioned directed evidence links in the same transaction domain as editorial decisions. |
+| `voice_studio/graph/trace_rebuild.py` | Select reusable proof rows from verified immutable graph publications. |
 | `voice_studio/graph/ui_activity_graph.py` | Publish raw sampled UI anchors without turning their changes into speech identity. |
+| `voice_studio/graph/ui_regions.py` | Local OCR changes warrant inspection, even when most of the screen is unchanged. |
 | `voice_studio/graph/vehicle_reappearance.py` | Conservative cross-shot links for vehicles with measured body color. |
+| `voice_studio/graph/video_history.py` | Local project history for video snapshots. No transcript capture or automatic interpretation. |
+| `voice_studio/graph/video_history_events.py` | Explicit, bounded annotations supplied by callers of the local video tools. |
 
 ## Synthesis and dubbing
 
@@ -463,9 +493,12 @@ Tool catalogue, stdio, graph, screenshot and audio APIs over functional modules.
 | Source | Module responsibility |
 | --- | --- |
 | `voice_studio/mcp/agent_audio_mcp.py` | Publish bounded, pollable audio work to MCP clients. |
+| `voice_studio/mcp/agent_confirmation.py` | Confirm individual proposal responses and history reviews through interactive MCP forms. |
+| `voice_studio/mcp/agent_video_tools.py` | Agent workflows over a single, explicitly pinned analysis. |
 | `voice_studio/mcp/background_mcp.py` | Expose shot-local background preparation and refinement evidence to agents. |
 | `voice_studio/mcp/character_tracking_mcp.py` | Expose seeded character tracking through the local Studio MCP server. |
 | `voice_studio/mcp/dialogue_audit_mcp.py` | Expose independently queued dialogue checks and vector-free voice profiles to agents. |
+| `voice_studio/mcp/editor_tools.py` | Explicitly versioned draft tools. Editing authority never crosses this boundary. |
 | `voice_studio/mcp/event_tools.py` | Expose structured, read-only temporal queries over a pinned Studio graph. |
 | `voice_studio/mcp/face_comparison_mcp.py` | Expose local face comparison as evidence for transcript and tracking review. |
 | `voice_studio/mcp/media_graph_mcp.py` | Register the Video as Code workflow on the existing local MCP server. |
@@ -473,6 +506,7 @@ Tool catalogue, stdio, graph, screenshot and audio APIs over functional modules.
 | `voice_studio/mcp/recheck_tools.py` | Expose bounded second-pass evidence on the graph render lane. |
 | `voice_studio/mcp/runtime_info.py` | Describe the MCP source baseline so clients can detect a long-lived process after updates. |
 | `voice_studio/mcp/screen_mcp.py` | Expose local screenshot OCR and geometry as an editable first-pass description. |
+| `voice_studio/mcp/trace_tools.py` | Expose source-pinned evidence and directed editorial links to Studio clients. |
 | `voice_studio/mcp/ui_bridge_mcp.py` | MCP access to shared semantic tools in a selected live Studio page. |
 | `voice_studio/mcp/video_sync_mcp.py` | Expose read-only two-camera audio alignment over the local MCP connection. |
 | `voice_studio/mcp/video_tools.py` | Publish video planning and binary evidence tools on the existing graph lanes. |
@@ -492,6 +526,7 @@ Model processes in isolated environments with bounded input/output contracts.
 | `voice_studio/workers/asd_routing.py` | Admit one synchronous Light-ASD call per adapter across workers sharing a profile. |
 | `voice_studio/workers/asd_startup.py` | Overlap cold Light-ASD imports with the first face scan in a private worker. |
 | `voice_studio/workers/asd_tensor.py` | Execute independent Light-ASD tracks in shared temporal batches without padding. |
+| `voice_studio/workers/asd_window_audio.py` | Reuse identical CPU audio embeddings across face tracks in a single scoring window. |
 | `voice_studio/workers/capture_isolation_worker.py` | Bound the lifetime of optional ML runtimes independently of the desktop server. |
 | `voice_studio/workers/clothing_sample_worker.py` | Extract small clothing descriptors in the existing MediaPipe CPU environment. |
 | `voice_studio/workers/commercial_voice_worker.py` | Render one speech segment with the pinned MLX runtime. |

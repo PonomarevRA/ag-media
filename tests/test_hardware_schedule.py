@@ -109,7 +109,7 @@ class ScheduleTests(TestCase):
         self.enterContext(patch.object(recognition, "ready", return_value=True))
         remote = self.enterContext(patch.object(recognition, "_resident_whisper", return_value="warm"))
         local = self.enterContext(patch.object(recognition, "_stock_whisper", return_value=["local"]))
-        args = ([("audio", "out")], "hi", ["-sow", "-ml", "1"], recognition.MODEL, 4, 600, 30)
+        args = ([("audio", "out")], "hi", ["-sow", "-ml", "1"], recognition.MODEL, None, 600, 30)
         run = recognition.run_whisper.__wrapped__
         self.assertEqual(run(*args), ["warm"])
         with patch.dict(os.environ, AG_MEDIA_WHISPER_BATCH="0", AG_MEDIA_OCR_BATCH="0"):
@@ -137,7 +137,7 @@ class ScheduleTests(TestCase):
         legacy = self.enterContext(patch.object(recognition, "_whisper_attempt", return_value=["tuned"]))
         event = self.enterContext(patch.object(recognition.inference_pilot, "event"))
         run = recognition.run_whisper.__wrapped__
-        args = ([("clip.wav", "out")], "hi", flow_whisper.WORD_MODE, recognition.MODEL, 4, 600, 30)
+        args = ([("clip.wav", "out")], "hi", flow_whisper.WORD_MODE, recognition.MODEL, None, 600, 30)
         self.assertEqual(run(*args), ["warm"])
         self.assertEqual(attempt.call_args.args[4], 4)
 
@@ -160,7 +160,7 @@ class ScheduleTests(TestCase):
         legacy.assert_not_called()
 
         # Explicit queue settings and absent profiles retain the previous Hindi policy.
-        for requested in (2, 6):
+        for requested in (2, 4, 6):
             self.assertEqual(run(*args[:4], requested, 600, 30), ["local"])
             command = cli.call_args.args[0]
             self.assertEqual(command[command.index("-t") + 1], str(requested))

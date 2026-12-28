@@ -39,6 +39,7 @@ from voice_studio.vision.gaze_targets import attach_gaze_targets
 from voice_studio.speech.person_mentions import annotate_person_mentions
 from voice_studio.vision.face_speakers import bind_faces
 from voice_studio.core.media_resources import batch_media_job, host_memory_mib, host_threads, pilot_resources, run_batch_stage
+from voice_studio.core.media_resources import speech_resources
 from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_LANGUAGES
 from voice_studio.speech.recognition import SMALL_MODEL, ready, recognize_file, recognize_result, resolve_whisper_language
 from voice_studio.speech.recognition import detect_whisper_language
@@ -353,12 +354,35 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                                            scene=scene, object_sampling=object_sampling, emit=emit, publish=publish,
                                            publish_mosaic=publish_mosaic, cache=cache, prepared_scan=prepared_scan,
                                            scene_job=scene_job)
+        prepared_review = None
         if scene_data is not None:
             if scene_data.get("status") == "ok":
                 evidence = result.get("videoEvidence") or {}
                 duration = max(result["durationMs"], (evidence.get("editorTimeline") or {}).get("durationMs", 0))
+                from voice_studio.graph.media_object_review import can_overlap_review, measure_review, review_input
+                pending_book = None
+                if object_reconciliation and overlap and can_overlap_review(cache):
+                    # Only the thumbnail reader touches the scene. The cache stays on this thread.
+                    raw = review_input(scene_data, True)
+                    pool = background.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="moodbook"))
+                    def thumbnails():
+                        """Time the independent thumbnail pass so shared wall time is visible."""
+                        from voice_studio.runtime_policy import span
+                        begin = perf_counter()
+                        try:
+                            return build_moodbook(source, FORMATS, scene_data, evidence, duration)
+                        finally:
+                            span("moodbook", begin, perf_counter())
+
+                    pending_book = submit_with_context(pool, thumbnails)
+                    started = perf_counter()
+                    prepared_review = raw, measure_review(source, cache, raw, True, emit)
+                    from voice_studio.inference_pilot import event
+                    event("review_overlap", elapsed_ms=round(1000 * (perf_counter() - started)),
+                          thumbnails_ready=pending_book.done())
                 try:
-                    moodbook = build_moodbook(source, FORMATS, scene_data, evidence, duration)
+                    moodbook = (pending_book.result() if pending_book is not None else
+                                build_moodbook(source, FORMATS, scene_data, evidence, duration))
                     if moodbook:
                         scene_data["moodbook"] = moodbook
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -397,7 +421,7 @@ def transcribe_media(root, language, source, allow_empty=False, speakers=False, 
                 selection.states["voice"]["reason"] = "requires-speech-turns"
         if object_reconciliation or "object_review" in enabled or (selection.selective and "object_review" in cache.manifest["layers"]):
             from voice_studio.graph.media_object_review import review_objects
-            review_objects(source, result, cache, emit=emit)
+            review_objects(source, result, cache, emit=emit, prepared=prepared_review)
         if video_color:
             result["videoColor"] = video_color
         return selection.attach(result)
@@ -745,7 +769,8 @@ def decode_russian(snapshot, provider, wav, output, words, threads):
     return raw
 
 
-def decode_speech(wav, output, language, small, words, emit, threads=None, *, routing=None, clip_languages=False):
+def decode_speech(wav, output, language, small, words, emit, threads=None, *, routing=None, clip_languages=False,
+                  diarization=None):
     """Give an explicit ASR replacement priority over automatic Russian and Whisper routing."""
     model_options = {"model": SMALL_MODEL} if small else {}
     if threads is not None:
@@ -799,7 +824,8 @@ def decode_speech(wav, output, language, small, words, emit, threads=None, *, ro
         if (small and not replacement and routing is not None and threads is None
                 and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
                 and host_threads() >= 12 and host_memory_mib() >= 16384):
-            model_options["threads"] = 8
+            from voice_studio.overlap_schedule import speech_threads
+            model_options["threads"] = speech_threads(8, diarization=diarization)
         if detected == "auto":
             response = recognize_result(wav, output, detected, words=words, timeout=600, **model_options)
             return response["transcription"], (response.get("result") or {}).get("language")
@@ -855,7 +881,7 @@ def recognize_and_diarize(wav, output, language, small, speakers, speaker_count,
                            clip_languages=False):
     """Overlap independent phrase ASR and diarization where the host has enough CPU."""
     parallel = small and speakers and (os.cpu_count() or 1) >= 6 and os.getenv("VOICE_ASR_PARALLEL", "1") != "0"
-    resources = pilot_resources()
+    resources = speech_resources()
     threads = None
     if resources is not None:
         threads, parallel = resources.speech(parallel)
@@ -864,7 +890,7 @@ def recognize_and_diarize(wav, output, language, small, speakers, speaker_count,
         with ThreadPoolExecutor(max_workers=1, thread_name_prefix="speaker-diarization") as worker:
             pending = submit_with_context(worker, diarize_audio, wav, speaker_count, merge_similar, notify)
             raw, detected = decode_speech(wav, output, language, small, False, notify, threads, routing=routing,
-                                          clip_languages=clip_languages)
+                                          clip_languages=clip_languages, diarization=pending)
             turns, warning = pending.result()
         return raw, detected, turns, warning
 

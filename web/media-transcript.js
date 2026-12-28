@@ -866,12 +866,28 @@ export function mountMediaTranscript(request, currentLanguage, dictionary) {
     activeFileAnalysis = null;
     uploadSpeakerEdits = undefined;
     run.controller.abort();
-    if (run.runId) request("analysis-cancel", {id: run.runId}).catch(() => {});
+    if (run.runId && !run.cancelPending) request("analysis-cancel", {id: run.runId}).catch(() => {});
     return true;
   }
 
-  /** Release source controls immediately while preserving the measurements already displayed. */
-  cancelFile.onclick = () => {
+  /** Keep a committed result visible when the server has already started saving it. */
+  cancelFile.onclick = async () => {
+    const run = activeFileAnalysis;
+    if (!run || run.cancelPending) return;
+    if (run.runId) {
+      run.cancelPending = true;
+      try {
+        const reply = await request("analysis-cancel", {id: run.runId});
+        if (activeFileAnalysis !== run) return;
+        if (reply.cancelAccepted === false || !["cancelling", "cancelled"].includes(reply.status)) return;
+      } catch (error) {
+        if (activeFileAnalysis === run) {
+          run.cancelPending = false;
+          status.textContent = error.message;
+        }
+        return;
+      }
+    }
     if (!disconnectFileAnalysis()) return;
     analysis.cancel();
     status.textContent = "";

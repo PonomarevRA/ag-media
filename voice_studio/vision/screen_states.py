@@ -7,6 +7,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_ocr import recognize
 from voice_studio.vision.scene_objects import iou
 from voice_studio.vision.screen_scroll import stable_runs, vertical_delta, view_for
@@ -89,7 +90,7 @@ def read_screen_states(folder, candidates, layouts):
     states.sort(key=lambda row: row[0].start)
     jobs, selected = [], []
     for key, (state, box, panel_type) in enumerate(states):
-        image = cv2.imread(str(state.path))
+        image = read_frame(state.path, cv2)
         if image is None:
             continue
         job = crop_job(image, folder / f"screen-state-{key}.jpg", box, key)
@@ -104,7 +105,7 @@ def read_screen_states(folder, candidates, layouts):
             if engine not in statuses or status != "ok":
                 statuses[engine] = status
     for key, state, box, panel_type in selected:
-        image = cv2.imread(str(state.path))
+        image = read_frame(state.path, cv2)
         if image is None:
             continue
         region = {"box": box, "basis": "frame-layout", "panelType": panel_type, "knownPanel": True}

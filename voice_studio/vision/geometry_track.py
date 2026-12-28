@@ -293,8 +293,11 @@ def run(folder):
         with geometry_frame_pipe(request["frameCommand"], MAX_GEOMETRY_FRAME_SIDE, slots=max(2, workers + 1)) as read:
             return measure_frames(request, read, workers=workers)
     extension = "png" if request.get("lossless") else "jpg"
-    return measure_frames(request, lambda index: cv2.imread(str(folder / f"{index:04d}.{extension}")),
-                          workers=workers)
+    from voice_studio.vision.frame_pool import frame_reader, scene_frame_scope
+    with scene_frame_scope(folder, single_pass=True):
+        read = frame_reader()
+        return measure_frames(request, lambda index: read(folder / f"{index:04d}.{extension}", cv2),
+                              workers=workers)
 
 
 def geometry_workers():

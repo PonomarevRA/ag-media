@@ -54,11 +54,22 @@ class _WorkerPool:
         self.overhead = OrderedDict()
 
     def capacity(self, total, free, key, adaptive, reserve_floor=0):
-        """Bound both free-memory snapshots. Never subtract an observed RSS twice."""
-        if not self.active:
-            self.initial_free = free
+        """
+        Read headroom for a new worker without changing the pool or evicting a slot.
+
+        Args:
+            total: Host or container capacity in MiB.
+            free: Current reclaimable memory in MiB.
+            key: Checkpoint identity for the observed overhead.
+            adaptive: Whether this worker uses previous RSS measurements.
+            reserve_floor: Additional runtime minimum in MiB from a measured profile.
+
+        Returns:
+            The effective free memory, remaining weight ceiling and runtime reserve.
+        """
         weights = sum(slot.amount for slot in self.active)
-        pending = self.initial_free - sum(slot.charge for slot in self.active)
+        baseline = self.initial_free if self.active else free
+        pending = baseline - sum(slot.charge for slot in self.active)
         reserve = max(weight_plan.runtime_reserve_mib(), reserve_floor)
         if adaptive:
             reserve = max(reserve, self.overhead.get(key, 0))
@@ -73,7 +84,7 @@ class _WorkerPool:
         try:
             if capacity.budget >= layout.minimum:
                 # Another launch may have taken capacity since our forecast.
-                shared = memory_budget.reserve(min(layout.full, capacity.budget) + capacity.reserve,
+                shared = memory_budget.reserve(capacity.required_mib(layout),
                                                minimum_mib=layout.minimum + capacity.reserve)
                 capacity = synthesis_launch.Capacity(shared.mib, capacity.limit, capacity.reserve)
             if sdk:
@@ -100,6 +111,8 @@ class _WorkerPool:
             with self.changed:
                 _remaining(deadline)
                 total, free = weight_plan.memory_sample()
+                if not self.active:
+                    self.initial_free = free
                 capacity = self.capacity(total, free, key, adaptive, reserve_floor)
                 slot = self._claim(key, adaptive, model, sdk, layout, capacity)
                 if slot is not None:
@@ -164,23 +177,47 @@ def _tracking(model, path, env, automatic):
 
 
 def preview(model, path, layout):
-    """Estimate a cold launch from live reservations. Never wait or evict during catalog reads."""
+    """
+    Preview a cold launch without claiming memory or evicting a live worker.
+
+    Args:
+        model: Builtin synthesis model ID.
+        path: Checkpoint file used for optional RSS history.
+        layout: Weight sizes for a supported model, or None for a legacy estimate.
+
+    Returns:
+        Current weight allowance in MiB and live planning details. A missing
+        shared ledger reading blocks the forecast until it can be checked again.
+    """
     sdk = synthesis_launch.planner()
-    if not sdk:
+    if layout is None:
         return weight_plan.budget_mib(), {}
-    key, adaptive = _tracking(model, path, os.environ, True)
-    with _POOL.changed:
-        capacity = _POOL.capacity(*weight_plan.memory_sample(), key, adaptive)
-    decision = synthesis_launch.loading(sdk, model, layout, capacity)
-    details = dict(availableMiB=capacity.available, reserveMiB=capacity.reserve,
-                   requiredMiB=decision.required_mib, reason=decision.reason)
+    key, adaptive = _tracking(model, path, os.environ, sdk is not None)
+    try:
+        with _POOL.changed:
+            capacity = _POOL.capacity(*weight_plan.memory_sample(), key, adaptive)
+    except memory_budget.MemoryBudgetError:
+        return 0, dict(budgetSource="live", reason="budget_unavailable")
+    required, reason = synthesis_launch.forecast(sdk, model, layout, capacity)
+    details = dict(budgetSource="live", availableMiB=capacity.available, reserveMiB=capacity.reserve,
+                   weightLimitMiB=capacity.limit, requiredMiB=required, reason=reason)
     return capacity.budget, details
 
 
 def can_reuse(model, slot, charge):
-    """Charge only new working buffers against current free RAM for a live renderer."""
+    """
+    Check the working buffers of an existing renderer without reserving its weights twice.
+
+    Args:
+        model: Builtin synthesis model ID.
+        slot: Live worker reservation, or None for an unmanaged renderer.
+        charge: Retention allowance in MiB, zero for manual retention.
+
+    Returns:
+        Whether the current request may use this worker under the live limits.
+    """
     sdk = synthesis_launch.planner()
-    if not sdk or slot is None:
+    if slot is None:
         return True
     with _POOL.changed:
         if slot not in _POOL.active or (charge and slot.charge > charge):
@@ -192,9 +229,13 @@ def can_reuse(model, slot, charge):
         # A retention lease may be more conservative than the current RSS sample.
         # Only the weights are already resident. Keep the remaining cost for rendering.
         reserve = max(weight_plan.runtime_reserve_mib(), max(slot.charge, charge) - slot.amount)
+        # The shared ledger has already charged this slot's runtime floor.
+        shared = memory_budget.available_mib() + slot.charge - slot.amount
+        available = max(0, min(free, pending, shared))
+        if not sdk:
+            return slot.amount <= limit and reserve <= available
         route = sdk.Candidate("warm", model, slot.amount, reserve, resident_mib=slot.amount)
-        decision = sdk.select(model, [route], available_mib=max(0, min(free, pending)),
-                              weight_limit_mib=max(0, limit))
+        decision = sdk.select(model, [route], available_mib=available, weight_limit_mib=max(0, limit))
     inference_pilot.event("synthesis_reuse", model=model, mode=decision.choice or "blocked",
                           reason=decision.reason, required_mib=decision.required_mib)
     return decision.choice is not None

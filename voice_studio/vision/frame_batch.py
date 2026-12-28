@@ -9,7 +9,7 @@ from time import perf_counter
 import cv2
 
 from voice_studio import inference_pilot
-from voice_studio.vision.frame_pool import frame_reader
+from voice_studio.vision.frame_pool import bind_frames, frame_reader
 from voice_studio.mod_runtime import is_replacement
 
 
@@ -21,6 +21,18 @@ def batch_width():
     return MANAGER.plan().vision_batch
 
 
+def _route(sample, request, tiled_shots, track_objects):
+    """
+    Select the same sectors and proposal threshold for scalar and batched restoration.
+    """
+    from voice_studio.vision.scene_objects import TRACKING_PROPOSAL_SCORE, PROPOSAL_SCORE
+
+    sectors = sample["sectors"] or sample["shot"] in tiled_shots
+    anchor = sample["sectors"] and request["objectSampling"] == "small-detail"
+    threshold = TRACKING_PROPOSAL_SCORE if track_objects and not anchor else PROPOSAL_SCORE
+    return sectors, threshold
+
+
 def scene_samples(folder, request, detector, tiled_shots, track_objects):
     """Prepare independent NanoDet views while keeping retries and tracking in source order."""
     read = frame_reader()
@@ -28,15 +40,35 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
     samples = request["samples"]
     if width > 1 and is_replacement("vision.objects", "builtin.nanodet"):
         width = 1
+    early = {}
+    if detector is not None and request.get("earlyObjects"):
+        from voice_studio.vision.scene.window_inference import read_results, restore_views
+        early = read_results(request, detector, track_objects)
     if width == 1 or sum(bool(s.get("objects")) for s in samples) < 2:
+        reused = 0
         for index, sample in enumerate(samples):
-            if not sample.get("supplementalOnly"):
-                path = folder / f"{index:04}.jpg"
-                image = read(path, cv2) if path.is_file() else None
+            if sample.get("supplementalOnly"):
+                continue
+            path = folder / f"{index:04}.jpg"
+            image = read(path, cv2) if path.is_file() else None
+            cached = None
+            if early and image is not None and sample["objects"]:
+                sectors, threshold = _route(sample, request, tiled_shots, track_objects)
+                cached = restore_views(early, sample, image, sectors, threshold)
+            if cached:
+                reused += 1
+                detector.model_runs += len(cached)
+                detector.prepared = cached
+            try:
                 yield index, sample, path, image, 0
+            finally:
+                # A repeat can bypass consumption. Never carry prepared views across frames.
+                if cached is not None:
+                    detector.prepared = []
+        if request.get("earlyObjects"):
+            inference_pilot.event("scene_window_reuse", available=len(early), reused=reused, serial=True)
         return
 
-    from voice_studio.vision.scene_objects import TRACKING_PROPOSAL_SCORE, PROPOSAL_SCORE
     from voice_studio.vision.nano_tensor import NanoTensor, tensor_width
     width = min(width, len(samples))
     plan = getattr(detector, "graph", None)
@@ -54,6 +86,7 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
             # One command producer owns the reusable tensor. Decode workers are private to it.
             workers, depth, size = 1, 2, capacity
 
+    @bind_frames
     def prepare(group):
         """Decode each frame once. Never share mutable OpenCV buffers across threads."""
         entries = []
@@ -62,10 +95,16 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
             if image is None or not sample["objects"]:
                 entries.append((image, False, None))
                 continue
-            sectors = sample["sectors"] or sample["shot"] in tiled_shots
-            anchor = sample["sectors"] and request["objectSampling"] == "small-detail"
-            threshold = TRACKING_PROPOSAL_SCORE if track_objects and not anchor else PROPOSAL_SCORE
+            sectors, threshold = _route(sample, request, tiled_shots, track_objects)
             entries.append((image, sectors, threshold))
+
+        # Scalar groups own one JPEG. A miss must follow the original inference route.
+        if early and size == 1 and lane is None:
+            image, sectors, threshold = entries[0]
+            if threshold is not None:
+                cached = restore_views(early, group[0][1], image, sectors, threshold)
+                if cached is not None:
+                    return [(image, cached)], 0, 1
 
         prepared = [[] for _ in entries]
         calls = 0
@@ -89,9 +128,9 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
             except (cv2.error, ValueError, OSError):
                 # The foreground detector retries under the normal stage error policy.
                 pass
-        return [(entry[0], views) for entry, views in zip(entries, prepared)], calls
+        return [(entry[0], views) for entry, views in zip(entries, prepared)], calls, 0
 
-    views = calls = 0
+    views = calls = reused = 0
     queue = deque()
     with ExitStack() as stack:
         if lane is not None:
@@ -106,7 +145,8 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
             while queue:
                 group, future = queue.popleft()
                 start = perf_counter()
-                results, count = future.result()
+                results, count, hits = future.result()
+                reused += hits
                 wait = perf_counter() - start
                 calls += count
                 for (index, sample, path), (image, prepared) in zip(group, results):
@@ -124,6 +164,8 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
             detector.prepared = []
             for _, future in queue:
                 future.cancel()
+    if request.get("earlyObjects"):
+        inference_pilot.event("scene_window_reuse", available=len(early), reused=reused)
     inference_pilot.event("nanodet_batch", workers=width, prepared_views=views,
                           tensor_width=size, tensor_calls=calls)
 

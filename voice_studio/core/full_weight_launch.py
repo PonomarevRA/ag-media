@@ -6,7 +6,7 @@ from voice_studio.core.weight_plan import WeightPlan
 
 
 def prepare(model, hub=None, *, for_execution=False):
-    """Always charge actual launches. Legacy catalogs still lack SDK strategy previews."""
+    """Read the complete execution layout, or probe SDK support for legacy callers."""
     if model not in {"qwen", "chatterbox"} or not (for_execution or synthesis_launch.planner()):
         return None, None
     from voice_studio.synthesis.commercial_voice import weight_files
@@ -24,12 +24,22 @@ def prepare(model, hub=None, *, for_execution=False):
 
 
 def catalog_plan(model, budget=None):
-    """Preview the same full load as the worker. Explicit budgets simulate a weight ceiling."""
+    """
+    Preview a complete checkpoint and codec without loading their tensors.
+
+    Args:
+        model: Builtin indivisible synthesis model ID.
+        budget: Optional simulated weight ceiling in MiB. Omit for live headroom.
+
+    Returns:
+        The full-load forecast or None for an unsupported or incomplete installation.
+    """
     try:
-        path, layout = prepare(model)
+        # Preview the exact load group even without the optional SDK selector.
+        path, layout = prepare(model, for_execution=True)
         if layout is None:
             return None
-        details = {}
+        details = {"budgetSource": "simulation"}
         if budget is None:
             budget, details = synthesis_memory.preview(model, path, layout)
     except (OSError, ValueError):

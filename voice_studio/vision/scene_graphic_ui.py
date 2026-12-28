@@ -76,7 +76,7 @@ def prepare_scene_graphic_ui(folder, request, frame_paths, readings, decode, gra
     full_reads = set()
     for index, sample in enumerate(selected):
         path = native / f"{index:04}.png"
-        image = cv2.imread(str(path)) if path.is_file() else None
+        image = read_frame(path, cv2) if path.is_file() else None
         if image is None:
             continue
         stamp = sample["timeMs"]

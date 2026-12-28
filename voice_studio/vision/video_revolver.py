@@ -68,7 +68,11 @@ def review_video(source, wav, phrases, audio_start_ms, formats, *, emit=ignore_p
 
 def collect_evidence(source, wav, phrases, audio_start_ms, formats, result, emit, *, duration_ms=None,
                      video_end_ms=None, publish=None, people_count=None, people_origin=None):
-    """Connect the activity proposal to its exact crop and retain independent YuNet photos."""
+    """
+    Connect the activity proposal to its exact crop and retain independent YuNet photos.
+
+    A silent clip still measures faces. Report gaps even when there is no phrase to score.
+    """
     sampled = select_phrases(phrases)
     if len(sampled) < len(phrases):
         result["sampledPhrases"] = len(sampled)
@@ -95,7 +99,7 @@ def collect_evidence(source, wav, phrases, audio_start_ms, formats, result, emit
             if not weights_ready or not activity_cues:
                 result["stages"]["light-asd"] = "unavailable" if not weights_ready else "no-phrases"
                 reason = missing or "Нет реплик с аудио для оценки говорящего в кадре."
-                progress.update(state="skipped", reason=reason)
+                progress.update(state="partial" if partial else "skipped", reason=reason)
                 result["activityReason"] = reason
             else:
                 result["stages"]["light-asd"] = "partial" if partial else "ok"
@@ -110,13 +114,16 @@ def collect_evidence(source, wav, phrases, audio_start_ms, formats, result, emit
     with stage(emit, "yunet") as progress:
         try:
             # The original-source photos are collected by the same worker when ASD succeeds.
-            if photos is not None or not sampled:
-                result["phrases"] = photos or {}
+            if not sampled:
+                result["phrases"] = {}
+                progress["state"] = "skipped"
+            elif photos is not None:
+                result["phrases"] = photos
                 progress["reused"] = True
             else:
                 result["phrases"] = run_worker("voice_studio.speech.speaker_photos", [source, MODEL, formats, json.dumps(sampled)],
                                                [VISION], timeout=100)
-            result["stages"]["yunet"] = "ok"
+            result["stages"]["yunet"] = "ok" if sampled else "no-phrases"
         except (OSError, ValueError, subprocess.SubprocessError):
             result["stages"]["yunet"] = "failed"
             progress.update(state="failed", reason="YuNet не смог подготовить фото говорящих. Проверьте модели обработки лиц.")
@@ -336,7 +343,8 @@ def raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_e
         proxy = Path(folder) / "video.mp4"
         aligned = Path(folder) / "audio.wav"
         seconds = str((scan_end - scan_start) / 1000)
-        seek = ["-ss", str(scan_start / 1000)] if scan_start else []
+        from voice_studio.vision.proxy_ahead import encode
+        ahead = getattr(worker, "proxy_ahead", None) if prepare else None
         window = (str(source), formats, scan_start, scan_end, people_count)
         # Only pooled workers own prepared windows. A stateless worker always decodes.
         prepared = getattr(worker, "prepared", None)
@@ -345,11 +353,12 @@ def raw_activity_window(source, wav, audio_start_ms, formats, scan_start, scan_e
         source_key = proxy_signature(source) if prepare else None
         before = perf_counter()
         reused = ready and worker.proxies.take(window, proxy)
+        if ahead is not None:
+            reused = ahead.take(window, proxy)
         if not reused:
-            ffmpeg(["-protocol_whitelist", "file,pipe", "-format_whitelist", formats, *seek,
-                    "-i", str(source), "-map", "0:V:0", "-an",
-                    "-vf", "fps=25:start_time=0,scale=640:640:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                    "-t", seconds, "-c:v", "libx264", "-preset", "ultrafast", str(proxy)], timeout=30)
+            encode(ffmpeg, window, proxy)
+        if ahead is not None:
+            ahead.start(ffmpeg, window)
         pilot_event("asd_proxy", prepared=prepare, reused=reused, elapsed_ms=round((perf_counter() - before) * 1000))
         if spans:
             if scan_start > audio_start_ms:

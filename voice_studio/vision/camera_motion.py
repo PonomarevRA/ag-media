@@ -30,15 +30,22 @@ class CameraScratch:
         self.source_mask = None
         self.resized_mask = None
 
+    def _source_buffer(self, shape):
+        """Use a lane-local full-resolution buffer when sharing is unavailable."""
+        self.source_gray = fitting_buffer(self.source_gray, shape)
+        return self.source_gray
+
     def prepare(self, image, foreground, size, resize, slot):
         """Write grayscale and foreground exclusion to one selected output slot."""
         shape = size[1], size[0]
         gray, allowed = (fitting_buffer(buffer, shape) for buffer in self.views[slot])
         self.views[slot] = gray, allowed
         if resize:
-            self.source_gray = fitting_buffer(self.source_gray, image.shape[:2])
-            cv2.cvtColor(image, cv2.COLOR_BGR2GRAY, dst=self.source_gray)
-            cv2.resize(self.source_gray, size, dst=gray, interpolation=cv2.INTER_AREA)
+            from voice_studio.vision.frame_pool import gray_lease
+
+            # The output slot outlives the shared source, which is needed only by resize.
+            with gray_lease(image, cv2, self._source_buffer) as source:
+                cv2.resize(source, size, dst=gray, interpolation=cv2.INTER_AREA)
         else:
             cv2.cvtColor(image, cv2.COLOR_BGR2GRAY, dst=gray)
         if foreground is None:

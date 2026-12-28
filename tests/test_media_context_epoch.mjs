@@ -49,7 +49,7 @@ class Element extends EventTarget {
 }
 
 /** Stub rendering collaborators, not the host's report state, mutation methods or WebMCP tools. */
-async function mountedHost(upload = true) {
+async function mountedHost(upload = true, cancelStatus = "cancelling") {
   const {createContext, SourceTextModule, SyntheticModule} = vm;
   const controls = new Map();
   const find = id => {
@@ -81,7 +81,7 @@ async function mountedHost(upload = true) {
       {startMs: 0, endMs: 1000, text: "Synthetic live cue"}], dialoguePauses: []});
     if (route === "analysis-cancel") {
       cancellations.push(body.id);
-      return Promise.resolve({runId: body.id, status: "cancelling"});
+      return Promise.resolve({runId: body.id, status: cancelStatus});
     }
     assert.equal(route, "transcribe-media");
     progress = options.onProgress;
@@ -280,13 +280,25 @@ async function checkFileCancellation() {
 
   active.options.onProgress({stage: "upload", state: "done", runId: "run-third"});
   f.progress({phase: "base", report: report("Third")});
-  f.find("media-analysis-cancel").onclick();
+  await f.find("media-analysis-cancel").onclick();
   assert.deepEqual(f.cancellations, ["run-second", "run-third"]);
   assert.equal(f.host.isBusy(), false);
   active.resolve(staleMedia);
   await new Promise(setImmediate);
   assert.equal(f.host.currentTranscript().segments[0].text, "Third");
   assert.equal(f.host.currentTranscript().analysisComplete, false);
+
+  const late = await mountedHost(false, "done");
+  const picker = late.find("media-upload");
+  picker.files = input.files;
+  picker.onchange();
+  const finalRun = late.runs.at(-1);
+  finalRun.options.onProgress({stage: "upload", state: "done", runId: "committed"});
+  await late.find("media-analysis-cancel").onclick();
+  assert.equal(finalRun.options.signal.aborted, false);
+  finalRun.resolve(report("Saved"));
+  await new Promise(setImmediate);
+  assert.equal(late.host.currentTranscript().segments[0].text, "Saved");
 }
 
 /** Even non-cooperative responses from a prior upload must not publish or unlock the next export. */

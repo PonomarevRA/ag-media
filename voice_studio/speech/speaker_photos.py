@@ -4,25 +4,76 @@ from voice_studio.mod_runtime import model_resource, is_replacement
 
 from base64 import b64encode
 import json
+import os
 import subprocess
 import sys
+from time import perf_counter
 
 import cv2
 import numpy as np
 
 
-def frame_at(source, formats, time_ms, *, native=False):
-    """Decode a frame at the trim point as a proxy JPEG or a full-resolution PNG."""
-    encoding = ["-c:v", "png"] if native else [
+def _read_frame(source, formats, time_ms, native, *, ppm=False):
+    """Seek on the source clock and decode one image, preserving the normal JPEG preview."""
+    pilot = native and os.getenv("AG_MEDIA_PILOT") == "1"
+    encoding = ["-c:v", "ppm" if ppm else "png"] if native else [
         "-vf", "scale=640:640:force_original_aspect_ratio=decrease", "-c:v", "mjpeg"]
+    decoding = []
+    if pilot and os.getenv("AG_DAG_FRAME_THREADS") == "1":
+        # Do not create a machine-wide thread pool to decode a single requested frame.
+        decoding = ["-threads:v", "2"]
+        encoding.extend(["-threads:v", "1"])
+    if pilot and not ppm and os.getenv("AG_DAG_PNG_PIPE") == "1":
+        encoding.extend(["-compression_level", "0"])
+    started = perf_counter()
     encoded = subprocess.check_output(
         ["ffmpeg", "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file,pipe",
-         "-format_whitelist", formats, "-ss", f"{time_ms / 1000:.3f}", "-i", source,
+         "-format_whitelist", formats, "-ss", f"{time_ms / 1000:.3f}", *decoding, "-i", source,
          "-map", "0:V:0", "-an", "-frames:v", "1",
          *encoding, "-f", "image2pipe", "pipe:1"],
         stderr=subprocess.DEVNULL, timeout=4,
     )
-    return cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR) if encoded else None
+    if ppm:
+        frame = _ppm_bgr(encoded)
+    else:
+        frame = cv2.imdecode(np.frombuffer(encoded, dtype=np.uint8), cv2.IMREAD_COLOR) if encoded else None
+    if pilot and os.getenv("AG_DAG_PROFILE") == "1":
+        from voice_studio.inference_pilot import event
+        event("native_frame", elapsed_ms=round((perf_counter() - started) * 1000),
+              size=len(encoded), ppm=ppm)
+    return frame
+
+
+def _ppm_bgr(data):
+    """Accept only FFmpeg's packed RGB8 output. Preserve every byte after the header."""
+    if not data.startswith(b"P6\n"):
+        return None
+    end = data.find(b"\n255\n", 3, 64)
+    if end < 0:
+        return None
+    width, height = map(int, data[3:end].split())
+    offset = end + 5
+    if min(width, height) <= 0 or width * height * 3 != len(data) - offset:
+        return None
+    rgb = np.frombuffer(data, dtype=np.uint8, offset=offset).reshape(height, width, 3)
+    return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+
+
+def frame_at(source, formats, time_ms, *, native=False):
+    """Borrow exact native pixels when an ordered source reader owns this scan."""
+    if native and os.getenv("AG_DAG_CURSOR") == "1":
+        from voice_studio.vision.resident_video import native_view
+        view = native_view(source, formats, time_ms)
+        if view is not None:
+            return view
+    if native and os.getenv("AG_MEDIA_PILOT") == "1" and os.getenv("AG_DAG_RGB_PIPE") == "1":
+        try:
+            frame = _read_frame(source, formats, time_ms, True, ppm=True)
+            if frame is not None:
+                return frame
+        except (ValueError, subprocess.CalledProcessError, cv2.error):
+            pass
+    return _read_frame(source, formats, time_ms, native)
 
 
 def thumbnail(frame, box):

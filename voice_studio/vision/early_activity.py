@@ -64,6 +64,12 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
         limit = 1 if decoded is not None else 2
         if masks is not None:
             limit = 3
+        profile = masks is not None and os.getenv("AG_DAG_PROFILE") == "1"
+        if profile:
+            from time import perf_counter
+            from voice_studio.runtime_policy import span
+            started = perf_counter()
+        processed = 0
         for index, (_, _, start, end) in enumerate(windows[:limit]):
             if done.is_set() and not finish_scene_tail(worker, windows, index, cancel):
                 break
@@ -72,10 +78,14 @@ def prepare(worker, windows, source, formats, people_count, done, cancel, connec
                                              people_count=people_count, prepare=True)
                 if masks is not None and "timeline" in report:
                     masks[start] = report
+                    processed += 1
             except (OSError, ValueError, subprocess.SubprocessError):
                 worker.close_child()
                 worker.prepared.clear()
                 break
+        if profile and processed:
+            # One interval per lane. A join waits for the slowest, not their sum.
+            span("face-preload", started, perf_counter())
 
 
 def finish_scene_tail(worker, windows, index, cancel):
@@ -100,6 +110,8 @@ def take_workers(plan, command, width):
     state["taken"] = True
     original_width = len(state["workers"])
     shrink = original_width == 3 and width == 2 and state.get("scene_requested")
+    if width == 1 and original_width > 1 and os.getenv("AG_DAG_RSS_MIB"):
+        shrink = state.get("scene_requested")
     if plan != state["plan"] or command != state["command"] or (width != original_width and not shrink):
         state["cancel"].set()
         state["done"].set()
@@ -150,6 +162,12 @@ def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
             return
         command = worker_command(PYTHON, "voice_studio.workers.light_asd_worker")
         workers = make_workers(stack, command, [VISION], width)
+        if scene_masks and os.getenv("AG_DAG_KEEP_PREPARED") == "1" and width == 3:
+            # Allow the concurrent NanoDet, OCR and UI lanes to make forward progress.
+            per_worker = min(6, max(1, (budget.threads - 5) // width))
+            for worker in workers:
+                worker.env["AG_DAG_SCORE_THREADS"] = str(per_worker)
+            event("overlap_score_budget", workers=width, threads=per_worker)
         # Keep at most three 11.6 s grayscale windows per lane on disk. Only
         # compact box coordinates and timestamps are returned to the parent.
         if scene_masks and decoded is not None and len(plan) <= width * 3 and budget.resident_mib >= 8192:
@@ -160,15 +178,20 @@ def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
         if speech_width is not None:
             for worker in workers:
                 worker.env["AG_MEDIA_PREPARE_WIDTH"] = str(speech_width)
-        pool = stack.enter_context(ThreadPoolExecutor(max_workers=width,thread_name_prefix="early-face"))
         parent, connection = CANCELLATION.get() or (None,None)
         done, cancel = Event(), ScanCancellation(parent)
+        if scene_masks and decoded is not None and budget.resident_mib >= 8192:
+            from voice_studio.vision.proxy_ahead import attach
+            attach(stack, workers, plan, done)
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=width,thread_name_prefix="early-face"))
         tasks = [submit_with_context(pool,prepare,w,plan[i::width],source,formats,people_count,
                                      done,cancel,connection,decoded) for i,w in enumerate(workers)]
         if decoded is not None:
             event("flow_schedule", stage="speech-and-faces", lanes=width, cpu=budget.threads,
                   resident_mib=budget.resident_mib)
+        from voice_studio.runtime_policy import speech_signal
         token = CURRENT.set(dict(command=command,workers=workers,plan=plan,tasks=tasks,
+                                 speech_done=speech_signal(),
                                  done=done,cancel=cancel,taken=False,speech_width=speech_width))
         try:
             yield

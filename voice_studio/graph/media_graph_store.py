@@ -24,6 +24,9 @@ MAX_PAGE = 60
 IDENTIFIER = re.compile(r"[a-f0-9]{32}")
 SOURCE_CHECK_LOCK = Lock()
 
+# Bind (end, start, start). A point belongs to the window starting at its timestamp.
+WINDOW_SQL = "start_ms < ? AND (end_ms > ? OR (end_ms = start_ms AND start_ms >= ?))"
+
 
 # Keep insertion order for equal starts while covering both interval bounds for counts.
 SCHEMA = """
@@ -328,7 +331,12 @@ class MediaGraphStore:
         return {"snapshots": rows, "nextOffset": next_offset if next_offset < len(files) else None}
 
     def timeline(self, identity, start_ms, end_ms, kind=None, limit=30, after=0):
-        """Read interval and point nodes intersecting a window of at most five minutes."""
+        """
+        Page nodes of the given kind in snapshot identity over [start_ms, end_ms).
+
+        A point at start_ms is included. Pass nextAfter as after to resume in
+        insertion order at equal timestamps. Invalid windows or limits raise ValueError.
+        """
         page_limit(limit, after)
         if not 0 <= start_ms < end_ms or end_ms - start_ms > MAX_WINDOW_MS:
             raise ValueError("Интервал должен иметь длину до пяти минут.")
@@ -341,10 +349,10 @@ class MediaGraphStore:
                 anchor = cursor[0]
             predicate, arguments = node_kind_filter(kind)
             rows = db.execute(f"""
-                SELECT n.rowid AS cursor, n.* FROM nodes n WHERE start_ms < ? AND end_ms > ?
+                SELECT n.rowid AS cursor, n.* FROM nodes n WHERE {WINDOW_SQL}
                   AND {predicate} AND (start_ms, n.rowid) > (?, ?)
                 ORDER BY start_ms, n.rowid LIMIT ?
-            """, (end_ms, start_ms, *arguments, anchor, after, limit + 1)).fetchall()
+            """, (end_ms, start_ms, start_ms, *arguments, anchor, after, limit + 1)).fetchall()
         return {"snapshotId": identity, **page(rows, limit)}
 
     def search(self, identity, query, kind=None, limit=25, after=0):

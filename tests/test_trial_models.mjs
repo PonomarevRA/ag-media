@@ -168,6 +168,10 @@ test("live weight plans refresh without redrawing the model selection", async t 
   let renders = 0;
   const trial = mountTrialCatalog(find, async () => {
     const budget = ++reads === 1 ? 2000 : 512;
+    if (reads === 2) {
+      const weightPlan = {budgetSource: "live", mode: "blocked", reason: "budget_unavailable"};
+      return {providers: [{...model, weightPlan}]};
+    }
     const weightPlan = {mode: budget >= 1628 ? "full" : "blocked", fullMiB: 1628, minimumMiB: 1628,
       budgetMiB: budget, availableMiB: budget + 1024, reserveMiB: 1024};
     return {providers: [{...model, weightPlan}]};
@@ -186,6 +190,11 @@ test("live weight plans refresh without redrawing the model selection", async t 
   now++;
   await trial.sync(state);
   assert.equal(reads, 2);
+  assert.equal(renders, 1);
+  assert.match(plan.textContent, /Не удалось проверить доступную память/);
+  now += 30000;
+  await trial.sync(state);
+  assert.equal(reads, 3);
   assert.equal(renders, 1);
   assert.match(plan.textContent, /Недостаточно памяти.*512 МиБ/);
 });

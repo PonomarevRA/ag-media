@@ -7,6 +7,7 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_ocr import recognize
 from voice_studio.vision.scene_ocr_reuse import ACTIVE_SCENE_OCR
 from voice_studio.vision.scene_objects import iou
@@ -281,7 +282,7 @@ def read_interface_state_ocr(folder, candidates, layouts, *, recognize=recognize
         frame = crop.representative
         if frame.path != path:
             path = frame.path
-            image = cv2.imread(str(path))
+            image = read_frame(path, cv2)
         target = folder / f"state-ocr-{len(jobs):03}.jpg"
         if image is not None and (job := crop_job(image, target, crop.region, len(jobs))):
             witnesses.append((crop, job[2]))

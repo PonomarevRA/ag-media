@@ -151,10 +151,14 @@ class SceneObjects:
         if self.track:
             from voice_studio.vision.object_track_continuation import continue_object_tracks
 
+            from voice_studio.vision.resident_video import native_scope
+
+            native = self.request.get("nativeCheckSource") or {}
             try:
-                pilot_results["objectTracking"] = continue_object_tracks(
-                    frames, self.tracking_raw, detector=self.detector, native_source=self.request.get("nativeCheckSource"),
-                )
+                with native_scope(native.get("source"), native.get("formats")):
+                    pilot_results["objectTracking"] = continue_object_tracks(
+                        frames, self.tracking_raw, detector=self.detector, native_source=native or None,
+                    )
             except (OSError, ValueError, self.cv2.error):
                 logging.getLogger(__name__).exception("Object track continuation failed")
                 pilot_results["objectTracking"] = {"status": "failed"}

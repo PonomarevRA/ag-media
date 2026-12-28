@@ -6,11 +6,11 @@ from tempfile import TemporaryDirectory
 from time import monotonic, time
 from types import SimpleNamespace
 from unittest import TestCase, skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from voice_studio import hardware_profile, model_manager
 from voice_studio.builtin_mods import manager
-from voice_studio.core import container_sdk, synthesis_launch, synthesis_memory, weight_plan
+from voice_studio.core import container_sdk, memory_budget, synthesis_launch, synthesis_memory, weight_plan
 from voice_studio.core.host_limits import MIB
 from voice_studio.synthesis import engines, qualification, resident
 
@@ -35,6 +35,87 @@ class LegacyTests(TestCase):
         """A replacement tokenizer invalidates the builtin-only Chatterbox estimate."""
         selections = {"synthesis.tokenizer-resource": "private.model"}
         self.assertIsNone(manager._weight_plan("builtin.chatterbox", {}, selections, None))
+
+
+class SharedForecastTests(TestCase):
+    """Compare a cold catalog read, a new grant and a resident request on one ledger."""
+
+    def setUp(self):
+        """
+        Create a sparse one-block F5 fixture with 65 MiB of weights including Vocos.
+        """
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.path = root / "f5.safetensors"
+        key = "ema_model.transformer.transformer_blocks.0.weight"
+        header = json.dumps({key: dict(dtype="F32", data_offsets=[0, MIB])}).encode()
+        with self.path.open("wb") as stream:
+            stream.write(len(header).to_bytes(8, "little") + header)
+            stream.truncate(stream.tell() + MIB)
+        self.enterContext(patch.dict(os.environ, {
+            "AG_MEMORY_BUDGET_MIB": "1200", "AG_MEMORY_BUDGET_DIR": str(root),
+        }, clear=True))
+        self.pool = synthesis_memory._WorkerPool()
+        self.enterContext(patch.object(synthesis_memory, "_POOL", self.pool))
+        self.enterContext(patch.object(memory_budget, "_free", return_value=8192))
+        self.sample = self.enterContext(patch.object(weight_plan, "memory_sample", return_value=(8192, 8192)))
+        self.sdk = self.enterContext(patch.object(synthesis_launch, "planner", return_value=None))
+
+    def test_current_grant_and_manual_simulation_use_different_inputs(self):
+        """
+        Exercise both planners across a new competing grant and its release.
+        """
+        for sdk in (None, launch) if launch else (None,):
+            with self.subTest(sdk=bool(sdk)):
+                self.sdk.return_value = sdk
+                first = weight_plan.catalog_plan("f5", [self.path])
+                self.assertEqual((first["mode"], first["budgetMiB"]), ("full", 176))
+                with memory_budget.reserve(200):
+                    with self.assertRaisesRegex(ValueError, "65 МиБ, доступно 0 МиБ"):
+                        with synthesis_memory.worker_slot("f5", self.path, {}, 1):
+                            self.fail("A stale preview allowed an overcommitted worker")
+                    blocked = weight_plan.catalog_plan("f5", [self.path])
+                    self.assertEqual((blocked["mode"], blocked["reason"]), ("blocked", "memory"))
+                    self.assertEqual((blocked["availableMiB"], blocked["budgetMiB"]), (1000, 0))
+                    self.assertEqual((blocked["reserveMiB"], blocked["requiredMiB"]), (1024, 1089))
+                    self.assertEqual(blocked["budgetSource"], "live")
+                    manual = weight_plan.catalog_plan("f5", [self.path], 65)
+                    self.assertEqual((manual["mode"], manual["budgetSource"]), ("full", "simulation"))
+                    self.assertNotIn("availableMiB", manual)
+                    self.assertEqual(memory_budget.available_mib(), 1000)
+                self.assertEqual(weight_plan.catalog_plan("f5", [self.path]), first)
+                with synthesis_memory.worker_slot("f5", self.path, {}, 1) as (env, _):
+                    self.assertEqual((env.slot.amount, env.slot.charge), (65, first["requiredMiB"]))
+
+    def test_live_slots_count_once_and_preview_never_evicts(self):
+        """
+        Exactly two launches fit. A third must wait, but an existing slot can run.
+        """
+        os.environ["AG_MEMORY_BUDGET_MIB"] = "2178"
+        with synthesis_memory.worker_slot("f5", self.path, {}, 1) as (env, _):
+            env.slot.evict_idle = Mock()
+            estimate = weight_plan.catalog_plan("f5", [self.path])
+            self.assertEqual((estimate["mode"], estimate["budgetMiB"]), ("full", 65))
+            with synthesis_memory.worker_slot("f5", self.path, {}, 1):
+                self.assertEqual(weight_plan.catalog_plan("f5", [self.path])["mode"], "blocked")
+                self.assertEqual(memory_budget.available_mib(), 0)
+                env.slot.evict_idle.assert_not_called()
+                self.sample.return_value = (8192, 1024)
+                self.assertTrue(synthesis_memory.can_reuse("f5", env.slot, 0))
+                self.sample.return_value = (8192, 1023)
+                self.assertFalse(synthesis_memory.can_reuse("f5", env.slot, 0))
+        self.assertFalse(synthesis_memory.can_reuse("f5", env.slot, 0))
+
+    def test_weight_limit_and_unreadable_ledger_block_automatic_launches(self):
+        """
+        Distinguish a configured weight ceiling from an unreadable shared allowance.
+        """
+        with patch.dict(os.environ, AG_MEDIA_WEIGHT_MIB="64"):
+            limited = weight_plan.catalog_plan("f5", [self.path])
+            self.assertEqual((limited["reason"], limited["weightLimitMiB"]), ("weight_limit", 64))
+        with patch.dict(os.environ, AG_MEMORY_BUDGET_MIB="bad"):
+            plan = weight_plan.catalog_plan("f5", [self.path])
+            self.assertEqual((plan["mode"], plan["reason"]), ("blocked", "budget_unavailable"))
+            self.assertNotIn("availableMiB", plan)
 
 
 @skipUnless(launch, "Requires the private launch SDK")

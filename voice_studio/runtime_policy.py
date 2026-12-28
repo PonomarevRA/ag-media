@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from threading import Condition, Lock
+from threading import Condition, Event, Lock
 from time import perf_counter
 import os
 
@@ -130,6 +130,8 @@ class Upload:
     lock: object = field(default_factory=Lock)
     actual: list = field(default_factory=list)
     trial: object = None
+    stream: object = None
+    speech_done: Event = field(default_factory=Event)
     cached: bool = False
     partial: bool = False
 
@@ -163,6 +165,20 @@ def profile(start, language, selections):
         yield state
     finally:
         _CURRENT.reset(token)
+        if state.stream is not None:
+            state.stream.close()
+
+
+def speech_signal():
+    """Share only a completion signal with prospective video workers of this upload."""
+    run = _CURRENT.get()
+    return run.speech_done if run is not None else Event()
+
+
+def current_stream():
+    """Return the tuning trial for this upload, if one was admitted."""
+    run = _CURRENT.get()
+    return run.stream if run is not None else None
 
 
 def mark_layer(reused, complete):
@@ -191,5 +207,8 @@ def bind(source_hash, revision, selective):
         requested = sorted(k for k,v in SWITCHES.items() if os.getenv(v, "1") == "1")
         run.trial = Trial(source_hash, revision, run.options, requested)
         run.allowed = set(run.trial.allowed)
+        if os.getenv("AG_DAG_AUTO") == "1":
+            from voice_studio.stream_tuning import begin
+            run.stream = begin(run.trial)
     except (OSError, ValueError, TypeError) as exc:
         pilot.event("guard_unavailable", reason=type(exc).__name__)

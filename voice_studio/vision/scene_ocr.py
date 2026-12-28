@@ -47,7 +47,15 @@ class OcrSignatureScratch:
 
     def prepare(self, crop, previous, cv2):
         """Sample the crop and check the exact L1 threshold without a difference image."""
-        shape = crop.shape[:2]
+        from voice_studio.vision.frame_pool import gray_lease
+
+        with gray_lease(crop, cv2, self._local_gray) as gray:
+            cv2.resize(gray, SIGNATURE_SIZE, dst=self._signature, interpolation=cv2.INTER_AREA)
+        # The old mean absolute difference was over the same 24 × 24 uint8 samples.
+        return previous is None or cv2.norm(self._signature, previous, cv2.NORM_L1) >= SIGNATURE_CHANGE
+
+    def _local_gray(self, shape):
+        """Reuse the original lane-local raster when the shared pool is disabled or full."""
         if self._gray is None or self._gray.shape != shape:
             height, width = shape
             size = height * width
@@ -56,10 +64,7 @@ class OcrSignatureScratch:
 
                 self._buffer = np.empty(size, dtype=np.uint8)
             self._gray = self._buffer[:size].reshape(shape)
-        cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY, dst=self._gray)
-        cv2.resize(self._gray, SIGNATURE_SIZE, dst=self._signature, interpolation=cv2.INTER_AREA)
-        # The old mean absolute difference was over the same 24 × 24 uint8 samples.
-        return previous is None or cv2.norm(self._signature, previous, cv2.NORM_L1) >= SIGNATURE_CHANGE
+        return self._gray
 
     def remember(self, previous):
         """Keep one independent thumbnail per history entry after a crop is accepted."""
@@ -191,15 +196,32 @@ def large_local_start(sessions, count):
 
 
 def start_local_stream(sessions, binary, paths, deadline, scope):
-    """Initialize one lane and allow splitting only after a prompt response."""
+    """Initialize one lane, allowing a single local recovery within the original deadline."""
+    from voice_studio import inference_pilot
+    from voice_studio.core.analysis_cancel import check_cancelled
     from voice_studio.vision.ocr_session import CHUNK_SECONDS
 
+    recover = os.getenv("AG_DAG_VISION") == "1"
+    if recover:
+        check_cancelled()
     if scope is not None:
         scope.engine_started()
     started = monotonic()
     # The native protocol replies only at the end of a group. Isolate startup
     # from the cost of the other images and keep the first real reading.
     rows = sessions.read(binary, paths[:1], deadline)
+    if recover and rows is None and sessions.startup_stalled():
+        # Lane.read has killed and reaped the cold helper. Retry just the first real
+        # crop before the automatic provider falls back for the entire scene.
+        check_cancelled()
+        remaining = deadline - monotonic()
+        if remaining > CHUNK_SECONDS:
+            if scope is not None:
+                scope.engine_started()
+            rows = sessions.read(binary, paths[:1], deadline - CHUNK_SECONDS)
+            inference_pilot.event("ocr_stream_recovery", recovered=rows is not None)
+        # Keep a recovered helper warm instead of starting a sibling under pressure.
+        return rows, False
     fast = monotonic() - started < CHUNK_SECONDS
     return rows, fast and len(sessions.lanes) >= 2
 
@@ -207,8 +229,9 @@ def start_local_stream(sessions, binary, paths, deadline, scope):
 def vision_batches(binary, jobs, workers, *, timeout=40, allow_fallback=False):
     """Run up to two native batches while preserving crop order and fallback alignment."""
     from voice_studio import inference_pilot
-    from voice_studio.vision.ocr_session import ACTIVE, Sessions
+    from voice_studio.vision.ocr_session import ACTIVE, Sessions, check_vision_cancelled
 
+    check_vision_cancelled()
     paths = [str(job[1]) for job in jobs]
     scope = current_scope()
     sessions = ACTIVE.get()
@@ -251,6 +274,7 @@ def vision_batches(binary, jobs, workers, *, timeout=40, allow_fallback=False):
 
     def read_once(items, remaining):
         """Retry the unfinished suffix in a fresh process within the original time limit."""
+        check_vision_cancelled()
         if remaining <= 0:
             return [None] * len(items)
         try:
@@ -280,7 +304,16 @@ def vision_batches(binary, jobs, workers, *, timeout=40, allow_fallback=False):
         return prefix_rows + read(paths)
     middle = len(paths) // 2
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first, second = pool.map(read, (paths[:middle], paths[middle:]))
+        if os.getenv("AG_DAG_VISION") == "1":
+            from contextvars import copy_context
+            check_vision_cancelled()
+            left = pool.submit(copy_context().run, read, paths[:middle])
+            check_vision_cancelled()
+            right = pool.submit(copy_context().run, read, paths[middle:])
+            first, second = left.result(), right.result()
+            check_vision_cancelled()
+        else:
+            first, second = pool.map(read, (paths[:middle], paths[middle:]))
     return prefix_rows + first + second
 
 
@@ -390,6 +423,8 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
     if not fallback_ready:
         return batches, {**stages, "tesseract": "unavailable"}
 
+    from voice_studio.vision.ocr_session import check_vision_cancelled
+    check_vision_cancelled()
     deadline = monotonic() + (6 if adaptive_retry else 36)
 
     def read(job):
