@@ -3591,7 +3591,7 @@
       "summary": "Share at most two native Vision processes during one scene analysis.",
       "summaryRu": "Share at most two native Vision processes during one scene analysis.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "b7140989c8b818959236a74f0c8abdb26b52399b04f342d5528e6c77b8c0715b"
+      "sha256": "50febfa474cf3449410632b9a178ac75f404ec4ebd71d0109f9b8f208583bfed"
     },
     {
       "path": "voice_studio/vision/ocr_texture_retry.py",
@@ -3895,7 +3895,7 @@
       "summary": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryRu": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "da88f950308f5fb4b106b2d6fd37ca7ac4829c9f2f09df4f29a0107b254daadc"
+      "sha256": "04e3a3536dcbdbabebadb38102571e7f01c6b6b501ebd6ff0bfada0bdfa6bf0a"
     },
     {
       "path": "voice_studio/vision/scene_ocr_reuse.py",
