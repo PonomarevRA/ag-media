@@ -27,7 +27,7 @@ class PhaseTimes:
 
     def publish(self, label="scene_phases_ms"):
         """Emit only counters to the upload's private event file."""
-        if os.getenv("AG_DAG_PROFILE") == "1":
+        if os.getenv("AG_DAG_PROFILE") == "1" or os.getenv("AG_MEDIA_PILOT_EVENTS"):
             event(label, **self.values)
 
 
@@ -131,11 +131,23 @@ class ScreenLane:
             self._join_first()
 
 
+def admit_screen_lane():
+    """Recheck the parent upload budget before sending a scheduling hint to its child."""
+    from voice_studio.media_dispatch import open_scene_admitted
+    from voice_studio.model_manager import MANAGER
+
+    if not open_scene_admitted() or "AG_DAG_UI_LANE" in os.environ:
+        return False
+    plan = MANAGER.plan()
+    return plan.overlap and plan.threads >= 12 and plan.resident_mib >= 4096
+
+
 @contextmanager
-def ui_lane():
+def ui_lane(admitted=False):
     """Split UI from detection only on admitted multi-core machines."""
     from voice_studio.vision.scene.worker_scope import graphic_preparation_parallel
-    if os.getenv("AG_DAG_UI_LANE") != "1" or not graphic_preparation_parallel():
+    enabled = os.getenv("AG_DAG_UI_LANE", "1" if admitted else "0") == "1"
+    if not enabled or os.getenv("VOICE_VIDEO_PARALLEL") == "0" or not graphic_preparation_parallel():
         yield None
         return
     with ExitStack() as stack:
@@ -147,4 +159,5 @@ def ui_lane():
             if plan.threads >= 12 and plan.overlap and plan.resident_mib >= 3072:
                 outlines = stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="outlines"))
                 event("overlap_outlines", depth=2)
+        event("scene_screen_lane", depth=2, automatic=admitted)
         yield ScreenLane(worker, outlines)

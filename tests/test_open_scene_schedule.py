@@ -83,3 +83,21 @@ class OpenSceneTests(unittest.TestCase):
         self.assertEqual(peak, 2)
         for worker in self.workers:
             worker.close_child.assert_called_once()
+
+    def test_screen_lane_is_bounded_to_the_admitted_worker(self):
+        """Preserve the serial default, process handoff and a user's explicit opt-out."""
+        from voice_studio.vision.scene import streaming, worker_scope
+
+        os.environ.pop("AG_DAG_UI_LANE", None)
+        os.environ.pop("VOICE_VIDEO_PARALLEL", None)
+        self.assertFalse(streaming.admit_screen_lane())
+        with upload(), patch.object(worker_scope, "graphic_preparation_parallel", return_value=True):
+            self.assertTrue(streaming.admit_screen_lane())
+            with streaming.ui_lane(True) as lane:
+                self.assertIsInstance(lane, streaming.ScreenLane)
+            with streaming.ui_lane() as lane:
+                self.assertIsNone(lane)
+            os.environ["AG_DAG_UI_LANE"] = "0"
+            self.assertFalse(streaming.admit_screen_lane())
+            with streaming.ui_lane(True) as lane:
+                self.assertIsNone(lane)

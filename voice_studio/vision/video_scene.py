@@ -174,6 +174,9 @@ def review_scene(source, work, formats, evidence=None, *, object_sampling=DEFAUL
                 attach_ready(request, job.proposals)
             features = {} if colors_only else scene_pilot_features()
             if not colors_only:
+                from voice_studio.vision.scene.streaming import admit_screen_lane
+                if admit_screen_lane():
+                    request["parallelScreens"] = True
                 request["includeMosaicFiles"] = publish_mosaic is not None
                 request["scrollInputs"] = inputs
                 request["nativeCheckSource"] = {"source": str(source), "formats": formats,
@@ -371,7 +374,8 @@ def analyze_scene_frames(folder, request, cv2, *, ocr=None):
     if not parallel_primary_ocr(request):
         return measure_scene_frames(folder, request, cv2, ocr=ocr)
     from voice_studio.vision.scene.streaming import ui_lane
-    with primary_worker(folder, request, cv2, prepare_primary_ocr, graphic_preparation_parallel) as pending, ui_lane() as ui:
+    primary = primary_worker(folder, request, cv2, prepare_primary_ocr, graphic_preparation_parallel)
+    with primary as pending, ui_lane(request.get("parallelScreens") is True) as ui:
         primary, pool, graphics = pending
         # A dedicated, bounded pool avoids waiting behind OCR in the auxiliary lane.
         edges = (ThreadPoolExecutor(max_workers=2, thread_name_prefix="ui-edge")
