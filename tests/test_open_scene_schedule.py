@@ -101,3 +101,19 @@ class OpenSceneTests(unittest.TestCase):
             self.assertFalse(streaming.admit_screen_lane())
             with streaming.ui_lane(True) as lane:
                 self.assertIsNone(lane)
+
+    def test_compact_scoring_keeps_operator_limits(self):
+        """Apply CPU ceilings only to child environments and respect allocator overrides."""
+        workers = [SimpleNamespace(env={}) for _ in range(3)]
+        workers[0].env.update(AG_DAG_SCORE_THREADS="1", MallocLargeCache="1")
+        del os.environ["AG_DAG_KEEP_PREPARED"]
+        with upload(), patch("sys.platform", "darwin"):
+            early.bound_scene_workers(workers, dispatch.MANAGER.plan())
+        self.assertEqual(workers[0].env, dict(AG_DAG_SCORE_THREADS="1", MallocLargeCache="1"))
+        self.assertEqual(workers[1].env, dict(AG_DAG_SCORE_THREADS="3", MallocLargeCache="0"))
+        self.assertEqual(workers[2].env, workers[1].env)
+        with upload("local"):
+            for worker in workers:
+                worker.env.clear()
+            early.bound_scene_workers(workers, dispatch.MANAGER.plan())
+            self.assertTrue(all(not worker.env for worker in workers))

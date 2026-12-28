@@ -164,6 +164,25 @@ def take_workers(plan, command, width):
     return workers
 
 
+def bound_scene_workers(workers, budget):
+    """Leave CPU slots for overlapping scene stages and avoid holding freed image buffers."""
+    import sys
+    from voice_studio.media_dispatch import open_scene_admitted
+
+    setting = os.getenv("AG_DAG_KEEP_PREPARED")
+    automatic = setting is None and open_scene_admitted() and not os.getenv("AG_DAG_RSS_MIB")
+    if len(workers) != 3 or (not automatic and setting != "1"):
+        return
+    # Each scoring process may load a separate Torch pool. Leave five CPU slots
+    # to the scene, UI and OCR workers, even if all three scanners remain active.
+    per_worker = min(6, max(1, (budget.threads - 5) // len(workers)))
+    for worker in workers:
+        worker.env.setdefault("AG_DAG_SCORE_THREADS", str(per_worker))
+        if automatic and sys.platform == "darwin":
+            worker.env.setdefault("MallocLargeCache", "0")
+    event("overlap_score_budget", workers=len(workers), threads=per_worker, automatic=automatic)
+
+
 @contextmanager
 def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
     """Use short-lived request-private workers only on hosts with spare capacity."""
@@ -189,12 +208,8 @@ def preload(source, formats, people_count, *, decoded=None, scene_masks=False):
             return
         command = worker_command(PYTHON, "voice_studio.workers.light_asd_worker")
         workers = make_workers(stack, command, [VISION], width)
-        if scene_masks and os.getenv("AG_DAG_KEEP_PREPARED") == "1" and width == 3:
-            # Allow the concurrent NanoDet, OCR and UI lanes to make forward progress.
-            per_worker = min(6, max(1, (budget.threads - 5) // width))
-            for worker in workers:
-                worker.env["AG_DAG_SCORE_THREADS"] = str(per_worker)
-            event("overlap_score_budget", workers=width, threads=per_worker)
+        if scene_masks:
+            bound_scene_workers(workers, budget)
         # Keep at most three 11.6 s grayscale windows per lane on disk. Only
         # compact box coordinates and timestamps are returned to the parent.
         if scene_masks and decoded is not None and len(plan) <= width * 3 and budget.resident_mib >= 8192:
