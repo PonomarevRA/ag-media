@@ -85,6 +85,16 @@ class VisionRecoveryTests(unittest.TestCase):
         self.launch.return_value.poll.return_value = None
         self.enterContext(patch.object(scene_ocr.subprocess, "check_output", side_effect=AssertionError))
 
+    def test_studio_defaults_to_one_recovery_in_both_modes(self):
+        """Keep the same deadline and fallback policy when toggling the graph backend."""
+        with patch.dict(os.environ, AG_MEDIA_PILOT="1"):
+            del os.environ["AG_DAG_VISION"]
+            for toggle in ("0", "1"):
+                os.environ["AG_MEDIA_USE_CONTAINER"] = toggle
+                self.assertTrue(scene_ocr.recover_vision_start())
+            os.environ["AG_DAG_VISION"] = "0"
+            self.assertFalse(scene_ocr.recover_vision_start())
+
     def test_cold_stall_recovers_and_preserves_alignment(self):
         """Retry only the failed slot, retain exactly one warm lane and keep the deadline."""
         rows = [[index] for index in range(49)]

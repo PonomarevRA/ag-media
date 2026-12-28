@@ -195,13 +195,23 @@ def large_local_start(sessions, count):
             and count >= 48 and not any(lane.starts for lane in sessions.lanes))
 
 
+def recover_vision_start():
+    """Give a stalled Studio helper one retry. Leave library calls and opt-outs alone."""
+    from voice_studio import inference_pilot
+
+    setting = os.getenv("AG_DAG_VISION")
+    if setting is not None:
+        return setting == "1"
+    return inference_pilot.enabled() and os.getenv("AG_MEDIA_USE_CONTAINER") in ("0", "1")
+
+
 def start_local_stream(sessions, binary, paths, deadline, scope):
     """Initialize one lane, allowing a single local recovery within the original deadline."""
     from voice_studio import inference_pilot
     from voice_studio.core.analysis_cancel import check_cancelled
     from voice_studio.vision.ocr_session import CHUNK_SECONDS
 
-    recover = os.getenv("AG_DAG_VISION") == "1"
+    recover = recover_vision_start()
     if recover:
         check_cancelled()
     if scope is not None:
@@ -304,7 +314,7 @@ def vision_batches(binary, jobs, workers, *, timeout=40, allow_fallback=False):
         return prefix_rows + read(paths)
     middle = len(paths) // 2
     with ThreadPoolExecutor(max_workers=2) as pool:
-        if os.getenv("AG_DAG_VISION") == "1":
+        if recover_vision_start():
             from contextvars import copy_context
             check_vision_cancelled()
             left = pool.submit(copy_context().run, read, paths[:middle])
