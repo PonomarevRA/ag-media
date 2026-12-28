@@ -1583,7 +1583,7 @@
       "summary": "Adapt the upload's existing concurrency gates to a common resource graph.",
       "summaryRu": "Adapt the upload's existing concurrency gates to a common resource graph.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "9c3109173247fc57433ec7855635479e7b9745ceaaa873edc51da65322a86419"
+      "sha256": "638ddcc49bc809fd5363c6d10408c87f7e113c794ebe1d7f7ae137d0be3fca68"
     },
     {
       "path": "voice_studio/mod_api.py",
@@ -2791,7 +2791,7 @@
       "summary": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryRu": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "6729e7a459ac55b79d705b9d0fd6f05abc2f3a562d73419cb7e55d2a8e6933a3"
+      "sha256": "85f591754a8867de7e5f722150bb0ef651126160218beab7128fb34012c582b2"
     },
     {
       "path": "voice_studio/vision/activity_worker_session.py",
@@ -2959,7 +2959,7 @@
       "summary": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryRu": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "ea6be8455d8b9dcac539192899832cd8569b81e961b4b7f255531e9754c7ba4f"
+      "sha256": "179068a7d68b68f3882d3f59496d8a7b4f55f09ba8c93990844a075b9208d1bd"
     },
     {
       "path": "voice_studio/vision/face_appearance.py",
@@ -3839,7 +3839,7 @@
       "summary": "Overlap discardable image computations with the existing face-window producer.",
       "summaryRu": "Overlap discardable image computations with the existing face-window producer.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "2856e7cb368a332fe8dffa365ebe23b6a51799768e5c26ac625f7600572e8447"
+      "sha256": "29af8db6ac4e4be5b98e8d17f96dc38230c72a1610da4ab006f54c6852048ac1"
     },
     {
       "path": "voice_studio/vision/scene/window_inference.py",
@@ -3895,7 +3895,7 @@
       "summary": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryRu": "Run local bilingual OCR and project sector coordinates back onto the video.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "e2352c0021417641638a26e2b887f6ab8e463d6a6f42b87da0160857a97e537f"
+      "sha256": "da88f950308f5fb4b106b2d6fd37ca7ac4829c9f2f09df4f29a0107b254daadc"
     },
     {
       "path": "voice_studio/vision/scene_ocr_reuse.py",
@@ -4343,7 +4343,7 @@
       "summary": "Plan local scene OCR and object recognition without re-running face detection.",
       "summaryRu": "Plan local scene OCR and object recognition without re-running face detection.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "9d0dd849b6ee106d16bbc22d7606ccb1c9738268b63dadd3db06c5c5db348072"
+      "sha256": "1251ad5380755c13a9901b3a3e897a946361a178f546586668f59980a7334fa2"
     },
     {
       "path": "voice_studio/vision/video_sync.py",
