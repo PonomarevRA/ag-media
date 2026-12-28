@@ -1,6 +1,6 @@
 # Изменения, проверки и обновление wiki
 
-[English](Development.md) · [ag-media-studio](../../README.md)
+[English](Development.md) · [Все разделы](Home-ru.md) · [AG Media Studio](../../README.ru.md) · [Скачать](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 ## Порядок изменения
 

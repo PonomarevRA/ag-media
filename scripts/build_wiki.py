@@ -102,6 +102,22 @@ def block_markup(block, page_ids, image_names):
     raise ValueError(f"Unknown documentation block: {kind}")
 
 
+def markdown_navigation(page):
+    """Link translations and language-specific entry points outside the offline reader."""
+    ru = page["locale"] == "ru"
+    language = "English" if ru else "Русский"
+    links = [f"[{language}]({page['translation']}.md)"]
+    home = "Home-ru" if ru else "Home"
+    if page["id"] != home:
+        label = "Все разделы" if ru else "All guides"
+        links.append(f"[{label}]({home}.md)")
+    readme = "README.ru.md" if ru else "README.md"
+    links.append(f"[AG Media Studio](../../{readme})")
+    download = "Скачать" if ru else "Download"
+    links.append(f"[{download}](https://github.com/PonomarevRA/ag-media/releases/latest)")
+    return " · ".join(links)
+
+
 def render_all():
     """Produce deterministic files and validate every page, module group, asset and link."""
     content = json.loads((WIKI / "content.json").read_text(encoding="utf-8"))
@@ -143,7 +159,7 @@ def render_all():
 <div class="wiki-layout"><nav class="wiki-nav" data-ag-width="fill" data-ag-width-min-em="8" aria-label="{'Разделы документации' if ru else 'Documentation sections'}">{''.join(nav)}</nav>
 <main id="content" tabindex="-1" data-ag-width="fill" data-ag-width-min-em="8"><p class="eyebrow">{escape(page['nav'])}</p><h1>{escape(page['title'])}</h1>{''.join(pair[0] for pair in rendered)}<footer>{foot}</footer></main></div></body></html>
 '''
-        md = f"# {page['title']}\n\n[{'English' if ru else 'Русский'}]({switch}.md) · [ag-media-studio](../../README.md)\n\n" + "\n".join(pair[1] for pair in rendered)
+        md = f"# {page['title']}\n\n{markdown_navigation(page)}\n\n" + "\n".join(pair[1] for pair in rendered)
         files[f"site/{page['id']}.html"] = html.encode()
         files[f"{page['id']}.md"] = md.encode()
     files["site/wiki.css"] = (WIKI / "wiki.css").read_bytes()

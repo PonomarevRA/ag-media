@@ -1,17 +1,31 @@
 # AG Media Studio
 
-Analyze video and audio locally. Find a line of dialogue, see what was on screen
-when it was spoken, and return to the exact frame. Studio brings transcripts,
-speaker tracks, objects and on-screen text onto one timeline. You can also
-record, edit audio, compare voices and generate speech.
+**English** · [Русский](README.ru.md)　|　[Download](https://github.com/PonomarevRA/ag-media/releases/latest) · [Quick start](https://github.com/PonomarevRA/ag-media/wiki/Quickstart) · [Wiki](https://github.com/PonomarevRA/ag-media/wiki) · [Connect an AI agent](docs/AGENT-SETUP.md)
 
-[Download Studio for macOS, Windows or Linux](https://github.com/PonomarevRA/ag-media/releases/latest) · [Set up models](docs/GETTING-STARTED.md) · [Connect an AI agent](docs/AGENT-SETUP.md)
+**Local video analysis, speech transcription and an MCP server for AI agents.**
+Find a line in an interview, jump to the frame where it was spoken and check
+who was visible. In a screen recording, compare the instructions with the text
+that actually appeared. Studio puts speech, speakers, objects and OCR results
+on the same timeline.
 
 ![Two face tracks with measured contours. The right subject has a leftward gaze estimate. The left subject has no reliable estimate.](docs/examples/dialogue.jpg)
 
-**Two faces, one gaze estimate.** Studio detected both faces. For F2 it estimated
-a leftward gaze. For F1 one iris was unavailable, so there is no arrow. The
-direction is relative to the frame and cannot tell you what someone is looking at.
+**Two faces, one gaze estimate.** Studio estimated a leftward gaze for F2.
+One iris was unavailable for F1, so there is no arrow. The direction is
+relative to the frame. It cannot establish what someone is looking at.
+
+## What can I do with Studio?
+
+| Task | Try this |
+| --- | --- |
+| Transcribe an interview | Use [Whisper for speech-to-text and speaker diarization tools](docs/wiki/Models-and-storage.md) to review who spoke when. Check short turns against the audio. |
+| Review a product demo | Match narration to [on-screen text and object tracks](#follow-objects-across-frames). Open a source frame to verify a label. |
+| Compare voice samples | Generate the same line with different text-to-speech models, then [switch voices at the same playback position](docs/wiki/Pipeline.md). |
+| Give an agent evidence | Connect via the [Model Context Protocol (MCP)](docs/wiki/Agents.md). Ask for a time range, source frames and any gaps in coverage. |
+
+Studio runs on macOS, Windows and Linux. Local inference needs the corresponding
+engines and model files. Downloads and external AI clients have separate data
+flows. Check what you share before connecting a client.
 
 ## What Studio measured
 
@@ -84,66 +98,43 @@ Compatible SDK installations can still use their own resident service.
 
 ## Install and run
 
-To prepare the transcription workflow and open the Studio, run this command
-from the extracted or cloned repository with Python 3.12 or later:
+[Download a desktop build](https://github.com/PonomarevRA/ag-media/releases/latest)
+and check the [model requirements](docs/wiki/Models-and-storage.md) for the layers you need.
+
+To run from source, open the repository root with Python 3.12 or later.
+This command sets up transcription and launches Studio.
 
 ```sh
 python -m voice_studio.app.first_run
 ```
 
-On macOS the command can obtain missing tools through Homebrew. On Windows and
-Linux it uses FFmpeg and whisper.cpp already available in PATH. The command
-downloads the verified Whisper Base checkpoint and reuses it on later runs.
-[Setup and platform prerequisites](docs/GETTING-STARTED.md)
+On macOS the command can install missing tools via Homebrew. On Windows and
+Linux, put FFmpeg and whisper.cpp on PATH first. The launcher downloads and
+verifies the Whisper Base checkpoint and reuses it on later runs.
+See the [demo instructions](docs/wiki/Quickstart.md) or the [detailed setup guide in Russian](docs/GETTING-STARTED.md).
 
-The same guide covers a manual installation and the demonstration mode.
+Optional features need their own engines and model files. This source package
+excludes weights, FFmpeg, downloaded engines, training datasets and recorded media.
+Check [third-party conditions](THIRD-PARTY.md) before downloading or redistributing them.
 
-Optional media tools and model workers require separately provisioned engines
-and model files. This source package does not include weights, FFmpeg, downloaded
-engines, training datasets or recorded media. Features that depend on an absent
-engine or model require that resource before processing. Review the model and
-binary conditions in `THIRD-PARTY.md` before provisioning or redistribution.
+## Documentation and development
 
-## Native application
+- [Wiki](https://github.com/PonomarevRA/ag-media/wiki) covers the editor, analysis layers, models and storage. An offline edition is available in Studio under **Documentation**.
+- [Agent setup](docs/AGENT-SETUP.md) covers desktop MCP, local stdio, the UI bridge and smoke checks. [Agent skills](skills/README.md) cover interval review, UI review and dialogue audits.
+- [Architecture](docs/ARCHITECTURE.md) and [native distribution](docs/NATIVE-DISTRIBUTION.md) explain module boundaries, launchers and platform build requirements. Check the release notes for available builds and signing status.
+- Keep recordings, credentials, transcripts and weights outside Git. See `voice_paths.py` for `VOICE_MODELS_DIR`, `VOICE_DEPENDENCIES_DIR` and `VOICE_TEMP_DIR`.
 
-See [native distribution](docs/NATIVE-DISTRIBUTION.md) for packaging, build
-prerequisites and platform status. A native package must own its local server
-process and keep durable state outside its application bundle. The application
-source and its platform CI templates do not establish that an installer for every
-platform has been built, signed or qualified. Check the actual release artifacts
-and qualification evidence for macOS, Windows and Linux separately.
-
-## MCP and agent skills
-
-[Agent setup](docs/AGENT-SETUP.md) covers local stdio from source, desktop MCP,
-the UI bridge and smoke checks. [Agent skills](skills/README.md) contains
-installation instructions for your own project and workflows for project memory,
-setup, interval review, UI review and dialogue audit.
-
-## Data and development
-
-Keep user media, model weights and generated state outside the source repository.
-`voice_paths.py` defines platform data locations and operator overrides, including
-`VOICE_MODELS_DIR`, `VOICE_DEPENDENCIES_DIR` and `VOICE_TEMP_DIR`. Do not commit
-local environment files, recordings, transcripts, credentials or model weights.
-
-The [architecture guide](docs/ARCHITECTURE.md) covers package boundaries and launchers.
-The [local documentation](docs/wiki/Home.md) covers the interface, models and storage. Run focused tests for the capability being changed.
-For the source exporter safety contracts:
+Run the tests for the capability you change. To check the source exporter, run
 
 ```sh
 python3 -B -m unittest discover -s tests -p test_repository_export.py
 ```
 
-Some integration and training checks require separately provisioned resources.
-See [contributing](CONTRIBUTING.md) and [security reporting](SECURITY.md).
+Some integration and training checks need extra resources.
+See [contributing](CONTRIBUTING.md), [security reporting](SECURITY.md)
+and [preparing scanned source archives](PUBLISHING.md).
 
-## Repository preparation and license
-
-[Publishing](PUBLISHING.md) describes preparing scanned source archives for
-private and public repositories. Both profiles include installation guides,
-agent skills and MIT-licensed project code. The private profile adds two internal
-design guides.
+## License
 
 Original project code is licensed under [MIT](LICENSE). Third-party code,
 packages, models and operating-system frameworks retain their own terms and

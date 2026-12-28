@@ -1,6 +1,8 @@
 # Модели, зависимости и хранение
 
-[English](Models-and-storage.md) · [ag-media-studio](../../README.md)
+[English](Models-and-storage.md) · [Все разделы](Home-ru.md) · [AG Media Studio](../../README.ru.md) · [Скачать](https://github.com/PonomarevRA/ag-media/releases/latest)
+
+Начните с Whisper для распознавания речи. Добавьте диаризацию, чтобы разделить реплики по голосам, и OCR для распознавания надписей в видео. Перед обработкой длинной записи проверьте готовность каждой модели.
 
 ## Роли моделей
 

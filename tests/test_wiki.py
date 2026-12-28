@@ -31,6 +31,26 @@ class WikiTests(TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(len(actual), len(index))
 
+    def test_guides_link_back_to_their_language_and_matching_translation(self):
+        """Check both entry points and reciprocal links without connecting to GitHub."""
+        content = json.loads((ROOT / "docs/wiki/content.json").read_text(encoding="utf-8"))
+        pages = {page["id"]: page for page in content["pages"]}
+        for key, page in pages.items():
+            with self.subTest(page=key):
+                translated = pages[page["translation"]]
+                self.assertEqual(translated["translation"], key)
+                self.assertNotEqual(translated["locale"], page["locale"])
+                navigation = builder.markdown_navigation(page)
+                self.assertIn(f"({translated['id']}.md)", navigation)
+                ru = page["locale"] == "ru"
+                readme = "README.ru.md" if ru else "README.md"
+                self.assertTrue((ROOT / readme).is_file())
+                self.assertIn(f"(../../{readme})", navigation)
+                home = "Home-ru" if ru else "Home"
+                if key != home:
+                    self.assertIn(f"({home}.md)", navigation)
+                self.assertIn("https://github.com/PonomarevRA/ag-media/releases/latest", navigation)
+
     def test_html_and_attribute_content_is_escaped(self):
         """Prose and code are data, including script-looking text."""
         html, _ = builder.block_markup({"type": "p", "text": '<script>alert("x")</script> `a < b`'}, set(), set())

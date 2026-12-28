@@ -183,7 +183,7 @@
       "summary": "Reuse the graph's bounded source pipeline for long uploads instead of truncating audio.",
       "summaryRu": "Reuse the graph's bounded source pipeline for long uploads instead of truncating audio.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "540f7d72e472528051958e41d5fb5a52bae016f63c1121c0f74bbab5a2ebe244"
+      "sha256": "d1d38625624c1f1f3c018c5cd42a8edff1d7e0dd658e4abb5afd20cd96c69559"
     },
     {
       "path": "voice_studio/app/screen_capture.py",
@@ -551,7 +551,7 @@
       "summary": "Working-set estimates for native workers without a tensor layout or measured profile.",
       "summaryRu": "Working-set estimates for native workers without a tensor layout or measured profile.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "082dfb451564b88d3c6091db3418a709548eb86c3355d0fcb6280775f11d882e"
+      "sha256": "ca5dd1c4d8a3599e522d53ad673c6f7922a97ff1c56757279e3f5f04a3a8a51e"
     },
     {
       "path": "voice_studio/core/mcp_lanes.py",
@@ -712,6 +712,14 @@
       "summaryRu": "Cross-platform, process-lifetime ownership for one writable Studio workspace.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "c86bd2d26634b82ab31ce72d6208f3b4953f0e7741b480ed25dd8a871e389a8a"
+    },
+    {
+      "path": "voice_studio/device_trials.py",
+      "group": "voice_studio",
+      "summary": "Qualify local end-to-end measurements independently of any inference library.",
+      "summaryRu": "Qualify local end-to-end measurements independently of any inference library.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "42ec3888f9929336b5a8f27453f6453e1f712a3fd7bb0f80ddbfada2f3c364b4"
     },
     {
       "path": "voice_studio/flow_gpu.py",
@@ -1287,7 +1295,7 @@
       "summary": "Execute registered Studio tasks without passing model inputs or callbacks to the planner.",
       "summaryRu": "Execute registered Studio tasks without passing model inputs or callbacks to the planner.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "162a93dcdc072ff3cb453bdb32b8dfb9d070fb8b17dd4c0cc0c7b0f1ab269590"
+      "sha256": "eee91b554685455e36c19101aeaba3fd3c99cb603415c59fc605eab7375386bf"
     },
     {
       "path": "voice_studio/graph_runtime/buffers.py",
@@ -1375,7 +1383,7 @@
       "summary": "Keep a private ag-container planner across uploads, with local scheduling on failure.",
       "summaryRu": "Keep a private ag-container planner across uploads, with local scheduling on failure.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "0e582b83f7ccd845ca2c062df0cfcf6597db0f8cb0e9a7d3fee345f81044b4f4"
+      "sha256": "d7aad96ddbd8d67bff24dc06146aa205732126a7307d8263b74d0505db170d63"
     },
     {
       "path": "voice_studio/hardware_profile.py",
@@ -1399,7 +1407,7 @@
       "summary": "Local Studio inference policy. Never take an executable path from a profile.",
       "summaryRu": "Local Studio inference policy. Never take an executable path from a profile.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "1631700b6688494c1df135365756bea3a1587aa0f683a0fcf65dc427b965be49"
+      "sha256": "327d06531e69f02b3767b66ea7540563ee4d19444c5f4cafde3f2b9782a713b6"
     },
     {
       "path": "voice_studio/inference_queue.py",
@@ -1408,6 +1416,22 @@
       "summaryRu": "Opt-in, process-local model queues. Public diagnostics never carry model inputs.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "d253931462bab6d986a16deeaa514ae6ef47251fec590358eac7067152946929"
+    },
+    {
+      "path": "voice_studio/load_control.py",
+      "group": "voice_studio",
+      "summary": "Bound optional concurrency using a rolling, per-request resource calibration.",
+      "summaryRu": "Bound optional concurrency using a rolling, per-request resource calibration.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "5e7134d1da565d9447faaaef3b19a4d8b3db7884b0d0dae9692353e4305a8c06"
+    },
+    {
+      "path": "voice_studio/load_monitor.py",
+      "group": "voice_studio",
+      "summary": "Measure one upload and bound work at existing scheduling boundaries.",
+      "summaryRu": "Measure one upload and bound work at existing scheduling boundaries.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "9ec8b7959f15ddea7e8639ffbd2084055d3eaafa760ad2f489b3e26cd52c21ba"
     },
     {
       "path": "voice_studio/mcp/agent_audio_mcp.py",
@@ -1599,7 +1623,7 @@
       "summary": "Adapt the upload's existing concurrency gates to a common resource graph.",
       "summaryRu": "Adapt the upload's existing concurrency gates to a common resource graph.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "89abcdd161d869f64d227ece439e6f2ff431572577baf9eff8fd291aff075828"
+      "sha256": "00e6feece7a5a0aa0ee832d587909ba1d3d3f00a31492d85dffb448b82e8d226"
     },
     {
       "path": "voice_studio/mod_api.py",
@@ -1655,7 +1679,7 @@
       "summary": "Per-Studio resource budgets and bounded residency for native model workers.",
       "summaryRu": "Per-Studio resource budgets and bounded residency for native model workers.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "20c14d2225f708bdd20779020b1b904678deba91b81252ed98814dbee4310a38"
+      "sha256": "3576e0ede5fc513f7d639cd59d7b8103bfd3e1532927f6ee94c4fcd32edda16a"
     },
     {
       "path": "voice_studio/mods/benchmark.py",
@@ -1999,7 +2023,7 @@
       "summary": "Retry structurally unreliable clip transcripts on their original PCM clock.",
       "summaryRu": "Retry structurally unreliable clip transcripts on their original PCM clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "72139fecdda4bb17450c233c72464d544eb99a8fc9254c3f2846d1b79b478521"
+      "sha256": "1ecd1e42f83b64eb558128578ee9c2b45a3a8b2b3795835526f4533f1e6c961c"
     },
     {
       "path": "voice_studio/speech/dialogue_audit.py",
@@ -2039,7 +2063,7 @@
       "summary": "Own one lazy native speaker process, bounded serial admission and its deadline.",
       "summaryRu": "Own one lazy native speaker process, bounded serial admission and its deadline.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "bb76ed433ec8446f059c0baeec8625bd7844e9caace59bebc51ecfe335b02d80"
+      "sha256": "7589ea2134c758011f551c8ea2f5be8a7f55a4797a9d4701c62edbbe315e3c07"
     },
     {
       "path": "voice_studio/speech/embedding_worker_server.py",
@@ -2047,7 +2071,23 @@
       "summary": "Native-only JSONL service; model resources are resolved exclusively by its parent.",
       "summaryRu": "Native-only JSONL service; model resources are resolved exclusively by its parent.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "9c975fc324150c3d6012e19a2e70322a1e5b95434c11c130c9cb434b39a35a53"
+      "sha256": "86f4f2aac65c1cab9072bf263dca6dbd84de16b38efc484b89811081dae7d39a"
+    },
+    {
+      "path": "voice_studio/speech/encoder_probe.py",
+      "group": "speech",
+      "summary": "Opt-in Core ML measurement for the Small encoder in an isolated Studio build.",
+      "summaryRu": "Opt-in Core ML measurement for the Small encoder in an isolated Studio build.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "962f5f948c57cf0a3e7038414b2a9f6750106b0377dd948746a883ab612d23ac"
+    },
+    {
+      "path": "voice_studio/speech/eres_coreml.py",
+      "group": "speech",
+      "summary": "Opt-in Core ML CPU encoder for single-speaker windows in the Studio pilot.",
+      "summaryRu": "Opt-in Core ML CPU encoder for single-speaker windows in the Studio pilot.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "5be2e9fb9a2bc530d5b422e17f2789219e5b3afa81be912f9c7c2a156afc6692"
     },
     {
       "path": "voice_studio/speech/gigaam.py",
@@ -2095,7 +2135,7 @@
       "summary": "Extract local media audio and return segment timestamps and SRT subtitles.",
       "summaryRu": "Extract local media audio and return segment timestamps and SRT subtitles.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "bbfe6cf121b773d5ef901ef647c36fdae412353418b9c79813b766be830011b4"
+      "sha256": "dd8fb32e49c236fae4b5e4b54b0ff9d1a02b409f815c02d7f69eb6426dbecb78"
     },
     {
       "path": "voice_studio/speech/native_turn_bounds.py",
@@ -2127,7 +2167,7 @@
       "summary": "Transcribe a local recording with multilingual Whisper.",
       "summaryRu": "Transcribe a local recording with multilingual Whisper.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "70c2c4da32d9405e575fe9d51db97ec1f7b0a4a23fb8bbe0c1d5b86639e22b52"
+      "sha256": "936ac37118b75fb17159617e484e15d16ae7cd0be8163318605899fcc636f7ba"
     },
     {
       "path": "voice_studio/speech/short_reply_review.py",
@@ -2191,7 +2231,7 @@
       "summary": "Review provisional Sherpa clusters against local voice and active-face references.",
       "summaryRu": "Review provisional Sherpa clusters against local voice and active-face references.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "125e3eca1362e1660dac3cc3d30d86eae42c2a0561397119951b98d3b6788c09"
+      "sha256": "ca1a2fea9147bc677de0321e8fdf79f301d9d7bfe7898528fce6070354c970ca"
     },
     {
       "path": "voice_studio/speech/speech_overlap.py",
@@ -2719,7 +2759,7 @@
       "summary": "Deterministic resource-constrained DAG planner shared by Studio and ag-container.",
       "summaryRu": "Deterministic resource-constrained DAG planner shared by Studio and ag-container.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "57a6d562676df7a61104019f7ca5e3269e28bf60b9f09e6cfd80246481698cc4"
+      "sha256": "a0de1c0b54ebf840789bf38fbc9dfffa6788999011cb4e6b01d7a819cd517e5e"
     },
     {
       "path": "voice_studio/vendor/light_asd/Classifier.py",
@@ -2783,7 +2823,15 @@
       "summary": "Spool decoded frames and measure activity cuts on their original clock.",
       "summaryRu": "Spool decoded frames and measure activity cuts on their original clock.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "4fdad6c87eafd70b7e297f88a674aea80645983ed30347a7094a11ee9a7f1f54"
+      "sha256": "c8d296e8eb699078184cc8801bf85e5e084fcbc74fa9c12f0376628f3d25094c"
+    },
+    {
+      "path": "voice_studio/vision/activity/window_release.py",
+      "group": "activity",
+      "summary": "Bound read-only frame mappings to the current activity window.",
+      "summaryRu": "Bound read-only frame mappings to the current activity window.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "60bbec94c77afcd38d2ec03ee36e01c90b0f03438d535da4ef49c7911c0c8de1"
     },
     {
       "path": "voice_studio/vision/activity_proxies.py",
@@ -2791,7 +2839,7 @@
       "summary": "Lend a prepared video proxy to the same worker's clothing review exactly once.",
       "summaryRu": "Lend a prepared video proxy to the same worker's clothing review exactly once.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "589b348f54b9e68e5a01d4e1ae201da0852f561d93bf25c5d28789c676946a87"
+      "sha256": "0b6e72eab525d751d6157d88b083e881e551f783c0b484eeeba84f2a323e9c87"
     },
     {
       "path": "voice_studio/vision/activity_startup.py",
@@ -2807,7 +2855,7 @@
       "summary": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryRu": "Schedule Light-ASD windows without sharing native workers or timeline state.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "85f591754a8867de7e5f722150bb0ef651126160218beab7128fb34012c582b2"
+      "sha256": "aab6e7f96ab3218171e87c1ddcc7cc7c64c8053098fbe8d5d98a3a23469eb72f"
     },
     {
       "path": "voice_studio/vision/activity_worker_session.py",
@@ -2815,7 +2863,7 @@
       "summary": "Reuse local video workers across bounded, synchronous requests.",
       "summaryRu": "Reuse local video workers across bounded, synchronous requests.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "fc432e1c3bbe230cd481ed387ddba964942d26b56a76a65213d65060418a09d3"
+      "sha256": "5dcb0749d8690d434071d272c6a264669a3219c0f9962d5f1c6036081dcc723f"
     },
     {
       "path": "voice_studio/vision/adaptive_faces.py",
@@ -2975,7 +3023,7 @@
       "summary": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryRu": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "78991231b6f0360a4b0c9c1f5ceac1e30eff219599cfb3204e77f7c687850148"
+      "sha256": "e10561c90125bfb441f1ba523e5703e15673665f0d75c528eaa84137ec92810c"
     },
     {
       "path": "voice_studio/vision/face_appearance.py",
@@ -3384,6 +3432,14 @@
       "summaryRu": "Reduce screenshot OCR coverage without hiding failed crops behind successful control-label reads.",
       "summaryOrigin": "source-module-docstring",
       "sha256": "bdee6e9dc00421e12ebbc76775cd82f600733b89f95ac0dbc4aed2c506b1c1fd"
+    },
+    {
+      "path": "voice_studio/vision/light_fp32.py",
+      "group": "vision",
+      "summary": "Pilot the pinned 25-frame Light-ASD visual encoder on Core ML CPU only.",
+      "summaryRu": "Pilot the pinned 25-frame Light-ASD visual encoder on Core ML CPU only.",
+      "summaryOrigin": "source-module-docstring",
+      "sha256": "d02f36964f7f3c3785bf6265fa8d6152526b5ffb7ce81a910f8b41db7d934b1f"
     },
     {
       "path": "voice_studio/vision/local_tracking.py",
@@ -3975,7 +4031,7 @@
       "summary": "Start scene inference from prepared face geometry, validating every input before use.",
       "summaryRu": "Start scene inference from prepared face geometry, validating every input before use.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "e3edd5764956275b3f3ef9fdbcb2ad3d302cbaa3937236217474c55211f64eb7"
+      "sha256": "0595776538e912bd0bbdc0dcb419772d971c8d045a1b49a0ee61997385216444"
     },
     {
       "path": "voice_studio/vision/scene_prefetch.py",
@@ -4567,7 +4623,7 @@
       "summary": "Score time-aligned local audio and tracked faces with the pinned Light-ASD model.",
       "summaryRu": "Score time-aligned local audio and tracked faces with the pinned Light-ASD model.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "771bb1e2a82cd56c2efc346f6dea9b9481d21d839e2811d878ff8cc69be4a20d"
+      "sha256": "408d60634000ddf136cc8015432ce994f508aac80b1242db2c17201b8dcbb21a"
     },
     {
       "path": "voice_studio/workers/live_face_worker.py",

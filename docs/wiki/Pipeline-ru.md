@@ -1,6 +1,6 @@
-# Анализ, звук и синтез
+# Анализ видео, обработка звука и сравнение моделей синтеза речи
 
-[English](Pipeline.md) · [ag-media-studio](../../README.md)
+[English](Pipeline.md) · [Все разделы](Home-ru.md) · [AG Media Studio](../../README.ru.md) · [Скачать](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 ## От файла к слоям
 

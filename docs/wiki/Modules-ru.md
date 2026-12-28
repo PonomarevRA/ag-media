@@ -1,6 +1,6 @@
 # Карта модулей и исходников
 
-[English](Modules.md) · [ag-media-studio](../../README.md)
+[English](Modules.md) · [Все разделы](Home-ru.md) · [AG Media Studio](../../README.ru.md) · [Скачать](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 Ниже названа ответственность пакета и перечислены все его исполняемые Python-модули и браузерные JS-модули. Python-описания взяты из module docstring; браузерные обязанности явно описаны и проверены по исходникам. Это карта назначения, а не доказательство полного runtime-контракта. `__init__.py` и сгенерированные зависимости не включены.
 
@@ -96,6 +96,8 @@
 | `voice_studio/speech/embedding_protocol.py` | Bounded wire values shared by the native embedding parent and child. |
 | `voice_studio/speech/embedding_worker.py` | Own one lazy native speaker process, bounded serial admission and its deadline. |
 | `voice_studio/speech/embedding_worker_server.py` | Native-only JSONL service; model resources are resolved exclusively by its parent. |
+| `voice_studio/speech/encoder_probe.py` | Opt-in Core ML measurement for the Small encoder in an isolated Studio build. |
+| `voice_studio/speech/eres_coreml.py` | Opt-in Core ML CPU encoder for single-speaker windows in the Studio pilot. |
 | `voice_studio/speech/gigaam.py` | Run the optional Russian ASR provider outside the Studio process. |
 | `voice_studio/speech/gigaam_resident.py` | One lazy, isolated GigaAM process per Studio. The provider's SLOT serializes requests. |
 | `voice_studio/speech/gigaam_worker.py` | Decode Russian PCM with the GigaAM-v4 ONNX graphs and source-clock token frames. |
@@ -237,6 +239,7 @@
 | `voice_studio/vision/image_objects.py` | Use the scene detector for one still image, without creating video tracks or speaker identities. |
 | `voice_studio/vision/image_qr.py` | Locate and decode QR codes in one oriented image or screenshot region. |
 | `voice_studio/vision/image_status.py` | Reduce screenshot OCR coverage without hiding failed crops behind successful control-label reads. |
+| `voice_studio/vision/light_fp32.py` | Pilot the pinned 25-frame Light-ASD visual encoder on Core ML CPU only. |
 | `voice_studio/vision/local_tracking.py` | Persist the Studio subset of experiment records in workspaces without MLflow. |
 | `voice_studio/vision/local_visible_speech.py` | Keep short audiovisual confirmations on the measured part of a speech cue. |
 | `voice_studio/vision/motion_evidence.py` | Plan bounded native-frame measurements of stabilized local video changes. |

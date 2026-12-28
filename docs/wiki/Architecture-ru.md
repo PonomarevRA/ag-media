@@ -1,6 +1,6 @@
 # Архитектура и границы ответственности
 
-[English](Architecture.md) · [ag-media-studio](../../README.md)
+[English](Architecture.md) · [Все разделы](Home-ru.md) · [AG Media Studio](../../README.ru.md) · [Скачать](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 Браузер отвечает за рабочие поверхности и отображение результатов. HTTP/MCP принимают запросы. Оркестраторы выбирают необходимые стадии и запускают workers. Граф хранит компактные связи, таймкоды и происхождение; он не заменяет исходный файл.
 

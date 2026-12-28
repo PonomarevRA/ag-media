@@ -1,29 +1,29 @@
-# Media as data and an editing workspace
+# AG Media Studio for local video and audio analysis
 
-[Русский](Home-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Home-ru.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
 
-ag-media-studio is a local workspace for video and audio analysis, transcription, speakers and speech synthesis. Its previous name is Voice Studio. People use the editor; agents navigate a compact graph with source provenance and timestamps.
+What was on screen when the speaker mentioned a deadline? Transcribe the recording with Whisper, open the matching cue and check the text in the frame with OCR. Studio aligns speech, speaker tracks, objects and on-screen text by source time.
 
-This wiki explains layer responsibilities, source locations and result checks. Illustrations are schematic UI examples, never frames from customer videos.
+## Choose a task
+
+- [Install Studio and transcribe your first clip](Quickstart.md)
+- [Check face contours, gaze estimates, object tracks and OCR](Interface.md)
+- [Compare speech synthesis models and edit audio](Pipeline.md)
+- [Connect an AI agent via MCP and verify a time range](Agents.md)
 
 ![Schematic editor: navigation, monitor, transcript, transport and tracks.](assets/workspace.svg)
 
-Open the SVG to zoom. 01 navigation; 02 monitor; 03 transcript; 04 transport and overlays; 05 timeline.
+Use the monitor (02) to check a line from the transcript (03) at the selected time on the timeline (05). Open the schematic to zoom in.
 
-## Start with a task
+## How to check a result
 
-- [Run and compatibility](Quickstart.md)
-- [Module map and complete source index](Modules.md)
-- [Interface and technical layers](Interface.md)
-- [Agent tools](Agents.md)
+Open the original frame and play the surrounding audio. A speaker label groups similar voices. A face track shows who was visible. Check both before attributing a line. If a layer was skipped, record that gap when sharing findings.
 
-## Documentation maintenance
+## Setup and source code
 
-Edit `docs/wiki/content.json` and vector assets under `docs/wiki/assets/`. One build generates the Markdown mirror and the offline HTML edition. RU/EN pages link to each other. As in ag-design, wiki files live alongside code; no GitHub publication has been performed.
+- [Choose models and locate stored data](Models-and-storage.md)
+- [Understand the architecture](Architecture.md)
+- [Find a source module](Modules.md)
+- [Run checks and rebuild the documentation](Development.md)
 
-```text
-python3 scripts/build_wiki.py
-python3 scripts/build_wiki.py --check
-```
-
-Open Documentation from the Studio menu. Help uses the current color scheme. Close it to resume work on the same screen.
+Open Documentation from the Studio menu for offline help in English and Russian. The diagrams use synthetic examples.

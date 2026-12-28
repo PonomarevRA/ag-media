@@ -1,6 +1,6 @@
-# Analysis, audio and synthesis
+# Analyze video, edit audio and compare text-to-speech models
 
-[Русский](Pipeline-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Pipeline-ru.md) · [All guides](Home.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 ## Source to evidence
 

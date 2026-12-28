@@ -1,6 +1,6 @@
 # Architecture and ownership
 
-[Русский](Architecture-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Architecture-ru.md) · [All guides](Home.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 The browser owns workspace presentation. HTTP and MCP accept requests. Orchestrators select stages and launch workers. The graph stores compact references, timestamps and provenance; it does not replace the source file.
 

@@ -4,23 +4,13 @@
     {
       "id": "Home-ru",
       "locale": "ru",
-      "title": "Медиа как данные и монтаж",
+      "title": "AG Media Studio для локального анализа видео и звука",
       "nav": "Начало",
       "translation": "Home",
       "blocks": [
         {
           "type": "p",
-          "text": "ag-media-studio — локальная студия анализа видео и звука, расшифровки, работы со спикерами и синтеза. Прежнее имя — Voice Studio. Можно просматривать результат в редакторе или передавать агентам компактный граф с исходником и таймкодами."
-        },
-        {
-          "type": "p",
-          "text": "Эта wiki объясняет, что делает каждый слой, где находится его реализация и как проверить результат. Схемы ниже — условные макеты интерфейса, а не кадры пользовательских роликов."
-        },
-        {
-          "type": "image",
-          "asset": "workspace.svg",
-          "alt": "Схема: навигация слева, монитор в центре, расшифровка справа, дорожки снизу.",
-          "caption": "Нажми на схему, чтобы открыть SVG и увеличить детали. 01 — навигация; 02 — монитор; 03 — расшифровка; 04 — транспорт и разметка; 05 — монтажная шкала."
+          "text": "Что было на экране, когда прозвучал срок сдачи? Расшифруйте запись с помощью Whisper, откройте нужную реплику и проверьте текст в кадре с помощью OCR. Studio связывает речь, дорожки говорящих, предметы и надписи по времени исходного видео."
         },
         {
           "type": "h2",
@@ -30,119 +20,187 @@
           "type": "links",
           "items": [
             {
-              "label": "Запуск и совместимость",
+              "label": "Установить Studio и расшифровать первую запись",
               "target": "Quickstart-ru"
             },
             {
-              "label": "Карта модулей и полный индекс исходников",
-              "target": "Modules-ru"
-            },
-            {
-              "label": "Как читать интерфейс и технические слои",
+              "label": "Проверить контуры лиц, направление взгляда, треки предметов и надписи",
               "target": "Interface-ru"
             },
             {
-              "label": "Инструменты для агентов",
+              "label": "Сравнить модели синтеза речи и обработать звук",
+              "target": "Pipeline-ru"
+            },
+            {
+              "label": "Подключить ИИ-агента по MCP и проверить эпизод",
               "target": "Agents-ru"
             }
           ]
         },
         {
+          "type": "image",
+          "asset": "workspace.svg",
+          "alt": "Схема: навигация слева, монитор в центре, расшифровка справа, дорожки снизу.",
+          "caption": "Выберите время на шкале (05) и сопоставьте реплику в расшифровке (03) с кадром на мониторе (02). Откройте схему, чтобы рассмотреть детали."
+        },
+        {
           "type": "h2",
-          "text": "Как обновлять документацию"
+          "text": "Как проверить результат"
         },
         {
           "type": "p",
-          "text": "Контент хранится в `docs/wiki/content.json`, схемы — в `docs/wiki/assets/`. Сборка создаёт Markdown-страницы и HTML с одной и той же информацией. Варианты RU/EN связаны переключателем. По аналогии с ag-design wiki версионируется рядом с кодом; публикация на GitHub не выполнялась."
+          "text": "Откройте исходный кадр и прослушайте звук вокруг него. Метки говорящих объединяют похожие голоса. Трек лица показывает, кто был виден. Сверьте их перед тем, как приписать человеку реплику. Если слой пропущен, укажите это при передаче результатов."
         },
         {
-          "type": "code",
-          "text": "python3 scripts/build_wiki.py\npython3 scripts/build_wiki.py --check"
+          "type": "h2",
+          "text": "Настройка и исходный код"
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Выбрать модели и найти сохранённые данные",
+              "target": "Models-and-storage-ru"
+            },
+            {
+              "label": "Изучить архитектуру",
+              "target": "Architecture-ru"
+            },
+            {
+              "label": "Найти модуль в исходниках",
+              "target": "Modules-ru"
+            },
+            {
+              "label": "Запустить проверки и обновить документацию",
+              "target": "Development-ru"
+            }
+          ]
         },
         {
           "type": "p",
-          "text": "Открой «Документация» в меню студии. Справка использует текущую цветовую схему. После закрытия можно продолжить работу на том же экране."
+          "text": "Локальная справка на русском и английском доступна в меню «Документация». На схемах показаны условные примеры."
         }
       ]
     },
     {
       "id": "Home",
       "locale": "en",
-      "title": "Media as data and an editing workspace",
+      "title": "AG Media Studio for local video and audio analysis",
       "nav": "Start here",
       "translation": "Home-ru",
       "blocks": [
         {
           "type": "p",
-          "text": "ag-media-studio is a local workspace for video and audio analysis, transcription, speakers and speech synthesis. Its previous name is Voice Studio. People use the editor; agents navigate a compact graph with source provenance and timestamps."
-        },
-        {
-          "type": "p",
-          "text": "This wiki explains layer responsibilities, source locations and result checks. Illustrations are schematic UI examples, never frames from customer videos."
-        },
-        {
-          "type": "image",
-          "asset": "workspace.svg",
-          "alt": "Schematic editor: navigation, monitor, transcript, transport and tracks.",
-          "caption": "Open the SVG to zoom. 01 navigation; 02 monitor; 03 transcript; 04 transport and overlays; 05 timeline."
+          "text": "What was on screen when the speaker mentioned a deadline? Transcribe the recording with Whisper, open the matching cue and check the text in the frame with OCR. Studio aligns speech, speaker tracks, objects and on-screen text by source time."
         },
         {
           "type": "h2",
-          "text": "Start with a task"
+          "text": "Choose a task"
         },
         {
           "type": "links",
           "items": [
             {
-              "label": "Run and compatibility",
+              "label": "Install Studio and transcribe your first clip",
               "target": "Quickstart"
             },
             {
-              "label": "Module map and complete source index",
-              "target": "Modules"
-            },
-            {
-              "label": "Interface and technical layers",
+              "label": "Check face contours, gaze estimates, object tracks and OCR",
               "target": "Interface"
             },
             {
-              "label": "Agent tools",
+              "label": "Compare speech synthesis models and edit audio",
+              "target": "Pipeline"
+            },
+            {
+              "label": "Connect an AI agent via MCP and verify a time range",
               "target": "Agents"
             }
           ]
         },
         {
+          "type": "image",
+          "asset": "workspace.svg",
+          "alt": "Schematic editor: navigation, monitor, transcript, transport and tracks.",
+          "caption": "Use the monitor (02) to check a line from the transcript (03) at the selected time on the timeline (05). Open the schematic to zoom in."
+        },
+        {
           "type": "h2",
-          "text": "Documentation maintenance"
+          "text": "How to check a result"
         },
         {
           "type": "p",
-          "text": "Edit `docs/wiki/content.json` and vector assets under `docs/wiki/assets/`. One build generates the Markdown mirror and the offline HTML edition. RU/EN pages link to each other. As in ag-design, wiki files live alongside code; no GitHub publication has been performed."
+          "text": "Open the original frame and play the surrounding audio. A speaker label groups similar voices. A face track shows who was visible. Check both before attributing a line. If a layer was skipped, record that gap when sharing findings."
         },
         {
-          "type": "code",
-          "text": "python3 scripts/build_wiki.py\npython3 scripts/build_wiki.py --check"
+          "type": "h2",
+          "text": "Setup and source code"
+        },
+        {
+          "type": "links",
+          "items": [
+            {
+              "label": "Choose models and locate stored data",
+              "target": "Models-and-storage"
+            },
+            {
+              "label": "Understand the architecture",
+              "target": "Architecture"
+            },
+            {
+              "label": "Find a source module",
+              "target": "Modules"
+            },
+            {
+              "label": "Run checks and rebuild the documentation",
+              "target": "Development"
+            }
+          ]
         },
         {
           "type": "p",
-          "text": "Open Documentation from the Studio menu. Help uses the current color scheme. Close it to resume work on the same screen."
+          "text": "Open Documentation from the Studio menu for offline help in English and Russian. The diagrams use synthetic examples."
         }
       ]
     },
     {
       "id": "Quickstart-ru",
       "locale": "ru",
-      "title": "Запуск и переименование",
+      "title": "Быстрый старт для анализа видео и расшифровки речи с Whisper",
       "nav": "Запуск",
       "translation": "Quickstart",
       "blocks": [
         {
           "type": "h2",
-          "text": "Локальная установка"
+          "text": "Первая запись в приложении"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Установите сборку для своей системы. В настройках проверьте доступность Whisper и моделей для выбранных слоёв.",
+            "Откройте «Анализ» и выберите короткий ролик с речью и надписью в кадре. Включите расшифровку и анализ сцены с текстом и предметами.",
+            "Дождитесь завершения выбранных этапов. Выберите реплику, прослушайте звук и сравните распознанную надпись с исходным кадром. Откройте дорожку на шкале времени, чтобы увидеть подробности."
+          ]
+        },
+        {
+          "type": "h2",
+          "text": "Расшифровка из исходников"
         },
         {
           "type": "p",
-          "text": "Требуется Python 3.12+. Для реального анализа нужны FFmpeg и выбранные модели. Выполни команды из корня исходников и открой `http://127.0.0.1:8767/`. Демо использует тестовые тоны."
+          "text": "Выполните команду из корня проекта с Python 3.12 или новее. В Windows замените `python3` на `py -3`. При первом запуске загрузится Whisper Base. В macOS можно использовать Homebrew. В Windows и Linux сначала добавьте FFmpeg и whisper.cpp в PATH."
+        },
+        {
+          "type": "code",
+          "text": "python3 -m voice_studio.app.first_run"
+        },
+        {
+          "type": "h2",
+          "text": "Деморежим из исходников на macOS или Linux"
+        },
+        {
+          "type": "p",
+          "text": "Нужен Python 3.12 или новее. Выполните команды для своей системы в корне проекта и откройте `http://127.0.0.1:8767/`. В деморежиме звучат тестовые сигналы."
         },
         {
           "type": "code",
@@ -150,7 +208,7 @@
         },
         {
           "type": "h2",
-          "text": "Windows PowerShell"
+          "text": "Деморежим в Windows PowerShell"
         },
         {
           "type": "code",
@@ -198,19 +256,6 @@
           "text": "Для рабочей студии убери `--demo` и выбери внешний каталог через `--data`. Навыки агентов и настройка MCP описаны в `docs/AGENT-SETUP.md` и `skills/README.md` в репозитории."
         },
         {
-          "type": "h2",
-          "text": "Первый сценарий"
-        },
-        {
-          "type": "list",
-          "items": [
-            "Открой «Анализ», выбери видео или аудио.",
-            "Выбери нужные слои анализа. Следи за статусами этапов, а не только общим временем.",
-            "Проверь реплики, спикеров и рамки на одном и том же таймкоде.",
-            "Открой профиль или элемент дорожки для деталей. Скачивай результат через существующие действия экспорта."
-          ]
-        },
-        {
           "type": "links",
           "items": [
             {
@@ -228,17 +273,41 @@
     {
       "id": "Quickstart",
       "locale": "en",
-      "title": "Run and product identity",
+      "title": "Quick start for video analysis and Whisper transcription",
       "nav": "Run",
       "translation": "Quickstart-ru",
       "blocks": [
         {
           "type": "h2",
-          "text": "Local installation"
+          "text": "First recording in the desktop app"
+        },
+        {
+          "type": "list",
+          "items": [
+            "Install a build for your operating system. Check that Whisper and the models for the selected layers are available in Settings.",
+            "Open Analysis and select a short video with speech and a visible caption. Choose transcription and the scene layer for text and objects.",
+            "Wait for the relevant layers to finish. Pick a transcript line, play the audio and compare the caption with the source frame. Inspect track details on the timeline."
+          ]
+        },
+        {
+          "type": "h2",
+          "text": "Transcribe from source"
         },
         {
           "type": "p",
-          "text": "Use Python 3.12 or later. FFmpeg and the selected engines are needed for media processing. Run the commands from the source root and open `http://127.0.0.1:8767/`. Demo mode uses test tones."
+          "text": "From the project root, run this with Python 3.12 or later. On Windows use `py -3` in place of `python3`. The launcher downloads Whisper Base on first use. On macOS it can use Homebrew. On Windows and Linux install FFmpeg and whisper.cpp on PATH first."
+        },
+        {
+          "type": "code",
+          "text": "python3 -m voice_studio.app.first_run"
+        },
+        {
+          "type": "h2",
+          "text": "Try the demo from source on macOS or Linux"
+        },
+        {
+          "type": "p",
+          "text": "Use Python 3.12 or later. Run the commands for your platform from the repository root and open `http://127.0.0.1:8767/`. Demo mode uses test tones."
         },
         {
           "type": "code",
@@ -246,7 +315,7 @@
         },
         {
           "type": "h2",
-          "text": "Windows PowerShell"
+          "text": "Try the demo in Windows PowerShell"
         },
         {
           "type": "code",
@@ -292,19 +361,6 @@
         {
           "type": "p",
           "text": "For production work, omit `--demo` and select a separate workspace with `--data`. Read `docs/AGENT-SETUP.md` and `skills/README.md` in the repository to connect agents."
-        },
-        {
-          "type": "h2",
-          "text": "First journey"
-        },
-        {
-          "type": "list",
-          "items": [
-            "Open Analysis and select a local source.",
-            "Select analysis layers and inspect individual stage status.",
-            "Check text, speaker and overlay at the same source timestamp.",
-            "Open a profile or timeline item for details and use the existing export actions."
-          ]
         },
         {
           "type": "links",
@@ -458,10 +514,18 @@
     {
       "id": "Interface-ru",
       "locale": "ru",
-      "title": "Области экрана и технические слои",
+      "title": "Треки предметов, надписи и контуры лица в редакторе",
       "nav": "Интерфейс",
       "translation": "Interface",
       "blocks": [
+        {
+          "type": "p",
+          "text": "Выберите реплику или перейдите к отметке на шкале времени. Включите технический слой и сверьте таймкод и ID трека. Рамка отмечает предмет в одном кадре. Трек связывает наблюдения в разных кадрах. При движении камеры рамка смещается даже у неподвижного предмета."
+        },
+        {
+          "type": "p",
+          "text": "Сверьте текст из OCR с исходным кадром. Для контуров глаз и губ включите отдельный видеослой или выберите короткий интервал кнопкой контуров под монитором. Нужна модель MediaPipe Face Landmarker. Если направление взгляда не удалось оценить, стрелки может не быть."
+        },
         {
           "type": "image",
           "asset": "workspace.svg",
@@ -549,10 +613,18 @@
     {
       "id": "Interface",
       "locale": "en",
-      "title": "Screen regions and technical layers",
+      "title": "Read object tracks, OCR and facial contours in the editor",
       "nav": "Interface",
       "translation": "Interface-ru",
       "blocks": [
+        {
+          "type": "p",
+          "text": "Select a cue or seek on the timeline. Turn on the technical overlay and check the source time and track ID. A box marks a detection at one time. A track links observations across frames. Camera motion can move a box even when the object is still."
+        },
+        {
+          "type": "p",
+          "text": "For OCR, compare the recognized text with the frame. For eye and lip contours, enable the optional facial layer for the video or use the separate face control under the monitor for a short interval. This requires MediaPipe Face Landmarker. A missing arrow means a direction may be unavailable."
+        },
         {
           "type": "image",
           "asset": "workspace.svg",
@@ -640,7 +712,7 @@
     {
       "id": "Pipeline-ru",
       "locale": "ru",
-      "title": "Анализ, звук и синтез",
+      "title": "Анализ видео, обработка звука и сравнение моделей синтеза речи",
       "nav": "Конвейер",
       "translation": "Pipeline",
       "blocks": [
@@ -743,7 +815,7 @@
     {
       "id": "Pipeline",
       "locale": "en",
-      "title": "Analysis, audio and synthesis",
+      "title": "Analyze video, edit audio and compare text-to-speech models",
       "nav": "Pipeline",
       "translation": "Pipeline-ru",
       "blocks": [
@@ -846,10 +918,26 @@
     {
       "id": "Agents-ru",
       "locale": "ru",
-      "title": "Агенты, MCP и граф медиа",
+      "title": "MCP-сервер для ИИ-агентов и граф медиа",
       "nav": "Агенты и граф",
       "translation": "Agents",
       "blocks": [
+        {
+          "type": "p",
+          "text": "Через Model Context Protocol (MCP) агент может выбрать нужные данные из локального анализа. Подключите клиент к той же рабочей области, в которой запущена Studio. Проверьте доступные инструменты через `media_catalog`."
+        },
+        {
+          "type": "h2",
+          "text": "Пример запроса на проверку эпизода"
+        },
+        {
+          "type": "p",
+          "text": "«В интервале с 00:12 до 00:22 найди фразу о сохранении черновика. Какая надпись была на кнопке? Приведи слова диктора, текст из OCR и таймкод исходного кадра. Отметь, что не удалось проверить»."
+        },
+        {
+          "type": "p",
+          "text": "Найдите реплику через `media_graph_search`, проверьте интервал через `media_graph_interval`, затем откройте кадр через `media_graph_frame`. Если слова неясны, прослушайте оригинал. Перед передачей медиа проверьте, что клиент отправляет своей модели."
+        },
         {
           "type": "image",
           "asset": "graph.svg",
@@ -933,10 +1021,26 @@
     {
       "id": "Agents",
       "locale": "en",
-      "title": "Agents, MCP and the media graph",
+      "title": "MCP server for AI agents and the media graph",
       "nav": "Agents and graph",
       "translation": "Agents-ru",
       "blocks": [
+        {
+          "type": "p",
+          "text": "The Model Context Protocol (MCP) server gives an agent access to selected evidence from a local analysis. Point the client at the running Studio workspace. Check the available tools with `media_catalog`."
+        },
+        {
+          "type": "h2",
+          "text": "Try a bounded review"
+        },
+        {
+          "type": "p",
+          "text": "“Between 00:12 and 00:22, find the sentence about saving a draft. What button label was visible? Return the spoken words, OCR text and source timestamp. Mark anything you could not verify.”"
+        },
+        {
+          "type": "p",
+          "text": "Search the transcript with `media_graph_search`, inspect the interval with `media_graph_interval` and verify the frame with `media_graph_frame`. Review the original audio if the words are unclear. Check what your client sends to its model before sharing media."
+        },
         {
           "type": "image",
           "asset": "graph.svg",
@@ -1024,6 +1128,10 @@
       "nav": "Модели и данные",
       "translation": "Models-and-storage",
       "blocks": [
+        {
+          "type": "p",
+          "text": "Начните с Whisper для распознавания речи. Добавьте диаризацию, чтобы разделить реплики по голосам, и OCR для распознавания надписей в видео. Перед обработкой длинной записи проверьте готовность каждой модели."
+        },
         {
           "type": "h2",
           "text": "Роли моделей"
@@ -1136,6 +1244,10 @@
       "nav": "Models and data",
       "translation": "Models-and-storage-ru",
       "blocks": [
+        {
+          "type": "p",
+          "text": "Start with Whisper for speech. Add speaker diarization to group turns by voice and OCR to read text in a video. Check that each model is ready before processing a long recording."
+        },
         {
           "type": "h2",
           "text": "Model responsibilities"

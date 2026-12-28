@@ -31,6 +31,7 @@
         "source": "packaging/public-README.md",
         "target": "README.md"
       },
+      "README.ru.md",
       "docs/examples/bike.jpg",
       "docs/examples/desk.jpg",
       "docs/examples/dialogue.jpg",

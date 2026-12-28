@@ -1,6 +1,8 @@
 # Models, dependencies and storage
 
-[Русский](Models-and-storage-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Models-and-storage-ru.md) · [All guides](Home.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
+
+Start with Whisper for speech. Add speaker diarization to group turns by voice and OCR to read text in a video. Check that each model is ready before processing a long recording.
 
 ## Model responsibilities
 

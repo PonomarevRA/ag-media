@@ -1,6 +1,14 @@
-# Agents, MCP and the media graph
+# MCP server for AI agents and the media graph
 
-[Русский](Agents-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Agents-ru.md) · [All guides](Home.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
+
+The Model Context Protocol (MCP) server gives an agent access to selected evidence from a local analysis. Point the client at the running Studio workspace. Check the available tools with `media_catalog`.
+
+## Try a bounded review
+
+“Between 00:12 and 00:22, find the sentence about saving a draft. What button label was visible? Return the spoken words, OCR text and source timestamp. Mark anything you could not verify.”
+
+Search the transcript with `media_graph_search`, inspect the interval with `media_graph_interval` and verify the frame with `media_graph_frame`. Review the original audio if the words are unclear. Check what your client sends to its model before sharing media.
 
 ![A source links to a shot, cue, speaker, object, interface and audio observation.](assets/graph.svg)
 

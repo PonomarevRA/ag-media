@@ -1,6 +1,10 @@
-# Screen regions and technical layers
+# Read object tracks, OCR and facial contours in the editor
 
-[Русский](Interface-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Interface-ru.md) · [All guides](Home.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
+
+Select a cue or seek on the timeline. Turn on the technical overlay and check the source time and track ID. A box marks a detection at one time. A track links observations across frames. Camera motion can move a box even when the object is still.
+
+For OCR, compare the recognized text with the frame. For eye and lip contours, enable the optional facial layer for the video or use the separate face control under the monitor for a short interval. This requires MediaPipe Face Landmarker. A missing arrow means a direction may be unavailable.
 
 ![Schematic editor screen regions and tracks.](assets/workspace.svg)
 

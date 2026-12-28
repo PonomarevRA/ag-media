@@ -1,6 +1,6 @@
 # Changes, checks and wiki maintenance
 
-[Русский](Development-ru.md) · [ag-media-studio](../../README.md)
+[Русский](Development-ru.md) · [All guides](Home.md) · [AG Media Studio](../../README.md) · [Download](https://github.com/PonomarevRA/ag-media/releases/latest)
 
 ## Change workflow
 
