@@ -133,10 +133,10 @@ class ScreenLane:
 
 def admit_screen_lane():
     """Recheck the parent upload budget before sending a scheduling hint to its child."""
-    from voice_studio.media_dispatch import open_scene_admitted
+    from voice_studio.media_dispatch import container_scene_admitted
     from voice_studio.model_manager import MANAGER
 
-    if not open_scene_admitted() or "AG_DAG_UI_LANE" in os.environ:
+    if not container_scene_admitted() or "AG_DAG_UI_LANE" in os.environ:
         return False
     plan = MANAGER.plan()
     return plan.overlap and plan.threads >= 12 and plan.resident_mib >= 4096

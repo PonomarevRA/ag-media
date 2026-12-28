@@ -1583,7 +1583,7 @@
       "summary": "Adapt the upload's existing concurrency gates to a common resource graph.",
       "summaryRu": "Adapt the upload's existing concurrency gates to a common resource graph.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "638ddcc49bc809fd5363c6d10408c87f7e113c794ebe1d7f7ae137d0be3fca68"
+      "sha256": "89abcdd161d869f64d227ece439e6f2ff431572577baf9eff8fd291aff075828"
     },
     {
       "path": "voice_studio/mod_api.py",
@@ -2959,7 +2959,7 @@
       "summary": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryRu": "Precompute face tracks within one upload, leaving all speech decisions to the normal stage.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "179068a7d68b68f3882d3f59496d8a7b4f55f09ba8c93990844a075b9208d1bd"
+      "sha256": "78991231b6f0360a4b0c9c1f5ceac1e30eff219599cfb3204e77f7c687850148"
     },
     {
       "path": "voice_studio/vision/face_appearance.py",
@@ -3839,7 +3839,7 @@
       "summary": "Overlap discardable image computations with the existing face-window producer.",
       "summaryRu": "Overlap discardable image computations with the existing face-window producer.",
       "summaryOrigin": "source-module-docstring",
-      "sha256": "29af8db6ac4e4be5b98e8d17f96dc38230c72a1610da4ab006f54c6852048ac1"
+      "sha256": "7543b9a9b9fc94b9a1a8c3aa3a3a27a7ddb29f03ac3453e4deae471733791741"
     },
     {
       "path": "voice_studio/vision/scene/window_inference.py",

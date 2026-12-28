@@ -33,18 +33,29 @@ class OpenSceneTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {"AG_MEDIA_ACTIVITY_LANES": "3", "AG_DAG_KEEP_PREPARED": "1"}))
         os.environ.pop("AG_DAG_RSS_MIB", None)
 
-    def test_only_admitted_open_uploads_opt_in(self):
+    def test_only_admitted_container_uploads_opt_in(self):
         """Fallback, serial decisions and nested uploads cannot inherit the permission."""
         with upload():
-            self.assertTrue(dispatch.open_scene_admitted())
+            self.assertTrue(dispatch.container_scene_admitted())
             with upload("local"):
-                self.assertFalse(dispatch.open_scene_admitted())
+                self.assertFalse(dispatch.container_scene_admitted())
             with upload(stamps=(0, 1, 2)):
-                self.assertFalse(dispatch.open_scene_admitted())
+                self.assertFalse(dispatch.container_scene_admitted())
             with dispatch.dispatch_upload(False):
-                self.assertFalse(dispatch.open_scene_admitted())
-            self.assertTrue(dispatch.open_scene_admitted())
-        self.assertFalse(dispatch.open_scene_admitted())
+                self.assertFalse(dispatch.container_scene_admitted())
+            self.assertTrue(dispatch.container_scene_admitted())
+        self.assertFalse(dispatch.container_scene_admitted())
+
+    def test_resident_and_cached_admission(self):
+        """Keep local SDK and public scheduling consistent, including cache hits."""
+        for backend in ("ag-container-open-cache", "ag-container-resident", "ag-container-resident-cache"):
+            with self.subTest(backend=backend), upload(backend):
+                self.assertTrue(dispatch.container_scene_admitted())
+            with self.subTest(serial=backend), upload(backend, stamps=(0, 1, 2)):
+                self.assertFalse(dispatch.container_scene_admitted())
+        for backend in ("ag-container-docker", "local-fallback", "budget"):
+            with self.subTest(fallback=backend), upload(backend):
+                self.assertFalse(dispatch.container_scene_admitted())
 
     def test_reject_missing_scan_or_memory(self):
         """Retire the spare child under pressure and on incomplete preprocessing."""

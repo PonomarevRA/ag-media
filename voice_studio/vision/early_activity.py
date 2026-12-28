@@ -106,9 +106,9 @@ def retain_scan_owners(workers, plan):
     """Retain already loaded sessions only when all their windows can be reused."""
     from voice_studio.core import memory_budget
     from voice_studio.core.media_resources import resource_override
-    from voice_studio.media_dispatch import open_scene_admitted
+    from voice_studio.media_dispatch import container_scene_admitted
 
-    if (not open_scene_admitted() or os.getenv("AG_DAG_RSS_MIB")
+    if (not container_scene_admitted() or os.getenv("AG_DAG_RSS_MIB")
             or os.getenv("AG_DAG_KEEP_PREPARED") == "0" or len(plan) > 3 * len(workers)
             or resource_override("AG_MEDIA_ACTIVITY_LANES", 3) < 3):
         return False
@@ -167,10 +167,10 @@ def take_workers(plan, command, width):
 def bound_scene_workers(workers, budget):
     """Leave CPU slots for overlapping scene stages and avoid holding freed image buffers."""
     import sys
-    from voice_studio.media_dispatch import open_scene_admitted
+    from voice_studio.media_dispatch import container_scene_admitted
 
     setting = os.getenv("AG_DAG_KEEP_PREPARED")
-    automatic = setting is None and open_scene_admitted() and not os.getenv("AG_DAG_RSS_MIB")
+    automatic = setting is None and container_scene_admitted() and not os.getenv("AG_DAG_RSS_MIB")
     if len(workers) != 3 or (not automatic and setting != "1"):
         return
     # Each scoring process may load a separate Torch pool. Leave five CPU slots
