@@ -49,6 +49,8 @@ jobs:
           clang++ -std=c++17 tests/native/virtual_audio_driver.cpp -framework CoreAudio -framework CoreFoundation -o /tmp/test-hal
           /tmp/test-hal /tmp/ag-media-hal/AGMediaVirtualAudio
       - run: .venv/bin/python packaging/build_native.py --audio-driver /tmp/AGMediaVirtualAudio.pkg --python .venv/bin/python --site-packages .venv/lib/python3.12/site-packages --output dist/macos --work /tmp/ag-media-native-build
+        env:
+          AG_MEDIA_ENGINE: release
       - uses: actions/upload-artifact@v4
         with:
           name: macos-native
@@ -64,7 +66,7 @@ jobs:
     steps:
       - run: apt-get update && apt-get install -y git python3 python3-pip python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xdg-utils dpkg-dev xvfb xauth dbus-x11 ca-certificates
       - uses: actions/checkout@v4
-      - run: PIP_BREAK_SYSTEM_PACKAGES=1 python3 packaging/build_linux.py --output dist/linux
+      - run: AG_MEDIA_ENGINE=release PIP_BREAK_SYSTEM_PACKAGES=1 python3 packaging/build_linux.py --output dist/linux
       - uses: actions/upload-artifact@v4
         with:
           name: linux-native
@@ -100,6 +102,7 @@ jobs:
           Invoke-WebRequest 'https://www.python.org/ftp/python/3.13.11/python-3.13.11-embed-amd64.zip' -OutFile $pythonZip
           dotnet publish packaging/windows/AGMediaStudio.csproj -c Release -r win-x64 --self-contained true -o $publish
           if ($LASTEXITCODE -ne 0) { throw 'Windows native publish failed' }
+          $env:AG_MEDIA_ENGINE = "release"
           python packaging/build_windows.py --publish $publish --python-zip $pythonZip --wheels $wheels --nuget $env:NUGET_PACKAGES --output dist/windows
           if ($LASTEXITCODE -ne 0) { throw 'Windows package assembly failed' }
       - name: Exercise actual Windows backend lifecycle

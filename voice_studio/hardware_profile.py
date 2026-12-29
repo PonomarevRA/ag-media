@@ -50,10 +50,11 @@ def signature():
              pilot.accelerator_dir() / "whisper-batch.dylib", runtime_path("mlx") / ".studio-ready"]
     paths.extend(model_path("commercial", "omnivoice", name) for name in ARTIFACTS)
     stamps = []
-    from voice_studio.core.container_sdk import sdk_root
+    from voice_studio.core.container_sdk import module_file, sdk_root
     sdk = sdk_root()
     if sdk is not None:
-        paths.extend(sdk / "ag_container" / name for name in ("resident.py", "resident_batch.py"))
+        names = ("launch",) if os.name == "nt" else ("resident", "resident_batch")
+        paths.extend(module_file(sdk, name) for name in names)
     for path in paths:
         info = path.stat()
         stamps.append((info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns, info.st_mtime_ns))

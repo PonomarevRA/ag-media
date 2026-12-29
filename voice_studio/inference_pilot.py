@@ -31,6 +31,9 @@ def configure_studio():
         os.environ["AG_MEDIA_SHARED_DECODE"] = "0"
         return
     os.environ.setdefault("AG_MEDIA_PILOT_HOME", str(application_data() / "Acceleration" / "v1"))
+    from voice_studio.core import container_sdk
+    if (container_sdk.STUDIO / "ag_container/VERSION").is_file():
+        os.environ.setdefault("AG_CONTAINER_ADAPTIVE", "auto")
     from voice_studio import service_pool
     service_pool.configure()
     os.environ.setdefault("AG_MEDIA_SHARED_DECODE", "1")

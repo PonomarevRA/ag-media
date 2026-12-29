@@ -123,11 +123,11 @@ class OpenContainerTests(unittest.TestCase):
         self.assertEqual(send(off), (200, {"enabled": False, "backend": "local"}))
 
     def test_public_package(self):
-        """Even with a local SDK override, Actions packages only the open implementation."""
+        """Without a selected binary set, never include a private developer wheel."""
         spec = importlib.util.spec_from_file_location("build_native", ROOT / "packaging/build_native.py")
         build = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(build)
-        with patch.dict(os.environ, GITHUB_ACTIONS="true", AG_MEDIA_BUNDLE_SDK_WHEEL="/missing.whl"):
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", AG_MEDIA_BUNDLE_SDK_WHEEL="/missing.whl", AG_MEDIA_ENGINE=""):
             folder = self.root / "package"
             build.copy_sources(ROOT, folder)
         self.assertFalse((folder / "ag_container").exists())

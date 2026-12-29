@@ -20,12 +20,41 @@ class FirstRunModelTests(TestCase):
     def setUp(self):
         """Use synthetic weights in an owned model directory."""
         directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(Path, "home", return_value=Path(directory).resolve()))
+        self.hub = Path.home() / "Library/Application Support/AG Container/Hub/whisper-base" / whisper_assets.BASE_NAME
         self.target = Path(directory) / "whisper" / whisper_assets.BASE_NAME
         self.enterContext(patch.dict(os.environ, {}, clear=True))
         self.enterContext(patch.object(whisper_assets, "whisper_base_model", return_value=self.target))
         self.enterContext(patch.object(whisper_assets.ModelRelease, "copy", return_value=False))
         self.enterContext(patch.object(whisper_assets, "BASE_BYTES", len(self.model_data)))
         self.enterContext(patch.object(whisper_assets, "BASE_SHA256", sha256(self.model_data).hexdigest()))
+
+    def test_hub_whisper_base_offline(self):
+        """Import verified catalog bytes once and keep the two libraries independent."""
+        self.hub.parent.mkdir(parents=True)
+        self.hub.write_bytes(self.model_data)
+        with patch.object(whisper_assets.sys, "platform", "darwin"), \
+                patch.object(whisper_assets, "urlopen", side_effect=AssertionError), \
+                patch.object(whisper_assets, "ModelRelease", side_effect=AssertionError):
+            self.assertEqual(whisper_assets.install_base(lambda *_: None), (self.target, True))
+        self.assertEqual(self.target.read_bytes(), self.model_data)
+        self.assertFalse(self.hub.samefile(self.target))
+        self.assertEqual(self.hub.read_bytes(), self.model_data)
+
+    def test_hub_integrity_and_opt_out(self):
+        """Avoid partial or disabled Hub data before falling back to normal installation."""
+        self.hub.parent.mkdir(parents=True)
+        with patch.object(whisper_assets.sys, "platform", "darwin"):
+            for enabled, data in [("1", bytes(len(self.model_data))), ("0", self.model_data)]:
+                self.hub.write_bytes(data)
+                with patch.dict(os.environ, AG_MEDIA_USE_CONTAINER=enabled):
+                    stage = BytesIO()
+                    self.assertFalse(whisper_assets.copy_hub_base(stage))
+                    self.assertEqual(stage.getvalue(), b"")
+            with patch.object(whisper_assets, "urlopen", return_value=BytesIO(self.model_data)):
+                self.hub.write_bytes(bytes(len(self.model_data)))
+                whisper_assets.install_base(lambda *_: None)
+                self.assertEqual(self.target.read_bytes(), self.model_data)
 
     def test_install_then_reuse_offline(self):
         """A verified download becomes observable once and is reused without HTTP."""

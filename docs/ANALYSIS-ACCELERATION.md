@@ -6,7 +6,7 @@ that service. Importing the package alone leaves the caller's environment alone.
 
 ## Adaptive analysis in 0.1.24
 
-Studio enables the open ag-container planner by default. In Settings → Mods and models,
+Studio enables ag-container by default. In Settings → Mods and models,
 clear **Use ag-container** to use local scheduling. The public packages work without
 Docker or the private worker SDK.
 
@@ -130,7 +130,7 @@ features, set `AG_MEDIA_SCENE_OVERLAP=0`, `AG_MEDIA_FRAME_SHARE=0`,
 Studio and the adaptive pilot use `AG_MEDIA_GRAPH_BACKEND=auto`. No engine
 probe, VM, image pull or Docker installation is part of automatic startup.
 A Studio user does not need an SDK checkout when the desktop package includes
-the private worker modules. Models, weights, FFmpeg and accelerator support
+the compiled worker modules. Models, weights, FFmpeg and accelerator support
 retain their own requirements.
 
 | Mode | What runs | Where it works |
@@ -437,3 +437,18 @@ at a writable local log. Inspect the `weight_plan` event before comparing WAV
 files using the same reference, text, quality, seed and model version.
 Run `python3 -m unittest discover -s tests -p test_weight_plan.py` to check
 budget boundaries and dispatch without downloading a model.
+
+## Building Studio with AG Container 0.3.1
+
+The official installers use the runtime digests in
+[container-runtime.json](../packaging/container-runtime.json). Only the build
+machine fetches this platform-specific archive. The installed planner can
+start offline. No standalone application, model download or additional
+Python installation is involved in this step.
+
+For a native build, set `AG_MEDIA_ENGINE=release` or use an absolute directory
+containing the matching archive. The packaging step checks the pinned digest
+and exact module names, then runs a real scheduling and model-selection
+probe without the builder's Python site packages. Omit the variable for
+a source-only build using the open planner. The source export excludes
+the binary runtime and the private SDK.

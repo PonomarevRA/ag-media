@@ -132,6 +132,24 @@ class OptionalSdkTests(unittest.TestCase):
             with self.assertRaises(ImportError):
                 container_sdk.component(container_sdk.sdk_root(), "launch")
 
+    def test_explicit_sdk_isolated_from_python_path(self):
+        """A configured SDK works in an isolated host without changing other imports."""
+        self.install(self.external, "__init__", "resident", "observed")
+        package = self.external / "ag_container"
+        (package / "__init__.py").write_text("raise AssertionError('full launcher loaded')")
+        (package / "observed.py").write_text("from .resident import MARK")
+        (package / "resident.py").write_text("MARK = 31")
+        search_path = sys.path.copy()
+        with patch.dict(sys.modules):
+            sys.modules.pop("ag_container.observed", None)
+            loaded = container_sdk.component(container_sdk.sdk_root(), "observed")
+            self.assertEqual(loaded.MARK, 31)
+            self.assertEqual(sys.path, search_path)
+            self.assertIs(loaded, container_sdk.component(self.external, "observed"))
+            with patch.dict(os.environ, AG_MEDIA_USE_CONTAINER="0"):
+                with self.assertRaises(ImportError):
+                    container_sdk.component(self.external, "observed")
+
     def test_preloaded_module_must_match_selected_root(self):
         """Reject modules already loaded from an unrelated location or lacking an origin."""
         self.install(self.external, "__init__", "resident", "observed")

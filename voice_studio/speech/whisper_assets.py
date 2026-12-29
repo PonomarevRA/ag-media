@@ -13,7 +13,8 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 from voice_paths import PROJECT_ROOT, dependency_path, model_path
-from voice_studio.provision.model_release import ModelRelease
+from voice_studio.core import container_sdk
+from voice_studio.provision.model_release import ModelRelease, copy_bounded
 
 
 BASE_NAME = "ggml-base.bin"
@@ -99,13 +100,35 @@ def fetch_base(stream, progress):
         return
 
 
+def copy_hub_base(staging):
+    """Reuse the pinned macOS catalog weight without modifying or linking the user's copy."""
+    if sys.platform != "darwin" or not container_sdk.allowed():
+        return False
+    try:
+        path = Path.home() / "Library/Application Support/AG Container/Hub/whisper-base" / BASE_NAME
+        if path.resolve() != path or not path.is_file() or path.stat().st_size != BASE_BYTES:
+            return False
+        with path.open("rb") as source:
+            identity = copy_bounded(source, staging, BASE_BYTES, lambda _: None)
+        if identity == (BASE_BYTES, BASE_SHA256):
+            return True
+    except (OSError, RuntimeError, ValueError):
+        # A removed, incomplete or inaccessible Hub file must not break ordinary setup.
+        pass
+    staging.seek(0)
+    staging.truncate()
+    return False
+
+
 def download_base(target, progress):
     """Publish only verified weights and leave the previous file intact."""
     staging = NamedTemporaryFile(dir=target.parent, prefix=".whisper-base-", delete=False)
     staged_path = Path(staging.name)
     try:
         with staging:
-            if not ModelRelease().copy(f"whisper/{BASE_NAME}", staging, BASE_BYTES, BASE_SHA256, progress):
+            if copy_hub_base(staging):
+                progress(BASE_BYTES, BASE_BYTES)
+            elif not ModelRelease().copy(f"whisper/{BASE_NAME}", staging, BASE_BYTES, BASE_SHA256, progress):
                 fetch_base(staging, progress)
         try:
             os.link(staged_path, target)

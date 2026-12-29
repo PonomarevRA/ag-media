@@ -83,13 +83,17 @@ a time range against the underlying frames before reporting a finding.
 
 ## AG Container for Studio
 
-**Settings → Mods and models → Use ag-container** is on by default. Studio
-starts the open [AG Container module](voice_studio/ag_container.py) on demand.
-It plans eligible parallel analysis stages against CPU, memory and GPU budgets.
-A persistent process receives only numeric dependencies, resource costs and
-time estimates. Studio verifies plans before executing its own model handlers.
-The module requires neither Docker nor a separate SDK. It does not sandbox
-untrusted code or run the models inside a Linux container.
+Studio 0.1.25 installers include the AG Container 0.3.1 workers.
+**Settings → Mods and models → Use ag-container** is on by default.
+You can run Studio without installing the standalone AG Container app,
+an SDK or Docker. Models still require their own weights.
+
+macOS and Linux use the resident planner. Windows uses the pipe-based
+planner. All three builds include memory-aware model launch selection for
+compatible models. The planner receives numeric costs, dependencies and
+time estimates. Studio verifies its schedule before executing the work.
+On macOS, Whisper Base setup can reuse a verified copy from the optional
+AG Container catalog. Studio checks both file size and SHA-256.
 
 Switch it off to close the planner and schedule locally. The choice is stored
 in the workspace and survives restart. An unavailable or busy worker falls
