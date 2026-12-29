@@ -123,13 +123,34 @@ class OpenContainerTests(unittest.TestCase):
         self.assertEqual(send(off), (200, {"enabled": False, "backend": "local"}))
 
     def test_public_package(self):
-        """Without a selected binary set, never include a private developer wheel."""
+        """Ship only the approved workers even on a builder with a private wheel."""
         spec = importlib.util.spec_from_file_location("build_native", ROOT / "packaging/build_native.py")
         build = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(build)
-        with patch.dict(os.environ, GITHUB_ACTIONS="true", AG_MEDIA_BUNDLE_SDK_WHEEL="/missing.whl", AG_MEDIA_ENGINE=""):
+        with patch.dict(os.environ, GITHUB_ACTIONS="true", AG_MEDIA_BUNDLE_SDK_WHEEL="/missing.whl"):
             folder = self.root / "package"
             build.copy_sources(ROOT, folder)
-        self.assertFalse((folder / "ag_container").exists())
+        package = folder / "ag_container"
+        names = {"adaptive", "adaptive_regions", "buffer_pool", "critical_path", "decoder_slots",
+                 "frame_pages", "launch", "overlap_budget", "stream_budget", "tensor_store"}
+        if os.name == "posix":
+            names.update({"resident", "resident_batch", "observed"})
+        expected = {name + ".py" for name in names} | {"__init__.py", "VERSION"}
+        self.assertEqual({path.name for path in package.iterdir()}, expected)
+        self.assertEqual((package / "VERSION").read_text().strip(), "0.3.1")
         self.assertTrue((folder / "voice_studio/ag_container.py").is_file())
         self.assertTrue((folder / "voice_studio/app/container_settings.py").is_file())
+
+    def test_modified_worker_rejected(self):
+        """Stop before executing the probe if one allowed source was replaced."""
+        spec = importlib.util.spec_from_file_location("build_native", ROOT / "packaging/build_native.py")
+        build = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(build)
+        source = self.root / "input"
+        (source / "packaging").mkdir(parents=True)
+        (source / "workers/ag_container").mkdir(parents=True)
+        manifest = {"version": "0.3.1", "sha256": {"launch": "0" * 64}}
+        (source / "packaging/container-runtime.json").write_text(json.dumps(manifest))
+        (source / "workers/ag_container/launch.py").write_text("raise AssertionError")
+        with self.assertRaisesRegex(ValueError, "Unexpected AG Container module launch"):
+            build.bundle_workers(source, self.root)

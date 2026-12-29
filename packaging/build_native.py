@@ -1,7 +1,7 @@
 """Build an independent macOS AppKit application with a real bundled Python interpreter."""
 
 import argparse
-from hashlib import file_digest
+from hashlib import file_digest, sha256
 import importlib.metadata
 import json
 import os
@@ -96,6 +96,31 @@ def bundle_container_sdk(destination, wheel):
                 (target / filename).write_bytes(archive.read("ag_container/" + filename))
 
 
+def bundle_workers(source, destination):
+    """Include the reviewed Studio modules only. Never copy an entire SDK checkout."""
+    manifest = json.loads((source / "packaging/container-runtime.json").read_text())
+    package = destination / "ag_container"
+    package.mkdir()
+    for name, digest in manifest["sha256"].items():
+        if not name.isidentifier():
+            raise ValueError("Invalid AG Container module name")
+        if os.name != "posix" and name in {"resident", "resident_batch", "observed"}:
+            continue
+        worker = source / "workers/ag_container" / (name + ".py")
+        if worker.is_symlink() or not worker.is_file():
+            raise ValueError(f"Missing AG Container module {name}")
+        data = worker.read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError(f"Unexpected AG Container module {name}")
+        (package / worker.name).write_bytes(data)
+    (package / "__init__.py").write_text('"""AG Container workers for Studio."""\n')
+    (package / "VERSION").write_text(manifest["version"] + "\n")
+    probe = source / "packaging/check_container_runtime.py"
+    with tempfile.TemporaryDirectory() as work:
+        subprocess.run([sys.executable, "-I", "-B", "-S", probe.resolve(), destination.resolve()],
+                       cwd=work, check=True, timeout=45)
+
+
 def copy_sources(source, destination, *, existing_sdk=None):
     """Copy the finite application source/assets, excluding every data, engine and model directory."""
     destination.mkdir(parents=True)
@@ -114,19 +139,15 @@ def copy_sources(source, destination, *, existing_sdk=None):
                 shutil.copy2(item, target)
     copy_agent_skills(source, destination)
     # Neither a developer wheel nor an existing installation can leak into a release.
-    runtime = os.getenv("AG_MEDIA_ENGINE")
-    if runtime or os.getenv("GITHUB_ACTIONS") == "true" or os.getenv("AG_MEDIA_PUBLIC_BUILD") == "1":
-        if existing_sdk is not None:
-            raise ValueError("Public packages cannot import a local SDK")
-        if not (destination / "voice_studio/ag_container.py").is_file():
-            raise ValueError("Missing AG Container for Studio")
-        if runtime:
-            from container_runtime import install
-            install(destination, runtime)
-    elif existing_sdk is None:
-        bundle_container_sdk(destination, sdk_wheel(source))
-    else:
+    public = os.getenv("GITHUB_ACTIONS") == "true" or os.getenv("AG_MEDIA_PUBLIC_BUILD") == "1"
+    if public and existing_sdk is not None:
+        raise ValueError("Public packages cannot import a local SDK")
+    if existing_sdk is not None:
         shutil.copytree(existing_sdk, destination / "ag_container", symlinks=True)
+    elif not public and (wheel := sdk_wheel(source)):
+        bundle_container_sdk(destination, wheel)
+    else:
+        bundle_workers(source, destination)
     # A local Studio refresh can preserve the provider library from its base.
     # Keep its shader even if the overlay copies only source assets.
     if sys.platform == "darwin" and (destination / "ag_container/resident.py").is_file():
@@ -241,7 +262,7 @@ def sign_bundle(bundle):
 
 
 def build_nano_metal(source, resources, work):
-    """Build the optional NanoDet provider beside its shader for private macOS packages."""
+    """Build the optional NanoDet provider beside its shader for macOS packages."""
     relative = Path("voice_studio/vision/metal_nano")
     provider = source / relative
     target = resources / "studio" / relative

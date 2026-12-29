@@ -10,12 +10,16 @@ def check(studio):
     for key in list(os.environ):
         if key.startswith(("AG_CONTAINER_", "AG_MEDIA_")):
             del os.environ[key]
-    os.environ.update(AG_MEDIA_USE_CONTAINER="1", AG_MEDIA_PILOT="1",
-                      AG_MEMORY_BUDGET_DIR=str(Path.cwd() / "budget"))
+    workspace = Path.cwd()
+    os.environ.update(AG_MEMORY_BUDGET_DIR=str(workspace / "budget"),
+                      VOICE_STUDIO_DATA=str(workspace / "data"))
     sys.path.insert(0, str(studio))
-    from voice_studio import graph_service
-    from voice_studio.core import container_sdk, synthesis_launch
+    from voice_studio import graph_service, inference_pilot
+    from voice_studio.app import container_settings
+    from voice_studio.core import synthesis_launch
 
+    container_settings.configure(workspace)
+    inference_pilot.configure_studio()
     sdk = synthesis_launch.planner()
     if not sdk or Path(sdk.__file__).parent != studio / "ag_container":
         raise RuntimeError("The staged launch planner was not selected")
@@ -30,8 +34,8 @@ def check(studio):
         starts, backend = planner.plan(graph)
         if starts != [0, 5] or backend != expected:
             raise RuntimeError(f"Planner activation failed: {backend}")
-        os.environ["AG_MEDIA_USE_CONTAINER"] = "0"
-        container_sdk.sdk_root.cache_clear()
+        container_settings.update(workspace, b'{"enabled":false}')
+        container_settings.configure(workspace)
         if synthesis_launch.planner() is not None or planner.plan(graph) != ([0, 5], "local"):
             raise RuntimeError("AG Container opt-out failed")
     print("AG Container", (studio / "ag_container/VERSION").read_text().strip(),

@@ -1,8 +1,18 @@
 {
   "version": "0.3.1",
   "sha256": {
-    "linux-amd64": "0302ca9268b8384eeb0c1beadcf3592320b74b926f327b4f16e73f043ab219be",
-    "macos-arm64": "662b59e29f13813abadcde840127e3005b618080c459d3a29c30cd1416bcd69f",
-    "windows-x86_64": "88c7cb556f0e6ae08b8304ef311f45ab5cc51b848cfb3b3edbe1f63a5b513b31"
+    "adaptive": "125cc8024ab8db7a806c2691f9ccb8800a8b8de2e6ea2412d54b6eaa61b8ef9b",
+    "adaptive_regions": "68bfc9c0592aaf6bf263ba6151ccbb0ed2e54e75642ec6d69d86e133ad1072ed",
+    "buffer_pool": "d46c826c2dc5847ed8e76fe5f1376342e3160a1bf7ef1152ea8ba3e9d6a17ca9",
+    "critical_path": "8d148541e934bf9281945676b1b359b29163ffe8b10f098ebeb0183623ffd5ba",
+    "decoder_slots": "5ed8415648fc3fbee11f80727c432b28f4fb6b736288788f8387be754152c2f6",
+    "frame_pages": "0b5cdf4a1661e42d3a9c80f946da46b16b0136254d97a0a32c977b6f4fd010d5",
+    "launch": "3189c725d12aba5dfa8c9a1dd967ffcdd578376b81b93328d2db591a1e2f8fd6",
+    "observed": "18d66f7741eff29c2afe60c546370061493687f98f924a22ff08d0450757de53",
+    "overlap_budget": "a4226879fa76bd52522edda3f7696757d763a09ae1dba2a102e01e6535f34b33",
+    "resident": "44c79525e7c61e9c37c938b696e52f402264e85d7bac9b334aea4bc9e72e5051",
+    "resident_batch": "5c6cfb489491c75deb295e48847ea603f3e9a3b4f96b5e74da76fe0157fe6b8e",
+    "stream_budget": "4115fd261305a55dbe8b5f909c7e2a734c7c9de118080286649eefc019aa14ac",
+    "tensor_store": "57ab97e0e0a2633e94fe2a837b68764736c80a67021540f4fe1544ef38891dff"
   }
 }

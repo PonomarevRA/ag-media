@@ -37,7 +37,7 @@ def sdk_root():
             continue
         if module_file(root, "resident").is_file():
             return root.resolve()
-        # Windows uses pipes for IPC and the same compiled launch planner for models.
+        # Windows uses pipes for IPC and the same launch planner for models.
         if root == STUDIO and (package / "VERSION").is_file() and module_file(root, "launch").is_file():
             return root.resolve()
     return None

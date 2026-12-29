@@ -130,7 +130,7 @@ features, set `AG_MEDIA_SCENE_OVERLAP=0`, `AG_MEDIA_FRAME_SHARE=0`,
 Studio and the adaptive pilot use `AG_MEDIA_GRAPH_BACKEND=auto`. No engine
 probe, VM, image pull or Docker installation is part of automatic startup.
 A Studio user does not need an SDK checkout when the desktop package includes
-the compiled worker modules. Models, weights, FFmpeg and accelerator support
+the Studio worker modules. Models, weights, FFmpeg and accelerator support
 retain their own requirements.
 
 | Mode | What runs | Where it works |
@@ -354,7 +354,7 @@ an operating-system RSS limit.
 
 ## Observed resident services
 
-With the private 0.2.0a7 SDK on POSIX, set `AG_MEDIA_OBSERVED_QUEUE=1`
+With the bundled workers on POSIX, set `AG_MEDIA_OBSERVED_QUEUE=1`
 before starting Studio. This enables the eligible Whisper Base, OCR and
 synthesis workers. An explicit zero for `AG_MEDIA_WHISPER_BATCH`,
 `AG_MEDIA_OCR_BATCH` or `AG_MEDIA_RESIDENT_TTS` still disables that lane.
@@ -440,15 +440,16 @@ budget boundaries and dispatch without downloading a model.
 
 ## Building Studio with AG Container 0.3.1
 
-The official installers use the runtime digests in
-[container-runtime.json](../packaging/container-runtime.json). Only the build
-machine fetches this platform-specific archive. The installed planner can
-start offline. No standalone application, model download or additional
-Python installation is involved in this step.
+The native builders package [the Studio subset](../workers/ag_container/)
+from this repository. Each module is checked against
+[the pinned hashes](../packaging/container-runtime.json). The shared memory
+admission code already lives in [Studio](../voice_studio/core/memory_budget.py).
+POSIX builds also include the resident server, batching and queue metrics.
+Windows uses the pipe planner and the same memory-aware launch policy.
 
-For a native build, set `AG_MEDIA_ENGINE=release` or use an absolute directory
-containing the matching archive. The packaging step checks the pinned digest
-and exact module names, then runs a real scheduling and model-selection
-probe without the builder's Python site packages. Omit the variable for
-a source-only build using the open planner. The source export excludes
-the binary runtime and the private SDK.
+A clean build needs no SDK wheel, engine archive, token or standalone app.
+Set `AG_MEDIA_PUBLIC_BUILD=1` to ignore local development wheels explicitly.
+Packaging runs [an isolated probe](../packaging/check_container_runtime.py)
+that starts Studio with fresh preferences, checks model selection under a
+memory limit, schedules a graph and tests the saved opt-out. No weights or
+user media are involved.

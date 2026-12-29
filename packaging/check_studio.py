@@ -24,6 +24,16 @@ def sdk_version(studio, local):
     package = studio / "ag_container"
     if not package.exists() and not local.get("sdk"):
         return None
+    if (package / "VERSION").is_file() and not local.get("sdk"):
+        manifest = json.loads(Path(__file__).with_name("container-runtime.json").read_text())
+        if (package / "VERSION").read_text().strip() != manifest["version"]:
+            raise ValueError("Studio worker version mismatch")
+        if not (package / "__init__.py").is_file():
+            raise ValueError("Missing Studio worker package")
+        for name, expected in manifest["sha256"].items():
+            if not name.isidentifier() or digest(package / (name + ".py")) != expected:
+                raise ValueError(f"Invalid Studio worker {name}")
+        return manifest["version"]
     marker = (package / "__init__.py").read_text()
     match = re.search(r"AG Media private worker SDK ([\w.]+)\.", marker)
     if not match or not (package / "resident.py").is_file():
