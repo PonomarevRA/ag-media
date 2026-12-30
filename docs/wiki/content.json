@@ -2011,6 +2011,42 @@
     "web-mcp.js": {
       "ru": "Регистрация браузерных MCP-инструментов для текущей страницы и UI управления подключением.",
       "en": "Browser MCP tool registration for the current page and connection-status UI."
+    },
+    "editor-observations.js": {
+      "ru": "Группирует наблюдения по дорожкам и разделяет разрывы.",
+      "en": "Groups observations into tracks and separates gaps."
+    },
+    "editor-marks.js": {
+      "ru": "Управляет отметками на шкале времени.",
+      "en": "Manages timeline markers."
+    },
+    "editor-range.js": {
+      "ru": "Определяет границы фрагмента и повторы.",
+      "en": "Manages the review range and loop playback."
+    },
+    "editor-review.js": {
+      "ru": "Связывает просмотр, поиск и заметки редактора.",
+      "en": "Coordinates playback, search and review notes."
+    },
+    "editor-snapshot.js": {
+      "ru": "Сохраняет кадр из монитора редактора.",
+      "en": "Captures a snapshot of the editor monitor."
+    },
+    "editor-playback-controls.js": {
+      "ru": "Синхронизирует кнопки плеера и позицию воспроизведения.",
+      "en": "Synchronizes media controls with the playback position."
+    },
+    "editor-track-media.js": {
+      "ru": "Показывает превью на дорожках редактора.",
+      "en": "Renders timeline track previews."
+    },
+    "transcript-search.js": {
+      "ru": "Ищет реплики и открывает их на шкале времени.",
+      "en": "Finds cues and navigates to their timeline positions."
+    },
+    "video-frame-difference.js": {
+      "ru": "Подсвечивает отличия между двумя кадрами.",
+      "en": "Highlights differences between two frames."
     }
   }
 }

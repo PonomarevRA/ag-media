@@ -4,12 +4,14 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from itertools import count
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from threading import Timer
 from time import perf_counter
 
+from voice_studio.vision import track_ocr
 from voice_studio.vision.frame_change_events import EVENT_SAMPLING, REFERENCE_SAMPLING
 
 
@@ -51,6 +53,10 @@ def run_scan(inputs, folder, clock_filter, settings):
                "adaptiveThreshold": settings.get("adaptiveThreshold", False),
                "compensateCamera": settings.get("compensateCamera", False),
                "sampling": settings.get("sampling", "baseline")}
+    if os.environ.get("AC20_FLASH") == "1" or ("AC20_FLASH" not in os.environ and track_ocr.enabled()):
+        options["shortPulses"] = True
+        if track_ocr.enabled():
+            options["shortTransitions"] = True
     request.write_text(json.dumps(options), encoding="utf-8")
     result = run_worker("voice_studio.vision.frame_changes", [request], [VISION], timeout=TIMEOUT + 15)
     if not isinstance(result, dict) or result.get("status") != "ok":
@@ -187,7 +193,7 @@ def _rgb_frames(stream):
 
 
 def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, event_sampling=False,
-                reference=None, adjacent_samples=None, color_samples=None):
+                reference=None, adjacent_samples=None, color_samples=None, pulses=None):
     """Compare consecutive frames and retain a small, time-distributed set per source second.
 
     Read FFmpeg's clock in a separate pass after decoding. Full frames stay
@@ -207,6 +213,8 @@ def scan_pixels(process, threshold, graphics, *, adaptive=False, camera=None, ev
     scratch = FrameChangeScratch()
     for current in _rgb_frames(process.stdout):
         graphics.observe(current, frame_count)
+        if pulses is not None:
+            pulses.observe(current, frame_count)
         if previous is not None:
             regions, is_supplemental = compare_frames(
                 previous, current, threshold, adaptive=adaptive, camera=camera, scratch=scratch,
@@ -419,6 +427,10 @@ def measure(request):
     sampling = options.get("sampling", "baseline")
     event_sampling = sampling in EVENT_SAMPLING
     wants_objects = options["mode"] in ("objects", "assist")
+    pulses = None
+    if wants_objects and options.get("shortPulses"):
+        from voice_studio.vision.frame_change_pulses import PulseScan
+        pulses = PulseScan(MAX_SUPPLEMENTAL_FRAMES, transitions=options.get("shortTransitions", False))
     color_samples = [] if wants_objects and color_grid_enabled() else None
     reference = None
     adjacent_samples = None
@@ -434,7 +446,7 @@ def measure(request):
             samples, supplemental, wide, count, dropped = scan_pixels(
                 process, options["threshold"], graphics, adaptive=adaptive, camera=camera,
                 event_sampling=event_sampling, reference=reference, adjacent_samples=adjacent_samples,
-                color_samples=color_samples,
+                color_samples=color_samples, pulses=pulses,
             )
             if process.wait() != 0:
                 raise ValueError("FFmpeg frame change decode failed")
@@ -471,6 +483,12 @@ def measure(request):
         extra, extra_omitted = bound_samples(supplemental, frames, cuts)
         rows, full_slots = fill_supplemental_rows(rows, extra)
         omitted += extra_omitted + full_slots
+    if pulses is not None:
+        event_fields["pulseRows"] = list(pulses.rows(frames, cuts))
+        event_fields["droppedPulseRegions"] = pulses.dropped
+        if pulses.transitions is not None:
+            event_fields["transitionRows"] = list(pulses.transition_rows(frames, cuts))
+            event_fields["droppedTransitionRegions"] = pulses.dropped_transitions
     if color_samples:
         event_fields["colorObjectRows"] = list(clock_rows(color_samples, frames, cuts))
         event_fields["colorObjectCandidates"] = len(color_samples)
@@ -550,6 +568,9 @@ def augment_plan(plan, frames, cuts, report):
             for ordinal, stamp in clocks:
                 sample = sample_for({"sourceFrame": ordinal, "startMs": stamp})
                 sample.setdefault("transientObjectChecks", []).append(region)
+    if "pulseRows" in report:
+        from voice_studio.vision.frame_change_pulses import prioritize_pulses
+        prioritize_pulses(report, frame_indices, cuts, MAX_FRAMES_PER_SECOND, MAX_REGIONS)
     for row, index, witness in crop_witnesses(report.get("rows", ()), event_sampling=event_sampling):
         existing = row["sourceFrame"] in by_frame
         if sample := sample_for(row):
@@ -571,8 +592,27 @@ def crop_witnesses(rows, *, event_sampling):
     from voice_studio.vision.frame_change_events import direct_crop_witnesses
     from voice_studio.vision.scene_sampling import evenly_spaced
 
-    direct = direct_crop_witnesses(rows, SIDE) if event_sampling else []
-    direct = evenly_spaced(direct, MAX_RECOGNITION_REGIONS)
+    # These crops run the object detector and OCR together on the actual onset,
+    # including small flashes below the usual area and persistence thresholds.
+    from voice_studio.vision.frame_change_pulses import MAX_PRIORITY_REGIONS, priority_score
+    unified = track_ocr.enabled()
+    pulses = []
+    for row in rows:
+        for index, region in enumerate(row["regions"]):
+            if "pulseScore" in region or (unified and "changeScore" in region):
+                key = "pulseScore" if "pulseScore" in region else "changeScore"
+                witness = {"role": "onset", "transient": True, key: region[key]}
+                if "changeFrames" in region:
+                    witness["changeFrames"] = region["changeFrames"]
+                pulses.append((row, index, witness))
+    pulses.sort(key=lambda item: priority_score(item[2]), reverse=True)
+    direct = pulses[:MAX_PRIORITY_REGIONS if unified else MAX_RECOGNITION_REGIONS]
+    if len(direct) == MAX_RECOGNITION_REGIONS:
+        return direct
+    if event_sampling:
+        occupied = {row["startMs"] // 1000 for row, _, _ in direct}
+        eligible = [row for row in rows if row["startMs"] // 1000 not in occupied]
+        direct.extend(evenly_spaced(direct_crop_witnesses(eligible, SIDE), MAX_RECOGNITION_REGIONS - len(direct)))
     if not direct:
         return [(row, index, None) for row, index in recognition_witnesses(rows)]
     used_seconds = {row["startMs"] // 1000 for row, _, _ in direct}

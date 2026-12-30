@@ -33,16 +33,17 @@ export function buildSearchIndex(report) {
   return index.sort((a, b) => a.timeMs - b.timeMs);
 }
 
-/** Find a query's terms in every evidence class, yielding the earliest matches with a bounded page size. */
-export function searchAnalysis(index, query) {
+/** Count the requested evidence class before paging, retaining source time order. */
+export function searchAnalysis(index, query, {kind = "", offset = 0} = {}) {
   const words = searchable(query).trim().split(/\s+/u).filter(Boolean);
   if (!words.length) return {items: [], total: 0};
   const items = [];
   let total = 0;
   for (const row of index) {
+    if (kind && row.kind !== kind) continue;
     if (!words.every(word => row.normalized.includes(word))) continue;
     total++;
-    if (items.length < SEARCH_LIMIT) {
+    if (total > offset && items.length < SEARCH_LIMIT) {
       const {normalized, ...item} = row;
       items.push(item);
     }

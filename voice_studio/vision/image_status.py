@@ -1,15 +1,25 @@
 """Reduce screenshot OCR coverage without hiding failed crops behind successful control-label reads."""
 
 
+REPAIR_KEYS = ("pp-ocrv5", "tesseract", "ocr-fallback")
+
+
+def ocr_status(statuses, prefix="", default="ok"):
+    """Report a failed repair even if a different repair in the same group succeeded."""
+    repairs = [statuses[prefix + key] for key in REPAIR_KEYS if prefix + key in statuses]
+    if not repairs:
+        return statuses.get(prefix + "apple-vision", default)
+    return repairs[0] if len(set(repairs)) == 1 else "partial"
+
+
 def ocr_coverage(statuses, *, has_lines=False):
     """Prefer each group's final fallback, then preserve incomplete but useful observations as partial."""
     groups = []
     for prefix in ("", "controls-", "tiles-"):
         apple = statuses.get(prefix + "apple-vision")
-        fallback = statuses.get(prefix + "tesseract")
-        if prefix and apple is None and fallback is None:
+        final = ocr_status(statuses, prefix, default=None)
+        if prefix and final is None:
             continue  # This optional group did not submit any OCR crops.
-        final = fallback if fallback is not None else apple
         if final == "ok":
             groups.append("ok")
         elif final == "partial" or apple == "partial":

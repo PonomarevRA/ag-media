@@ -83,7 +83,7 @@ a time range against the underlying frames before reporting a finding.
 
 ## AG Container for Studio
 
-Studio 0.1.25 installers include the AG Container 0.3.1 workers.
+Studio 0.1.26 installers include the AG Container 0.3.1 workers.
 **Settings → Mods and models → Use ag-container** is on by default.
 You can run Studio without installing the standalone AG Container app,
 an SDK or Docker. Models still require their own weights.
@@ -94,6 +94,12 @@ compatible models. The planner receives numeric costs, dependencies and
 time estimates. Studio verifies its schedule before executing the work.
 On macOS, Whisper Base setup can reuse a verified copy from the optional
 AG Container catalog. Studio checks both file size and SHA-256.
+
+The [worker source](workers/ag_container) and [module checksums](packaging/container-runtime.json)
+ship with Studio. New worker versions arrive through Studio updates. The full
+developer SDK and standalone generation tools are separate products.
+For optional [Track-OCR](docs/FRAME-CHANGES.md), Studio can reuse the detector
+output on identical inputs and limit the size of text recognition batches.
 
 Switch it off to close the planner and schedule locally. The choice is stored
 in the workspace and survives restart. An unavailable or busy worker falls

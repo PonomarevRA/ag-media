@@ -563,7 +563,9 @@ def add_dialogue_pauses(graph, report, track):
 
 def scene_observations(graph, report, *, keep_display_aliases=False):
     """Record timed objects, OCR and any visual screen structure."""
-    frames = (report.get("sceneEvidence") or {}).get("frames") or []
+    scene = report.get("sceneEvidence") or {}
+    detector = "picodet" if "picodet" in (scene.get("stages") or {}) else "nanodet"
+    frames = scene.get("frames") or []
     panels = VerifiedPanels(graph, frames, box_coordinates)
     display_aliases, verified = [], {}
     for row in frames:
@@ -574,7 +576,7 @@ def scene_observations(graph, report, *, keep_display_aliases=False):
             frame_id = graph.frame(stamp, "interface-layout")
             graph.nodes[frame_id]["data"]["panelChecked"] = True
         panel_sample = None
-        for kind, source, inputs, field in (("object", "nanodet", row.get("objects"), "label"),
+        for kind, source, inputs, field in (("object", detector, row.get("objects"), "label"),
                                               ("screen_text", "ocr", row.get("text"), "text")):
             for index, item in enumerate(inputs or []):
                 label = str(item.get(field) or "").strip()[:512]
@@ -612,13 +614,13 @@ def scene_observations(graph, report, *, keep_display_aliases=False):
         owner = verified.get((layout_stamp, tuple(panel)))
         if owner:
             alias_id = f"object_alias:{stamp}:{index}:{source_key(label)}"
-            info = {"box": box, "source": "nanodet", "sourceIndex": index,
+            info = {"box": box, "source": detector, "sourceIndex": index,
                     **compact_source_data(item, ("score", "basis", "detailBasis", "changeTrigger"))}
             if matches := object_foreground_matches(item, stamp):
                 info["objectForegroundMatches"] = matches
             graph.node(alias_id, "object_alias", label, (stamp, stamp + 1), info)
             graph.connect(alias_id, "alias_of", owner)
-            graph.connect(alias_id, "at_frame", graph.frame(stamp, "nanodet"))
+            graph.connect(alias_id, "at_frame", graph.frame(stamp, detector))
 
 
 def object_matches(item, stamp):
@@ -686,8 +688,11 @@ def add_scene_observation(graph, stamp, kind, source, index, label, box, item, *
     node_kind = "object_observation" if kind == "object" else "text_observation"
     observation = f"{node_kind}:{stamp}:{index}:{source_key(label)}"
     data = {"box": box, "source": source, **compact_source_data(item, ("score", "basis", "detailBasis", "changeTrigger"))}
+    if kind == "object" and source == "nanodet" and item.get("verifiedBy") == "picodet":
+        data["source"] = "picodet"
+        data.update(compact_source_data(item, ("primaryLabel", "primaryScore")))
     if kind == "object":
-        if source == "nanodet":
+        if source in {"nanodet", "picodet"}:
             data["rawLabel"] = label
             data["sourceIndex"] = index
         if witness := tracking_witness(item, stamp):
@@ -709,7 +714,7 @@ def add_scene_observation(graph, stamp, kind, source, index, label, box, item, *
         if body_color := validated_body_color(item.get("vehicleBodyColor")):
             data["vehicleBodyColor"] = body_color
     graph.node(observation, node_kind, label, (stamp, stamp + 1), data)
-    graph.connect(observation, "at_frame", graph.frame(stamp, source))
+    graph.connect(observation, "at_frame", graph.frame(stamp, data["source"]))
     graph.connect(observation, "instance_of", entity)
     for shot in graph.intersecting_shots(stamp, stamp + 1):
         graph.shot_facts[shot]["object" if kind == "object" else "text"][label] += 1
@@ -723,6 +728,7 @@ def add_person_counts(graph, report):
     samples = pilot.get("samples") if isinstance(pilot, dict) else None
     if not isinstance(samples, list):
         return
+    detector = "picodet" if pilot.get("detector") == "PicoDet-M 416" else "nanodet"
     for row in samples:
         if not isinstance(row, dict):
             continue
@@ -736,8 +742,8 @@ def add_person_counts(graph, report):
                 figures.append({"box": box, **compact_source_data(item, ("score",))})
         key = f"person_count:{stamp}"
         graph.node(key, "person_count", "People estimate", (stamp, stamp + 1),
-                   {"count": count, "source": "nanodet", "people": figures})
-        graph.connect(key, "at_frame", graph.frame(stamp, "nanodet"))
+                   {"count": count, "source": detector, "people": figures})
+        graph.connect(key, "at_frame", graph.frame(stamp, detector))
         graph.link_shots(key, stamp, stamp + 1)
 
 

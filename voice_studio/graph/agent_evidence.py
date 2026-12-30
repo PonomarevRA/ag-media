@@ -120,7 +120,7 @@ def _interface_status(rows, start, end):
         engines = {}
         for field in ('statuses', 'interfaceOcrStatuses'):
             for name, status in (row.get(field) or {}).items():
-                if name.removeprefix('controls-') in ('apple-vision', 'tesseract', 'ocr'):
+                if name.removeprefix('controls-') in ('apple-vision', 'tesseract', 'pp-ocrv5', 'ocr-fallback', 'ocr'):
                     engines[f'{field}/{name}'] = status
         result.append(dict(spanMs=[row['startMs'], row['endMs']],
                            interfaceStatus=row.get('interfaceStatus', 'unreported'),

@@ -2,6 +2,8 @@ import {uiText} from "./i18n.js";
 import {bindResizablePanel} from "./editor-panel-resizer.js";
 import {performVideoAction, videoActionEnabled, videoFrameStepMs} from "./video-shortcuts.js";
 import {mountMonitorActions} from "./editor-monitor-actions.js";
+import {mountPlaybackControls} from "./editor-playback-controls.js";
+import {mountReviewRange} from "./editor-range.js";
 import {mountMonitorFullscreen} from "./editor-monitor-fullscreen.js";
 import {attachStudioHint} from "./studio-icons.js";
 
@@ -34,7 +36,7 @@ function storedDimension(storage, key, fallback) {
   return fallback;
 }
 
-/** Add analysis-grid transport beside the native player, preserving all native controls. */
+/** Keep playback controls below the video so the entire image remains available for inspection. */
 function mountTransport(document, preview, video) {
   const root = document.createElement("div");
   root.id = "editor-transport";
@@ -74,13 +76,19 @@ function mountTransport(document, preview, video) {
     controls.append(button);
     buttons.push(button);
   }
-  const clock = document.createElement("output");
-  clock.className = "editor-transport-clock";
-  clock.setAttribute("aria-label", uiText("Позиция видео"));
-  clock.dataset.agWidth = "content";
-  clock.dataset.agWidthMinEm = "4";
-  root.append(clock);
+  const playback = mountPlaybackControls(root, controls, video);
+  const clock = document.getElementById("media-editor-clock");
+  const heading = clock.parentElement;
   preview.querySelector(".media-monitor")?.after(root);
+  const range = mountReviewRange(video, clock, root.querySelector(".editor-seek"));
+
+  /** Keep the same range button accessible when the monitor hides the timeline. */
+  function placeClock(inMonitor) {
+    const parent = inMonitor ? root : heading;
+    if (clock.parentElement === parent) return;
+    clock.classList.toggle("editor-transport-clock", inMonitor);
+    parent.append(clock);
+  }
 
   /** Update transport state from the native media clock without rendering timeline rows. */
   function update() {
@@ -96,15 +104,26 @@ function mountTransport(document, preview, video) {
     play.title = label;
     play.querySelector("path").setAttribute("d", video.paused ? commands[2][2] : "M8 5v14m8-14v14");
     for (const button of buttons) button.dataset.hint = button.title;
-    const seconds = Math.max(0, Number(video.currentTime) || 0);
-    const minutes = Math.floor(seconds / 60);
-    const fraction = String(Math.floor(seconds % 60)).padStart(2, "0");
-    clock.value = `${String(minutes).padStart(2, "0")}:${fraction}.${String(Math.floor(seconds % 1 * 100)).padStart(2, "0")}`;
+    // Quantize once so a seek to 3.8 does not display 3.79 in the transport.
+    const ms = Math.round(Math.max(0, Number(video.currentTime) || 0) * 1000);
+    const minutes = Math.floor(ms / 60000);
+    const seconds = String(Math.floor(ms / 1000) % 60).padStart(2, "0");
+    const fraction = String(Math.floor(ms / 10) % 100).padStart(2, "0");
+    const stamp = `${String(minutes).padStart(2, "0")}:${seconds}.${fraction}`;
+    // WebKit suspends the timeline's animation frames while the window is covered.
+    if ((clock.parentElement === root || document.hidden) && clock.textContent !== stamp) {
+      clock.textContent = stamp;
+      clock.setAttribute("aria-label", stamp + " · " + clock.title);
+    }
+    playback.update(stamp);
   }
-  const events = ["loadedmetadata", "emptied", "play", "pause", "timeupdate", "ended", "error"];
+  const events = ["loadedmetadata", "loadeddata", "durationchange", "emptied", "play", "pause", "seeked", "timeupdate", "ended", "error"];
   for (const event of events) video.addEventListener(event, update);
   update();
-  return {update, dispose() {
+  return {update, placeClock, dispose() {
+    placeClock(false);
+    range.dispose();
+    playback.dispose();
     for (const event of events) video.removeEventListener(event, update);
     root.remove();
   }};
@@ -288,14 +307,13 @@ export function mountEditorWorkspace(document) {
       return;
     }
     const viewport = view.visualViewport?.height || view.innerHeight;
-    const top = workbench.getBoundingClientRect().top;
     const topbar = document.querySelector(".studio-topbar");
     const sidebar = document.querySelector(".studio-sidebar");
     const topInset = Math.max(0, topbar?.getBoundingClientRect().bottom || 0);
     const sideInset = sidebar && view.getComputedStyle(sidebar).display !== "none" ? sidebar.getBoundingClientRect().right : 0;
     workbench.style.setProperty("--editor-focus-top", `${topInset}px`);
     workbench.style.setProperty("--editor-focus-left", `${sideInset}px`);
-    const available = focused ? viewport - topInset - 16 : viewport - (top > 0 && top < viewport - 400 ? top : 96) - 16;
+    // Scrolling, expanding a tool or closing fullscreen must not change the monitor budget.
     const budget = Math.max(0, viewport - topInset - 16);
     const active = !video.hidden && Boolean(video.videoWidth);
     const desktop = view.matchMedia("(min-width: 65rem)").matches;
@@ -308,10 +326,10 @@ export function mountEditorWorkspace(document) {
     for (const node of preview.children) {
       if (!node.hidden && !node.classList.contains("media-monitor")) previewChrome += node.getBoundingClientRect().height;
     }
-    const previewMinimum = Math.max(180, previewChrome + 120);
+    const previewMinimum = previewChrome + Math.min(240, Math.round(viewport * .3));
     const required = minimum + previewMinimum + 6;
     const enoughSpace = !desktop || timeline.hidden || required <= budget;
-    const workspaceHeight = Math.min(960, budget, Math.max(available, required));
+    const workspaceHeight = Math.min(960, budget);
     workbench.style.setProperty("--editor-workspace-height", `${Math.max(400, workspaceHeight)}px`);
     timelineLimits = {minimum: Math.max(140, minimum), maximum: Math.max(minimum, workspaceHeight - previewMinimum - 6)};
     focusButton.disabled = !active;
@@ -334,20 +352,39 @@ export function mountEditorWorkspace(document) {
   }
   let scheduled = 0;
   const schedule = () => {
+    // An occluded WKWebView may suspend animation frames until the window is raised.
+    if (document.hidden) {
+      if (scheduled) view.cancelAnimationFrame(scheduled);
+      scheduled = 0;
+      layout();
+      return;
+    }
     if (!scheduled) scheduled = view.requestAnimationFrame(() => { scheduled = 0; layout(); });
   };
-  const observer = new view.ResizeObserver(schedule);
+  const observer = new view.ResizeObserver(() => {
+    // Hidden metadata/visibility changes already trigger layout. Never resize inside a resize delivery.
+    if (!document.hidden) schedule();
+  });
   observer.observe(workbench);
   for (const node of [...timeline.children, ...preview.children]) {
     if (!node.classList.contains("editor-scroll") && !node.classList.contains("media-monitor")) observer.observe(node);
   }
-  const changes = new view.MutationObserver(schedule);
-  for (const node of [video, inspector, timeline, workbench.closest("main")].filter(Boolean)) {
-    changes.observe(node, {attributes: true, attributeFilter: ["hidden", "data-collapsed"]});
+  /** Fullscreen may hide the timeline before the next layout frame runs. */
+  function syncClock() {
+    transport.placeClock(timeline.hidden || Boolean(monitorFullscreen?.active));
+  }
+  syncClock();
+  const changes = new view.MutationObserver(() => {
+    syncClock();
+    schedule();
+  });
+  for (const node of [video, inspector, timeline, workbench.closest("main"), preview.closest("#media-panel")].filter(Boolean)) {
+    changes.observe(node, {attributes: true, attributeFilter: ["hidden", "data-collapsed", "data-fullscreen"]});
   }
   changes.observe(document.documentElement, {attributes: true, attributeFilter: ["data-sidebar-collapsed"]});
   view.addEventListener("resize", schedule);
   document.addEventListener("studio-design-change", schedule);
+  document.addEventListener("visibilitychange", schedule);
   video.addEventListener("loadedmetadata", schedule);
   video.addEventListener("emptied", schedule);
   workbench.addEventListener("editor-inspector-change", schedule);
@@ -358,6 +395,7 @@ export function mountEditorWorkspace(document) {
     view.cancelAnimationFrame(scheduled);
     view.removeEventListener("resize", schedule);
     document.removeEventListener("studio-design-change", schedule);
+    document.removeEventListener("visibilitychange", schedule);
     video.removeEventListener("loadedmetadata", schedule);
     video.removeEventListener("emptied", schedule);
     workbench.removeEventListener("editor-inspector-change", schedule);

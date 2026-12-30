@@ -52,6 +52,66 @@ class MediaModIntegrationTests(TestCase):
         self.registry.enable(identifier, row['fingerprint'])
         return folder
 
+    def test_custom_ocr_fallback_distinguishes_crops_with_the_same_timestamp(self):
+        """A real mod sees indexed local jobs and cannot replace native status fields."""
+        from voice_studio.vision.scene_ocr import recognize
+
+        cap = "vision.ocr-fallback"
+        self.package("fixture.repair", cap, """
+assert [job[0] for job in payload["jobs"]] == [0, 1]
+return [{"1": [{"box": [.2, .2, .4, .4], "text": "Текст"}]}, {"apple-vision": "partial"}]
+""")
+        self.registry.select(cap, "fixture.repair")
+        jobs = [(7, self.root / "crop.jpg", (left, 0, .5, 1), 100, 100) for left in (0, .5)]
+        with patch("voice_studio.vision.scene_ocr.native_readings", return_value=None):
+            rows, statuses = recognize(jobs)
+        self.assertEqual(rows, {7: [{"box": [.6, .2, .2, .4], "text": "Текст"}]})
+        self.assertEqual(statuses, {"ocr-fallback": "partial"})
+
+    def test_picodet_is_opt_in_and_has_separate_worker_and_cache_identity(self):
+        """Selecting the optional detector must not silently run a NanoDet kernel."""
+        from voice_studio.provision.assets import PICODET
+        from voice_studio.mods import ModError
+
+        baseline = self.registry.snapshot()
+        cap = "vision.objects"
+        self.assertEqual(baseline.selected(cap), "builtin.nanodet")
+        with runtime.execution_scope(baseline):
+            key = runtime.layer_fingerprint("scene")
+            self.assertFalse(runtime.is_replacement(cap, "builtin.nanodet"))
+        self.registry.select(cap, "builtin.picodet")
+        worker = self.registry.snapshot_from_wire(self.registry.snapshot().to_wire())
+        with runtime.execution_scope(worker):
+            self.assertTrue(runtime.is_replacement(cap, "builtin.nanodet"))
+            self.assertNotEqual(key, runtime.layer_fingerprint("scene"))
+            with patch.object(type(PICODET[0]), "present", return_value=True):
+                self.assertEqual(runtime.model_resource(cap, "builtin.nanodet", self.root / "nano"), PICODET[0].path)
+            with patch.object(type(PICODET[0]), "present", return_value=False), self.assertRaises(ModError):
+                runtime.model_resource(cap, "builtin.nanodet", self.root / "nano")
+        self.assertEqual(baseline.selected(cap), "builtin.nanodet")
+
+    def test_failed_detector_load_keeps_selected_stage_name(self):
+        """Both built-ins must report their own name when OpenCV cannot read the graph."""
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Requires the Studio vision runtime")
+        from voice_studio.provision.assets import PICODET
+        from voice_studio.vision.video_scene import measure_scene_frames
+
+        weights = self.root / "nanodet.onnx"
+        weights.touch()
+        request = {"samples": [], "sampling": "test", "objectSampling": "default"}
+        for name in ("nanodet", "picodet"):
+            self.registry.select("vision.objects", "builtin." + name)
+            with self.subTest(name=name), runtime.execution_scope(self.registry.snapshot()), \
+                    patch("voice_studio.vision.video_scene.model_path", return_value=weights), \
+                    patch.object(type(PICODET[0]), "present", return_value=True), \
+                    patch.object(cv2.dnn, "readNet", side_effect=cv2.error("cannot load")) as read:
+                result = measure_scene_frames(self.root, request, cv2)
+                read.assert_called_once()
+                self.assertEqual(result["stages"], {name: "unavailable"})
+
     def test_all_builtin_capabilities_have_callbacks_and_resource_dispatch(self):
         for row in self.registry.catalog()['mods']:
             for capability in row['manifest']['capabilities']:

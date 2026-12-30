@@ -4,6 +4,7 @@ import {workspaceDimensions, minimumTimelineHeight} from "../web/editor-workspac
 import {fitTimelineScale} from "../web/video-timeline.js";
 import {performVideoAction, videoActionEnabled, videoFrameStepMs, lastVideoFrameTime, mountVideoShortcuts} from "../web/video-shortcuts.js";
 import {mountTranscriptPanel} from "../web/transcript-inspector.js";
+import {watchPausedSeeks} from "../web/editor-playback-controls.js";
 
 /** Native-clock fixture records observable transport effects without downloading or decoding media. */
 function sourceVideo(overrides = {}) {
@@ -12,6 +13,108 @@ function sourceVideo(overrides = {}) {
     pause() { this.paused = true; this.pauseCalls++; },
     play() { this.paused = false; this.playCalls++; return Promise.resolve(); }, ...overrides};
 }
+
+/** Step the delay and watchdog independently of the native player's play promise. */
+function seekFixture() {
+  const video = Object.assign(new EventTarget(), sourceVideo({
+    currentSrc: "blob:original", seeking: true, readyState: 4, playbackRate: 1.5, muted: false,
+  }));
+  let next;
+  const dispose = watchPausedSeeks(video, {
+    setTimeout(callback) { next = callback; },
+    clearTimeout() { next = undefined; },
+  });
+  return {video, dispose, seek: () => video.dispatchEvent(new Event("seeking")), advance: () => next?.()};
+}
+
+test("a stalled paused seek wakes one frame silently and restores the playback preferences", async () => {
+  const {video, seek, advance, dispose} = seekFixture();
+  seek();
+  advance();
+  assert.equal(video.playCalls, 1);
+  assert.equal(video.muted, true);
+  assert.ok(video.playbackRate > 0 && video.playbackRate < .1);
+  await Promise.resolve();
+  assert.equal(video.currentTime, 4.123);
+  assert.equal(video.paused, true);
+  assert.equal(video.muted, false);
+  assert.equal(video.playbackRate, 1.5);
+  dispose();
+});
+
+test("settled, superseded, remote and playing seeks never start recovery", () => {
+  for (const changed of [{seeking: false}, {currentTime: 5}, {paused: false}, {currentSrc: "blob:other"}, {readyState: 1}]) {
+    const {video, seek, advance, dispose} = seekFixture();
+    seek();
+    Object.assign(video, changed);
+    advance();
+    video.currentSrc = "https://example.test/remote";
+    video.paused = true;
+    seek();
+    advance();
+    assert.equal(video.playCalls, 0);
+    dispose();
+  }
+});
+
+test("WebKit can finish seeking before it presents the requested frame", () => {
+  for (const stale of [true, false]) {
+    const {video, seek, advance, dispose} = seekFixture();
+    let present;
+    video.webkitPresentationMode = "inline";
+    video.requestVideoFrameCallback = callback => { present = callback; return 1; };
+    video.cancelVideoFrameCallback = () => { present = undefined; };
+    seek();
+    video.seeking = false;
+    present(0, {mediaTime: stale ? 0 : video.currentTime});
+    advance();
+    assert.equal(video.playCalls, stale ? 1 : 0);
+    if (stale) {
+      present(0, {mediaTime: 0});
+      assert.equal(video.paused, false);
+      present(0, {mediaTime: video.currentTime});
+    }
+    assert.ok(video.paused && !video.muted);
+    dispose();
+  }
+});
+
+test("WebKit retries a still-stalled target only once", async () => {
+  const {video, seek, advance, dispose} = seekFixture();
+  video.webkitPresentationMode = "inline";
+  video.requestVideoFrameCallback = () => 1;
+  video.cancelVideoFrameCallback = () => {};
+  seek();
+  for (let i = 0; i < 6; i++) {
+    advance();
+    await Promise.resolve();
+  }
+  assert.equal(video.playCalls, 2);
+  assert.ok(video.paused && !video.muted);
+  assert.equal(video.playbackRate, 1.5);
+  dispose();
+});
+
+test("a hanging decoder is bounded and a stale completion cannot stop the next clip", async () => {
+  for (const reason of ["emptied", "timeout", "dispose"]) {
+    const {video, seek, advance, dispose} = seekFixture();
+    let resolve;
+    video.play = () => { video.paused = false; return new Promise(done => { resolve = done; }); };
+    seek();
+    advance();
+    if (reason === "timeout") advance();
+    else if (reason === "dispose") dispose();
+    else video.dispatchEvent(new Event(reason));
+    assert.equal(video.paused, true);
+    assert.equal(video.muted, false);
+    assert.equal(video.playbackRate, 1.5);
+    video.paused = false;
+    resolve();
+    await Promise.resolve();
+    assert.equal(video.paused, false);
+    dispose();
+  }
+});
 
 test("panel dimensions clamp corrupted preferences and reserve monitor space", () => {
   assert.deepEqual(workspaceDimensions({inspectorWidth: NaN, timelineHeight: Infinity}), {

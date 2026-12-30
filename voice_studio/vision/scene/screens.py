@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 from time import perf_counter
 
+from voice_studio.vision.image_status import ocr_status
 from voice_studio.vision.frame_pool import read_frame
 from voice_studio.mod_runtime import is_replacement, submit_with_context
 from voice_studio.mods.errors import ModError
@@ -362,7 +363,7 @@ class SceneScreens:
             if scroll_lines:
                 frame["text"] = merge_readings(scroll_lines, frame["text"])
         complete = not self.state_failed and all(
-            self.statuses.get(f"{prefix}tesseract", self.statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
+            ocr_status(self.statuses, prefix) == "ok"
             for prefix in ("", "controls-", "scroll-", "states-")
         )
         complete = complete and not any(

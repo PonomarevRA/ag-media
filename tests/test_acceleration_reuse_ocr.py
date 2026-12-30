@@ -307,6 +307,7 @@ class StreamRecoveryTests(unittest.TestCase):
         self.enterContext(patch.object(inference_pilot, 'enabled', return_value=True))
         self.enterContext(patch.object(inference_pilot, 'bundled_helper', return_value=binary))
         self.enterContext(patch.object(scene_ocr, 'vision_binary', return_value=None))
+        self.enterContext(patch("voice_studio.vision.pp_ocr.ready", return_value=False))
         self.enterContext(patch.object(scene_ocr.shutil, "which", return_value="tesseract"))
         self.enterContext(patch.object(Path, "is_file", return_value=True))
         self.enterContext(patch.object(scene_ocr, "stage_threads", return_value=2))

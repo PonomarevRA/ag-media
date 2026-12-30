@@ -130,6 +130,9 @@ class OpenContainerTests(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_ACTIONS="true", AG_MEDIA_BUNDLE_SDK_WHEEL="/missing.whl"):
             folder = self.root / "package"
             build.copy_sources(ROOT, folder)
+        self.assertFalse((folder / "voice_studio/vendor/ag_temporal").exists())
+        self.assertFalse(any(folder.rglob("*.whl")))
+        self.assertTrue((folder / "voice_studio/vision/ocr_reuse.py").is_file())
         package = folder / "ag_container"
         names = {"adaptive", "adaptive_regions", "buffer_pool", "critical_path", "decoder_slots",
                  "frame_pages", "launch", "overlap_budget", "stream_budget", "tensor_store"}

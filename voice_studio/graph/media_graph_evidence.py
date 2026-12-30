@@ -6,8 +6,8 @@ from math import isfinite
 from voice_studio.graph.media_graph_interval import coverage_brief, validate_interval
 from voice_studio.graph.media_graph_store import describe_source, search_phrase
 
-LAYERS = {"ocr": ("text_observation", ("apple-vision", "tesseract", "ocr")),
-          "objects": ("object_observation", ("nanodet", "objects"))}
+LAYERS = {"ocr": ("text_observation", ("apple-vision", "tesseract", "pp-ocrv5", "ocr-fallback", "ocr")),
+          "objects": ("object_observation", ("nanodet", "picodet", "objects"))}
 
 
 def has_sample(db, window, layer):

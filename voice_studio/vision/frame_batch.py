@@ -34,14 +34,15 @@ def _route(sample, request, tiled_shots, track_objects):
 
 
 def scene_samples(folder, request, detector, tiled_shots, track_objects):
-    """Prepare independent NanoDet views while keeping retries and tracking in source order."""
+    """Prepare independent detector views while keeping retries and tracking in source order."""
     read = frame_reader()
     width = batch_width() if detector is not None else 1
     samples = request["samples"]
-    if width > 1 and is_replacement("vision.objects", "builtin.nanodet"):
+    pico = getattr(detector, "picodet", False) is True
+    if width > 1 and not pico and is_replacement("vision.objects", "builtin.nanodet"):
         width = 1
     early = {}
-    if detector is not None and request.get("earlyObjects"):
+    if detector is not None and not pico and request.get("earlyObjects"):
         from voice_studio.vision.scene.window_inference import read_results, restore_views
         early = read_results(request, detector, track_objects)
     if width == 1 or sum(bool(s.get("objects")) for s in samples) < 2:
@@ -73,11 +74,15 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
     width = min(width, len(samples))
     plan = getattr(detector, "graph", None)
     size = plan.width if plan and plan.width <= width else tensor_width(width)
+    # PicoDet uses independent OpenCV nets in the existing bounded worker pool.
+    # Only NanoDet can use the compiled tensor graph or the temporal Metal lane.
+    if pico:
+        size = 1
     state = local()
     lane = None
     workers = depth = width
     from voice_studio.vision.nano_endpoint import MODES
-    if os.getenv("AG_MEDIA_TEMPORAL") in ("full-auto", "full-gpu", *MODES):
+    if not pico and os.getenv("AG_MEDIA_TEMPORAL") in ("full-auto", "full-gpu", *MODES):
         from voice_studio.vision.nano_dispatch import open_lane, finish_lane
         count = sum(bool(s.get("objects")) and not s.get("supplementalOnly") for s in samples)
         capacity = min(width * 2, 8)
@@ -135,7 +140,8 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
     with ExitStack() as stack:
         if lane is not None:
             stack.callback(finish_lane, lane)
-        pool = stack.enter_context(ThreadPoolExecutor(max_workers=workers, thread_name_prefix="nanodet"))
+        detector_name = "picodet" if pico else "nanodet"
+        pool = stack.enter_context(ThreadPoolExecutor(max_workers=workers, thread_name_prefix=detector_name))
         try:
             groups = iter(frame_groups(folder, samples, size))
             for _ in range(depth):
@@ -166,7 +172,7 @@ def scene_samples(folder, request, detector, tiled_shots, track_objects):
                 future.cancel()
     if request.get("earlyObjects"):
         inference_pilot.event("scene_window_reuse", available=len(early), reused=reused)
-    inference_pilot.event("nanodet_batch", workers=width, prepared_views=views,
+    inference_pilot.event(detector_name + "_batch", workers=width, prepared_views=views,
                           tensor_width=size, tensor_calls=calls)
 
 

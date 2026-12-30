@@ -15,6 +15,8 @@ from typing import Literal
 from mcp.types import ImageContent, TextContent
 
 from voice_paths import temporary_directory
+from voice_studio.vision.image_status import ocr_status
+from voice_studio.vision.ocr_fallback import ocr_fingerprint
 from voice_studio.core.mcp_lanes import AsyncWorkLane
 from voice_studio.vision.video_revolver import VISION, run_worker
 from voice_studio.vision.screen_markdown import screenshot_markdown, scroll_markdown
@@ -137,7 +139,7 @@ def analyze_screenshot(file_path, language, *, mode="full", region=None, session
         data = screenshot_bytes(path)
         digest = sha256(data).hexdigest()
         session_dir, known = SESSIONS.get(session_id)
-        key = digest, mode, tuple(box or ())
+        key = digest, mode, tuple(box or ()), ocr_fingerprint()
         if known is not None and key in known:
             known.move_to_end(key)
             result = {**known[key], "reuse": "exact-image", "ocrJobs": 0, "elapsedMs": 0}
@@ -146,7 +148,7 @@ def analyze_screenshot(file_path, language, *, mode="full", region=None, session
             if known is not None:
                 statuses = result["ocrStatuses"]
                 if result.get("qrStatus") != "failed" and all(
-                       statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
+                       ocr_status(statuses, prefix) == "ok"
                        for prefix in ("", "controls-", "tiles-")):
                     retain(known, key, result)
     finally:
@@ -187,7 +189,7 @@ def analyze_scroll_screenshots(file_paths, region=None, timestamps_ms=None, sess
                 staged.append({"path": str(copy), "timeMs": times[index]})
                 digests.append(digest)
             _, known = SESSIONS.get(session_id)
-            key = "scroll", tuple(digests), tuple(box), region is not None, tuple(times)
+            key = "scroll", tuple(digests), tuple(box), region is not None, tuple(times), ocr_fingerprint()
             if known is not None and key in known:
                 known.move_to_end(key)
                 return {**known[key], "reuse": "exact-sequence", "ocrJobs": 0}

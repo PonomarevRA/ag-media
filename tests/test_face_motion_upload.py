@@ -11,6 +11,19 @@ from voice_studio.vision import face_motion
 
 
 class VideoLayerOptions(TestCase):
+    def test_rerun_is_explicit_and_rejects_non_video_input(self):
+        """Keep the existing empty-selection upload distinct from a targeted rerun."""
+        handler = Mock()
+        query = {"face_contours": ["1"], "selected_stages": [""]}
+        http_analysis.transcribe_upload(handler, query, "ru", clip=True)
+        self.assertNotIn("contours_only", handler.receive_media.call_args.kwargs)
+        with self.assertRaises(ValueError):
+            http_analysis.transcribe_upload(handler, {**query, "contours_only": ["1"]}, "ru", clip=False)
+        with (patch.object(media_pipeline, "probe_source", return_value={"kind": "audio"}),
+              patch.object(face_motion, "preview_contours") as worker, self.assertRaises(ValueError)):
+            media_pipeline.analyze_contours(Path("/tmp"), Path("/tmp/fixture"), lambda _: None)
+        worker.assert_not_called()
+
     def test_only_media_upload_uses_explicit_contours_flag(self):
         """Neither the gaze flag nor a non-video request turns on dense masks."""
         for query, clip, expected in [({}, True, False), ({"gaze": ["1"]}, True, False),

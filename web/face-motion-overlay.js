@@ -6,7 +6,7 @@ const colors = {
 };
 
 /** Never substitute a head angle or a previous frame for an unsupported eye measurement. */
-function estimatedGaze(face) {
+export function estimatedGaze(face) {
   const gaze = face.gaze;
   if (!gaze?.estimated || !Number.isFinite(gaze.confidence) || gaze.confidence < .55 || gaze.confidence > 1) return;
   const {origin, screenVector} = gaze;
@@ -18,7 +18,7 @@ function estimatedGaze(face) {
 }
 
 /** Use the same screen direction in the text alternative and the arrow. */
-function gazeLabel(face) {
+export function gazeLabel(face) {
   const gaze = estimatedGaze(face);
   if (!gaze) return uiText("Взгляд не определён");
   const [dx, dy] = gaze.screenVector;
@@ -31,7 +31,7 @@ function gazeLabel(face) {
 /** Report vertical aperture relative to each feature's width. A missing measurement differs from zero. */
 export function faceMotionLabel(frame) {
   if (!frame) return "";
-  if (!frame.faces.length) return uiText("В этом кадре лица не обнаружены.");
+  if (!frame.faces.length) return uiText("Для этого кадра нет контуров лица.");
   const ratio = value => Number.isFinite(value) ? Math.round(value * 100) + "%" : "—";
   const lines = [];
   for (const face of frame.faces) {

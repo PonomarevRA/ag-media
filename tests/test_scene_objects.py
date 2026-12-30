@@ -11,7 +11,7 @@ if HAS_VISION:
     import numpy as np
     from voice_studio.vision.scene_objects import (
         MEAN, PIXEL_LUT, SIDE, STD, DetectorInputScratch, DetectorOutputScratch,
-        ObjectDetector, calibrate_tiles, refine_drinkware, unique_proposals,
+        ObjectDetector, calibrate_tiles, decode_boxes, refine_drinkware, unique_proposals,
     )
     from voice_studio.vision.small_object_pass import SmallObjectPass
 
@@ -19,6 +19,44 @@ if HAS_VISION:
 @skipUnless(HAS_VISION, "Requires the studio's OpenCV vision runtime")
 class ObjectViewCacheTests(TestCase):
     """Cover exact input matching, isolation, and the bounded cache lifecycle."""
+
+    def test_picodet_stride64_and_half_stride_anchor(self):
+        """The fourth grid is 7 by 7 even though the input is not divisible by 64."""
+        outputs = []
+        for side in (52, 26, 13, 7):
+            outputs.extend(np.zeros((1, side ** 2, channels), np.float32) for channels in (80, 32))
+        outputs[-2][0, 24, 41] = .875
+        boxes, scores, classes = decode_boxes(outputs[::-1], picodet=True)
+        self.assertEqual((scores, classes), ([.875], [41]))
+        self.assertEqual(boxes, [[0., 0., 448., 448.]])
+        self.assertEqual(decode_boxes(outputs[:6]), ([], [], []))
+
+    def test_picodet_square_rgb_input(self):
+        """A solid BGR raster should fill every pixel of the normalized RGB tensor."""
+        detector = ObjectDetector.__new__(ObjectDetector)
+        detector.picodet = True
+        detector._input_scratch = DetectorInputScratch()
+        detector._infer_view = lambda data, *_: data.copy()
+        image = np.full((18, 41, 3), (31, 79, 165), dtype=np.uint8)
+        data = detector.detect_resized_view(image, False)
+        self.assertEqual(data.shape, (1, 3, 416, 416))
+        expected = ((np.array([31, 79, 165]) - MEAN) / STD)[::-1]
+        for pixel in (data[0, :, 0, 0], data[0, :, 201, 202]):
+            np.testing.assert_allclose(pixel, expected, atol=1e-6)
+
+    def test_picodet_prepared_view_matches_scalar_and_reuses_the_primary_pass(self):
+        """The queue and foreground must resize the original pixels identically."""
+        detector = ObjectDetector.__new__(ObjectDetector)
+        detector.picodet = True
+        detector.reuse_views = False
+        detector.adaptive_runs = detector.adaptive_measured = 0
+        detector.primary_history = None
+        detector.detect_resized_view = Mock(return_value=[{"label": "cup", "score": .8}])
+        image = np.random.default_rng(33).integers(0, 256, (60, 170, 3), dtype=np.uint8)
+        detector.prepared = detector.prepare_views(image, False, .32)
+        self.assertEqual(detector.detect_view(image)[0]["label"], "cup")
+        self.assertEqual(detector.prepared, [])
+        self.assertEqual(detector.detect_resized_view.call_count, 1)
 
     @patch("voice_studio.vision.scene_objects.cv2.imread")
     def test_tiles_only_when_shot_anchor_recovers_a_small_confident_box(self, read):

@@ -21,6 +21,7 @@ OUTPUT_IDS = {"speech.asr": "studio.asr", "speech.asr.ru": "studio.asr", "speech
               "translation.text": "studio.translations",
               "synthesis.audio": "studio.generated-media", "synthesis.video": "studio.generated-media",
               "vision.ocr": "studio.ocr",
+              "vision.ocr-fallback": "studio.ocr",
               "vision.visual-batch": "studio.visual", "vision.scene-batch": "studio.scene"}
 for _capability in RESOURCE_CAPABILITIES:
     OUTPUT_IDS[_capability] = "studio.model-resource"

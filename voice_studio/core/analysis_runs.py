@@ -15,7 +15,7 @@ RETRY_GROUP = {
     "whisper-recovery": "speech", "dialogue-pauses": "speech",
     "audio-layers": "audio", "light-asd": "visual", "yunet": "visual",
     "speaker-review": "visual", "voice-profiles": "voice", "dialogue-audit": "voice", "person-layer": "people",
-    "object-review": "object_review", "scene": "scene",
+    "object-review": "object_review", "scene": "scene", "face-motion": "face-motion",
 }
 STATES = {"queued", "running", "done", "partial", "skipped", "failed", "pending", "invalidated"}
 NUMBERS = ("elapsedMs", "chunk", "totalChunks", "windowStartMs", "windowsDone", "windowsTotal")

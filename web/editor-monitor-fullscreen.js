@@ -14,6 +14,17 @@ function inertOutside(surface) {
   return () => { for (const sibling of changed) sibling.inert = false; };
 }
 
+/** Fullscreen removes the editor from flow, which can clamp its scrolling ancestors to zero. */
+function rememberScroll(surface) {
+  const offsets = [];
+  for (let node = surface.parentElement; node; node = node.parentElement) {
+    if (node.scrollTop) offsets.push([node, node.scrollTop]);
+  }
+  return () => {
+    for (const [node, top] of offsets) node.scrollTo({top, behavior: "instant"});
+  };
+}
+
 /** Enlarge the live monitor in place, so the video clock and technical controls keep their state. */
 export function mountMonitorFullscreen(preview, video, button) {
   // Floating frame and object windows already live under the Analysis panel.
@@ -21,6 +32,7 @@ export function mountMonitorFullscreen(preview, video, button) {
   if (!button || !surface) return;
   const document = preview.ownerDocument;
   let releaseBackground;
+  let restoreScroll;
   let available = false;
   let entering = false;
   let disposed = false;
@@ -35,7 +47,11 @@ export function mountMonitorFullscreen(preview, video, button) {
     button.setAttribute("aria-pressed", String(Boolean(mode)));
     button.setAttribute("aria-label", label);
     button.dataset.hint = label;
-    if (wasActive && !mode && available) button.focus({preventScroll: true});
+    if (wasActive && !mode && available) {
+      button.focus({preventScroll: true});
+      restoreScroll?.();
+      restoreScroll = undefined;
+    }
   }
 
   /** Release the active presentation without changing the current frame or selected layers. */
@@ -56,6 +72,7 @@ export function mountMonitorFullscreen(preview, video, button) {
       return;
     }
     if (!available || entering) return;
+    restoreScroll = rememberScroll(surface);
     entering = true;
     try {
       if (document.fullscreenEnabled && surface.requestFullscreen) {

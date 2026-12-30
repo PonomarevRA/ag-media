@@ -1,3 +1,5 @@
+import {rangeShortcut} from "./editor-range.js";
+
 /** Prefer declared source FPS; otherwise retain the existing analysis timeline's millisecond grid. */
 export function videoFrameStepMs(video, fallback = 40) {
   const fps = Number(video.dataset?.sourceFrameRate);
@@ -45,7 +47,13 @@ export function mountVideoShortcuts(video, panel, frameStep) {
         || document.querySelector("dialog[open]")) return;
     const target = event.target;
     if (target !== document.body && target !== document.documentElement && !panel.contains(target)) return;
-    if (target.closest?.("input, textarea, select, button, a[href], summary, [contenteditable], [role=button], [role=separator]")) return;
+    const commandButton = target.closest?.("#editor-transport button");
+    if (!commandButton && target.closest?.("input, textarea, select, button, a[href], summary, [contenteditable], [role=button], [role=separator]")) return;
+    if (rangeShortcut(video, event)) {
+      event.preventDefault();
+      return;
+    }
+    if (commandButton) return;
     const action = {ArrowLeft: "previous", ArrowRight: "next", Home: "start", End: "end"}[event.key];
     if (event.code === "Space" && !event.shiftKey) {
       event.preventDefault();

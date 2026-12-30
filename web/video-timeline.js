@@ -1,4 +1,5 @@
 import {mountEditorWindow} from "./editor-object-window.js";
+import {reviewRange} from "./editor-range.js";
 import {mountExpressionFramePreview} from "./expression-frame-preview.js";
 import {expressionLanes, expressionGroupKey, unboundExpressionGroups} from "./facial-expressions.js";
 import {gazeIcon, gazeLabel, gazeTargetLabel} from "./speaker-gaze.js";
@@ -11,7 +12,8 @@ import {mountObjectAppearanceTimeline} from "./video-object-appearance-timeline.
 import {attachStudioIcon} from "./studio-icons.js";
 import {timelineIntervalLookup} from "./timeline-intervals.js";
 import {waveformWindows} from "./timeline-waveform.js";
-import {mountTimelineSpectrogram, spectrogramWindows} from "./timeline-spectrogram.js";
+import {mountFilmstrip, mountSignal} from "./editor-track-media.js";
+import {spectrogramWindows} from "./timeline-spectrogram.js";
 import {depthPairLabels} from "./video-frame-details.js";
 import {uiComponentLabel} from "./video-ui-components.js";
 export {timelineIntervalLookup} from "./timeline-intervals.js";
@@ -33,6 +35,23 @@ export function timelineMarkerCenter(start, end, left, right) {
 }
 
 const TICKS = [250, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000];
+/** Use a legible major step even for multi-hour recordings, with bounded DOM work. */
+export function timelineTickStep(durationMs, scale, tickWidth) {
+  const minimum = Math.max(tickWidth / scale, durationMs / 299);
+  const small = TICKS.find(step => step >= minimum);
+  if (small) return small;
+  for (const minutes of [5, 10, 15, 30, 60, 120, 240, 360, 720]) {
+    if (minutes * 60000 >= minimum) return minutes * 60000;
+  }
+  return Math.ceil(minimum / 86400000) * 86400000;
+}
+
+/** Avoid showing zero pixels per second for a usable overview scale. */
+export function timelineScaleLabel(scale) {
+  const rate = scale * 1000;
+  return rate >= 1 ? Math.round(rate) + " px/s" : (1 / rate).toFixed(2) + " s/px";
+}
+
 const MOTION_LABELS = {
   left: ["←", "Влево"], right: ["→", "Вправо"], up: ["↑", "Вверх"], down: ["↓", "Вниз"],
   in: ["↗", "Приближение камеры"], out: ["↙", "Отдаление камеры"],
@@ -351,8 +370,8 @@ export function buildTimeline(data, evidence, gazes = new Map()) {
   result.push(...unboundExpressionGroups([...expressions, ...motion.unbound], media?.facePhotos, unboundFaces), ...extras.filter(lane => lane.kind !== "shots"),
     ...audioLanes(data.audioLayers, duration), ...objectLanes(data, duration));
   const spectrogram = spectrogramWindows(data);
-  const legacyAudio = !spectrogram.length && waveformWindows(data).length > 0;
-  return {duration, lanes: result, spectrogram, legacyAudio};
+  const waveforms = waveformWindows(data);
+  return {duration, lanes: result, spectrogram, waveforms, legacyAudio: !spectrogram.length && waveforms.length > 0};
 }
 
 function image(jpeg) {
@@ -884,7 +903,7 @@ function mountObjectPreview(find, video, seek, paintSnapshot, highlightProfile) 
 }
 
 /** Drive the preview from the scroll position and keep a fixed, labeled playhead. */
-export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onInspect) {
+export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onInspect, measurements) {
   const root = find("media-editor-timeline");
   const scroll = find("media-editor-scroll");
   const sheet = find("media-editor-sheet");
@@ -1089,7 +1108,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
 
   let duration = 0;
   let zoomScale = LEVELS[2];
-  let fitMode = false;
+  let fitMode = true;
   let fittedScale = LEVELS[2];
   let position = 0;
   let lead = 0;
@@ -1097,8 +1116,9 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   let trackWidth = 0;
   let expectedScroll = 0;
   let animation = 0;
-  let scrollSeek = 0;
+  let scrollSeek = null, seekTimer = null;
   let queuedSeek = null;
+  let scrubPointer = null;
   let clips = [];
   let clipsAt = timelineIntervalLookup([]);
   let markersAt = timelineIntervalLookup([]);
@@ -1111,6 +1131,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   let ruler;
   let head;
   let needle;
+  const strip = mountFilmstrip(video);
   let paintSpectrogram;
 
   const scale = () => fitMode ? fittedScale : zoomScale;
@@ -1138,17 +1159,24 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
 
   /** Keep the cursor aligned with the native scroll position. */
   function alignViewport(offset) {
-    const left = `${labelWidth + lead + (fitMode ? position * scale() : offset)}px`;
+    const left = `${labelWidth + lead + position * scale()}px`;
     if (needle.style.left !== left) needle.style.left = left;
     centerVisibleMarkers(offset);
-    if (!uiOnly) paintSpectrogram?.(offset, trackWidth, lead, scale());
+    if (!uiOnly) {
+      strip.layout(offset, trackWidth, lead, scale());
+      paintSpectrogram?.(offset, trackWidth, lead, scale());
+    }
+    measurements?.draw(offset, trackWidth, lead, scale());
   }
 
   /** Move the cursor and update just the clips entering or leaving the playhead. */
   function paint(ms, follow) {
     position = Math.min(Math.max(0, ms), duration);
     const time = timecode(position);
-    if (clock.value !== time) clock.value = time;
+    if (!clock.classList.contains("editor-transport-clock") && clock.textContent !== time) {
+      clock.textContent = time;
+      clock.setAttribute("aria-label", time + " · " + clock.title);
+    }
     let offset = scroll.scrollLeft;
     if (follow && !fitMode) {
       const next = position * scale();
@@ -1178,39 +1206,64 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
       selectedItem = [...current].find(item => !["shots", "gaze", "expression", "pause", "objects"].includes(item.lane.kind)
         && !audioControls.has(item.lane.kind)) ?? current.values().next().value;
     }
-    const hideSelection = !selectedItem;
+    updateSelectionLabel();
+  }
+
+  /** A pin can change at the same media time, without a seek or a playback event. */
+  function updateSelectionLabel() {
+    const hideSelection = !selectedItem && !inspectedTarget?.sampleId;
     if (selected.hidden !== hideSelection) selected.hidden = hideSelection;
-    if (selectedItem) {
+    if (inspectedTarget?.sampleId) {
+      const name = timecode(inspectedTarget.timeMs) + " · " + inspectedTarget.label;
+      if (selected.textContent !== name) selected.textContent = name;
+    } else if (selectedItem) {
       const {clip, lane} = selectedItem;
       const label = `${timecode(clip.startMs)} · ${lane.label} · ${clip.text}`;
       if (selected.textContent !== label) selected.textContent = label;
     }
   }
 
-  /** Seek without resuming playback; coalesce trackpad events to one seek per frame. */
+  /** Use the latest gesture, whichever comes first, a paint or the WebKit fallback timer. */
+  function flushSeek() {
+    const target = queuedSeek;
+    cancelSeek();
+    if (target === null || !playable()) return;
+    // Several small trackpad steps at maximum zoom may each cover less than 8 ms.
+    if (Math.abs(video.currentTime - target) >= .0005) video.currentTime = target;
+    else sync();
+  }
+
+  /** Coalesce trackpad events without waiting indefinitely for an occluded WKWebView to paint. */
   function drive(ms, follow = true) {
     paint(ms, follow);
     if (!playable()) return;
     queuedSeek = Math.min(position / 1000, Number.isFinite(video.duration) ? video.duration : Infinity);
     video.pause();
-    if (!scrollSeek) {
-      scrollSeek = requestAnimationFrame(() => {
-        scrollSeek = 0;
-        const target = queuedSeek;
-        queuedSeek = null;
-        if (target === null || !playable()) return;
-        if (Math.abs(video.currentTime - target) >= .008) video.currentTime = target;
-        else sync();
-      });
-    }
+    if (scrollSeek !== null) return;
+    scrollSeek = requestAnimationFrame(flushSeek);
+    seekTimer = setTimeout(flushSeek, 50);
   }
+
+  /** Keep the review interval on the ruler, outside the export and analysis model. */
+  function drawRange() {
+    if (!ruler) return;
+    ruler.querySelector(".editor-range-band")?.remove();
+    const region = reviewRange(video);
+    if (!region) return;
+    const band = document.createElement("div");
+    band.className = "editor-range-band";
+    band.style.left = (lead + region.startMs * scale()) + "px";
+    band.style.width = (region.endMs - region.startMs) * scale() + "px";
+    ruler.append(band);
+  }
+  video.addEventListener("reviewrangechange", drawRange);
 
   /** Scale the ruler and lanes together, keeping the current media time stationary. */
   function layout() {
     if (root.hidden || !head || !scroll.clientWidth) return;
     labelWidth = head.offsetWidth;
     trackWidth = Math.max(1, scroll.clientWidth - labelWidth);
-    lead = Math.round(trackWidth * .24);
+    lead = fitMode ? Math.round(trackWidth * .12) : Math.round(trackWidth * .24);
     fittedScale = fitTimelineScale(duration, trackWidth);
     if (fitMode) { scroll.scrollLeft = 0; expectedScroll = 0; }
     root.dataset.zoomFit = String(fitMode);
@@ -1237,8 +1290,9 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     markersAt = timelineIntervalLookup(markerRanges);
     markerScroll = -1;
     ruler.replaceChildren();
+    drawRange();
     const tickWidth = Math.max(68, rootFont * 4.9);
-    const step = TICKS.find(tick => tick * scale() >= tickWidth && duration / tick < 300) ?? TICKS.at(-1);
+    const step = timelineTickStep(duration, scale(), tickWidth);
     for (let ms = 0; ms <= duration; ms += step) {
       const label = document.createElement("span");
       label.className = "editor-tick";
@@ -1249,7 +1303,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     zoomOut.disabled = scale() <= .00001;
     zoomIn.disabled = scale() >= .64;
     fit.setAttribute("aria-pressed", String(fitMode));
-    zoomSummary.value = `${Math.round(scale() * 1000)} px/s`;
+    zoomSummary.value = timelineScaleLabel(scale());
     fit.title = fit.dataset.hint = `${uiText("Вписать шкалу")} · ${zoomSummary.value}`;
     paint(position, true);
   }
@@ -1265,6 +1319,9 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     const track = document.createElement("div");
     track.className = "editor-track";
     if (caption) label.textContent = caption;
+    if (kind !== "ruler") track.addEventListener("click", event => {
+      if (event.target === track) drive((event.clientX - track.getBoundingClientRect().left - lead) / scale());
+    });
     band.append(label, track);
     sheet.append(band);
     return {band, label, track};
@@ -1275,7 +1332,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     root.toggleAttribute("data-ui-only", uiOnly);
     uiOnlyButton.setAttribute("aria-pressed", String(uiOnly));
     for (const row of objectRows) row.hidden = !uiOnly && !objectsCheckbox.checked;
-    uiEmpty.hidden = !uiOnly || objectRows.some(row => row.hasAttribute("data-interface-lane"));
+    uiEmpty.hidden = !uiOnly || measurements?.hasStructure || objectRows.some(row => row.hasAttribute("data-interface-lane"));
   }
 
   function render(model) {
@@ -1300,25 +1357,11 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     ruler = axis.track;
     // Tick text is decorative: the clock and each seekable clip already expose exact times accessibly.
     ruler.setAttribute("aria-hidden", "true");
-    ruler.addEventListener("click", event => {
-      drive((event.clientX - ruler.getBoundingClientRect().left - lead) / scale());
-    });
-    const spectrogramAfter = model.lanes.some(lane => lane.kind === "depth") ? "depth" : "shots";
-    let spectrogramBand;
-    paintSpectrogram = undefined;
-    if (model.spectrogram.length || model.legacyAudio) {
-      spectrogramBand = row("spectrogram", uiText("Спектрограмма"));
+    bindRuler(ruler);
+    const spectrogramBand = row("spectrogram");
+    paintSpectrogram = mountSignal(spectrogramBand, model);
+    if (model.spectrogram.length) {
       appendTrackHelp(spectrogramBand.label, uiText("Как читать спектрограмму"), "media-spectrogram-help");
-      if (model.spectrogram.length) {
-        spectrogramBand.track.setAttribute("role", "img");
-        spectrogramBand.track.setAttribute("aria-label", uiText("Спектрограмма звука по времени"));
-        paintSpectrogram = mountTimelineSpectrogram(spectrogramBand.track, model.spectrogram);
-      } else {
-        const empty = document.createElement("span");
-        empty.className = "editor-spectrogram-empty";
-        empty.textContent = uiText("Повторите анализ звука, чтобы построить спектрограмму");
-        spectrogramBand.track.append(empty);
-      }
     }
     const withGaze = new Set(model.lanes.filter(lane => lane.kind === "gaze").map(lane => lane.number));
     const expressionIds = new Map();
@@ -1338,7 +1381,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     }
     for (const lane of model.lanes) {
       const band = row(lane.kind);
-      if (spectrogramBand && lane.kind === spectrogramAfter) band.band.after(spectrogramBand.band);
+      if (lane.kind === "shots") band.band.after(spectrogramBand.band);
       const group = trackGroup(lane.kind);
       if (group) {
         band.band.id = `media-editor-lane-${lane.id}`;
@@ -1463,11 +1506,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
         button.title = description;
         button.setAttribute("aria-label", `${lane.label} · ${description}`);
         if (color) button.style.setProperty("--shot-color", color);
-        const preview = image(clip.jpeg);
-        if (preview && lane.kind === "shots") {
-          button.classList.add("editor-clip-filmstrip");
-          button.append(preview);
-        }
+        if (lane.kind === "shots") strip.add(button, clip);
         const text = document.createElement("span");
         text.textContent = lane.kind === "gaze" ? gazeIcon(clip.direction) : clip.length ?? clip.marker ?? clip.text;
         if (lane.kind === "gaze") button.dataset.direction = clip.direction;
@@ -1516,6 +1555,13 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     objectsControl.hidden = !objectRows.length;
     updateUiFilter();
     for (const layer of audioControls.values()) layer.control.hidden = !layer.row;
+    const shots = sheet.querySelector(".editor-band-shots");
+    if (shots) {
+      for (const band of sheet.querySelectorAll(".editor-band-speaker,.editor-band-unknown,.editor-band-overlap")) {
+        shots.before(band);
+      }
+    }
+    mountMeasurementRows();
     needle = document.createElement("div");
     needle.className = "editor-needle";
     needle.setAttribute("aria-hidden", "true");
@@ -1524,6 +1570,13 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     refreshGaze();
     refreshExpressions();
     refreshMotion();
+  }
+
+  /** Keep compact summary lanes reachable even with many distinct OCR or face tracks. */
+  function mountMeasurementRows() {
+    const before = measurements?.trackCount > 12 ? ".editor-needle" :
+      ".editor-band-depth, .editor-band-camera, .editor-band-objects, .editor-needle";
+    measurements?.mountRows(row, sheet.querySelector(before));
   }
 
   /** Highlight linked observations without filling gaps or moving the playhead. */
@@ -1558,10 +1611,11 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   /** Pin the chosen mark even while the playback cursor moves. */
   function setInspection(target) {
     inspectedTarget = target;
+    updateSelectionLabel();
     inspectedItem?.button.removeAttribute("data-inspected");
     inspectedItem?.button.removeAttribute("aria-current");
     inspectedItem = undefined;
-    if (!target) return;
+    if (!target || target.sampleId) return;
     if (target.timelineKey) {
       inspectedItem = clips.find(item => clipKey(item) === target.timelineKey);
     } else {
@@ -1614,15 +1668,15 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     }
     if (lane.kind === "expression") {
       // A queued trackpad seek must not overwrite an explicitly opened expression frame.
-      queuedSeek = null;
-      cancelAnimationFrame(scrollSeek);
-      scrollSeek = 0;
+      cancelSeek();
       paint(timeMs, true);
     } else if (lane.kind !== "objects") {
       drive(timeMs);
     }
     if (hasDetails) {
-      setInspection({timelineKey: clipKey(item)});
+      if (lane.kind !== "objects" || !measurements?.selectObject(clip.id, timeMs)) {
+        setInspection({timelineKey: clipKey(item)});
+      }
       openTimelineClip(item, button, timeMs);
     }
   }
@@ -1651,10 +1705,41 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
     (lookup(state.focus)?.button || control)?.focus({preventScroll: true});
   }
 
+  /** Capture on the ruler itself so a drag survives crossing ticks or leaving its bounds. */
+  function bindRuler(axis) {
+    scrubPointer = null;
+    const timeAt = event => (event.clientX - axis.getBoundingClientRect().left - lead) / scale();
+    axis.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0 || scrubPointer !== null) return;
+      axis.setPointerCapture(event.pointerId);
+      scrubPointer = event.pointerId;
+      drive(timeAt(event), false);
+    });
+    axis.addEventListener("pointermove", event => {
+      if (event.pointerId === scrubPointer) drive(timeAt(event), false);
+    });
+    axis.addEventListener("pointerup", event => {
+      if (event.pointerId !== scrubPointer) return;
+      scrubPointer = null;
+      drive(timeAt(event));
+    });
+    axis.addEventListener("lostpointercapture", event => {
+      if (event.pointerId !== scrubPointer) return;
+      scrubPointer = null;
+      sync();
+    });
+    // A native click follows pointerup after the zoomed ruler may have re-centred.
+    axis.addEventListener("click", event => {
+      if (!event.detail) drive(timeAt(event));
+    });
+  }
+
   /** Follow the media clock once both the queued scrub and the browser's seek have settled. */
   function sync() {
     // The player may land at a different time if another seek takes over or its seekable range changes.
-    if (!root.hidden && playable() && queuedSeek === null && !video.seeking) paint(video.currentTime * 1000, true);
+    if (!root.hidden && playable() && queuedSeek === null && !video.seeking && scrubPointer === null) {
+      paint(video.currentTime * 1000, true);
+    }
   }
 
   function animate() {
@@ -1669,21 +1754,43 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   }
 
   /** Change view scale without seeking the source, including when leaving overview mode. */
-  function zoom(factor) {
+  function zoom(factor, pointer) {
+    const anchor = pointer == null ? null : (scroll.scrollLeft + pointer - lead) / scale();
     zoomScale = Math.max(.00001, Math.min(.64, scale() * factor));
     fitMode = false;
     layout();
+    if (anchor != null) {
+      scroll.scrollLeft = lead + anchor * scale() - pointer;
+      expectedScroll = scroll.scrollLeft;
+      alignViewport(expectedScroll);
+    }
   }
   zoomOut.onclick = () => zoom(1 / 1.7);
   zoomIn.onclick = () => zoom(1.7);
   fit.onclick = () => { fitMode = true; layout(); };
   scroll.addEventListener("wheel", event => {
-    if ((!event.ctrlKey && !event.metaKey) || root.hidden) return;
+    if (root.hidden || !duration || scrubPointer !== null) return;
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      const pointer = Math.max(0, event.clientX - scroll.getBoundingClientRect().left - labelWidth);
+      zoom(Math.exp(-Math.max(-100, Math.min(100, event.deltaY)) * .008), pointer);
+      return;
+    }
+    // The fitted sheet cannot scroll horizontally. Apply the gesture directly to media time.
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    if (!horizontal && !event.shiftKey && !ruler.contains(event.target)) return;
+    // A pointer-anchored zoom can move the viewport independently of media time.
+    // Let native horizontal momentum keep its offset and drive the existing scroll handler.
+    if (horizontal && !fitMode) return;
+    const delta = horizontal ? event.deltaX : event.deltaY;
+    if (!delta) return;
+    const pixels = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? trackWidth : 1;
     event.preventDefault();
-    zoom(Math.exp(-Math.max(-100, Math.min(100, event.deltaY)) * .008));
+    const start = fitMode ? position * scale() : scroll.scrollLeft;
+    drive((start + delta * pixels) / scale());
   }, {passive: false});
   scroll.addEventListener("scroll", () => {
-    if (root.hidden) return;
+    if (root.hidden || fitMode || scrubPointer !== null) return;
     const offset = scroll.scrollLeft;
     if (Math.abs(offset - expectedScroll) < .75) return;
     expectedScroll = offset;
@@ -1700,6 +1807,13 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
   video.addEventListener("timeupdate", () => { if (!animation) sync(); });
   for (const event of ["loadedmetadata", "seeked", "pause", "ended"]) video.addEventListener(event, sync);
   new ResizeObserver(layout).observe(scroll);
+
+  /** A new source or explicit selection must discard both pending callbacks. */
+  function cancelSeek() {
+    if (scrollSeek !== null) cancelAnimationFrame(scrollSeek);
+    if (seekTimer !== null) clearTimeout(seekTimer);
+    scrollSeek = seekTimer = queuedSeek = null;
+  }
 
   /** Open an observed object or viewport from the monitor without rebuilding the timeline. */
   function inspectFrameObject(target, kind, frame, trigger) {
@@ -1733,6 +1847,11 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
 
   return {
     inspectFrameObject,
+    /** Refresh only the points when the page loader advances, preserving scroll and zoom. */
+    refreshMeasurements() {
+      mountMeasurementRows();
+      alignViewport(scroll.scrollLeft);
+    },
     setInspection,
     seek: drive,
     setData(data, evidence, gazes = new Map(), preserveInteraction = false) {
@@ -1741,8 +1860,9 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
       if (!data) expressionPreview.clear();
       const interaction = preserveInteraction ? timelineInteraction() : null;
       if (!interaction) objectPreview.clear();
+      strip.reset(data);
       const model = data && buildTimeline(data, evidence, gazes);
-      if (!model || !model.lanes.length && !model.spectrogram.length && !model.legacyAudio) {
+      if (!model || !model.lanes.length && !model.spectrogram.length && !model.legacyAudio && !measurements?.hasRows) {
         objectPreview.clear();
         root.hidden = true;
         showGaze = true;
@@ -1764,11 +1884,11 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
         allMotionButton.hidden = true;
         allMotionButton.setAttribute("aria-pressed", "true");
         allMotionButton.removeAttribute("aria-controls");
+        scrubPointer = null;
         position = duration = expectedScroll = 0;
-        queuedSeek = null;
-        cancelAnimationFrame(scrollSeek);
+        cancelSeek();
         cancelAnimationFrame(animation);
-        scrollSeek = animation = 0;
+        animation = 0;
         sheet.replaceChildren();
         clips = [];
         paintSpectrogram = undefined;
@@ -1789,6 +1909,7 @@ export function mountVideoTimeline(find, video, openProfile, paintSnapshot, onIn
       if (interaction) restoreTimelineInteraction(interaction);
       setInspection(interaction ? inspectedTarget : null);
       layout();
+      strip.capture();
       startAnimation();
     },
   };

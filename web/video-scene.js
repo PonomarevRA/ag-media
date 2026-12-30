@@ -103,7 +103,13 @@ export function mountVideoScene(find, video, overlay, openShot) {
 
   return {
     setData(evidence) {
-      const visible = visibleSceneFrames(evidence);
+      const source = visibleSceneFrames(evidence);
+      // A legacy OCR window has no detector checks. Only adapt missing arrays for display.
+      const visible = source.every(frame => frame.text && frame.objects) ? source :
+        source.map(frame => frame.text && frame.objects ? frame : {
+          ...frame, text: frame.text ?? [], objects: frame.objects ?? [],
+          objectChecked: frame.objectChecked ?? Array.isArray(frame.objects),
+        });
       overlay.setSceneFrame(null);
       overlay.setSceneData(visible === evidence?.frames ? evidence : evidence && {...evidence, frames: visible});
       region.hidden = !evidence || evidence.status === "no-video";

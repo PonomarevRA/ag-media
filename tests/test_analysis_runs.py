@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from voice_studio.app import http_analysis
 from voice_studio.app.server import Handler
 from voice_studio.core.analysis_runs import AnalysisRun, AnalysisRuns
 from voice_studio.core.analysis_stages import stage
@@ -17,6 +18,33 @@ from voice_studio.mcp.media_graph_mcp import GraphBuildQueue
 
 
 class AnalysisRunTests(TestCase):
+    def test_contour_rerun_stream_has_no_transcript_or_context_side_effects(self):
+        """A file-only rerun must not require any transcript store or speech runtime."""
+        registry = AnalysisRuns()
+        handler = Mock()
+        handler.wfile = BytesIO()
+        handler.receive_media.side_effect = lambda *a, **kw: Handler.receive_media(handler, *a, **kw)
+        handler.stream_analysis.side_effect = lambda analyze, run: Handler.stream_analysis(handler, analyze, run)
+        layer = {"status": "ok", "frameCount": 25}
+        query = {"contours_only": ["1"], "face_contours": ["1"], "selected_stages": [""], "progress": ["1"]}
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            handler.server = SimpleNamespace(studio=SimpleNamespace(root=root), analysis_runs=registry)
+            handler.uploaded_media.return_value = nullcontext(root / "video.mp4")
+            with (patch("voice_studio.app.media_pipeline.probe_source", return_value={"kind": "video"}),
+                  patch("voice_studio.vision.face_motion.preview_contours", return_value=layer) as worker,
+                  patch("voice_studio.app.server.transcribe_uploaded_media") as speech):
+                http_analysis.transcribe_upload(handler, query, "en", clip=True)
+                worker.assert_called_once()
+                speech.assert_not_called()
+        events = [json.loads(line) for line in handler.wfile.getvalue().splitlines()]
+        result = events[-1]["result"]
+        self.assertEqual(result["faceMotion"], layer)
+        self.assertNotIn("segments", result)
+        self.assertFalse(any("partial" in event for event in events))
+        self.assertEqual([step["stage"] for step in result["pipeline"]["stages"]],
+                         ["upload", "source-probe", "face-motion"])
+
     def test_wall_clock_is_not_the_sum_of_parallel_work(self):
         """Keep actual elapsed time, cache hits, and recoverable errors as separate evidence."""
         with patch("voice_studio.core.analysis_runs.monotonic") as time:

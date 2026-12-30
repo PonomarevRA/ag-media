@@ -61,14 +61,24 @@ def transcribe_uploaded_media(root, language, source, *, allow_empty=False, emit
             if publish is not None:
                 publish("track-refinement", {"trackRefinement": refinement})
     if face_contours and is_video:
-        from voice_studio.vision.face_motion import preview_contours
-
-        with stage(emit, "face-motion") as outcome:
-            layer = preview_contours(source, metadata, root)
-            report["faceMotion"] = layer
-            if layer["status"] == "unavailable":
-                outcome.update(state="failed", reason=layer["reason"])
+        report["faceMotion"] = analyze_contours(root, source, emit, metadata)
     return report
+
+
+def analyze_contours(root, source, emit, metadata=None):
+    """Reuse probed metadata on upload or measure only contours for a rerun."""
+    from voice_studio.vision.face_motion import preview_contours
+
+    if metadata is None:
+        with stage(emit, "source-probe"):
+            metadata = probe_source(source)
+            if metadata.get("kind") != "video":
+                raise ValueError("Контуры доступны только для видео.")
+    with stage(emit, "face-motion") as outcome:
+        layer = preview_contours(source, metadata, root)
+        if layer["status"] == "unavailable":
+            outcome.update(state="failed", reason=layer["reason"])
+        return layer
 
 
 def add_geometry_layers(source, metadata, report, *, geometry, rhythm, emit, publish):

@@ -1,7 +1,7 @@
 import {uiText} from "./i18n.js";
 import {attachStudioIcon} from "./studio-icons.js";
 import {
-  buildSearchIndex, NOTE_LIMIT, reviewDuration, reviewEdits, reviewTimecode, searchAnalysis,
+  buildSearchIndex, NOTE_LIMIT, reviewDuration, reviewEdits, reviewTimecode, searchAnalysis, SEARCH_LIMIT,
 } from "./analysis-review-model.js";
 
 const kinds = {speech: "Речь", text: "Текст на кадре", object: "Предметы"};
@@ -84,10 +84,39 @@ function mountSearch(trigger, view, go) {
   query.autofocus = true;
   const status = statusLine();
   const list = pageList();
+  const filters = make("div");
+  filters.className = "analysis-search-filters";
+  filters.setAttribute("role", "group");
+  filters.setAttribute("aria-label", uiText("Источник совпадений"));
+  const pages = make("div");
+  pages.className = "analysis-search-pages";
+  const previous = button(uiText("Предыдущая страница"), () => page(-1));
+  const next = button(uiText("Следующая страница"), () => page(1));
+  pages.append(previous, next);
+  let kind = "";
+  let offset = 0;
   let inputRevision = null;
   let index = [];
   let first;
 
+  for (const [key, name] of Object.entries({"": "Все", ...kinds})) {
+    const choice = button(uiText(name), () => {
+      kind = key;
+      offset = 0;
+      render();
+    });
+    choice.dataset.source = key;
+    filters.append(choice);
+  }
+
+  /** Start keyboard traversal at the first visible hit, even on the final page. */
+  function page(direction) {
+    offset = Math.max(0, offset + direction * SEARCH_LIMIT);
+    render();
+    list.querySelector("button")?.focus();
+  }
+
+  /** Refresh results without replacing the field or jumping on a partial report update. */
   function render() {
     if (!root.open) return;
     const revision = view.revision();
@@ -95,7 +124,18 @@ function mountSearch(trigger, view, go) {
       inputRevision = revision;
       index = buildSearchIndex(view.current());
     }
-    const result = searchAnalysis(index, query.value);
+    for (const choice of filters.children) {
+      choice.setAttribute("aria-pressed", String(choice.dataset.source === kind));
+    }
+    let result = searchAnalysis(index, query.value, {kind, offset});
+    if (offset && offset >= result.total) {
+      offset = 0;
+      result = searchAnalysis(index, query.value, {kind});
+    }
+    pages.hidden = result.total <= SEARCH_LIMIT;
+    previous.disabled = offset === 0;
+    next.disabled = offset + result.items.length >= result.total;
+    list.start = offset + 1;
     list.replaceChildren();
     first = result.items[0];
     for (const item of result.items) {
@@ -106,9 +146,9 @@ function mountSearch(trigger, view, go) {
       li.append(resultButton);
       list.append(li);
     }
-    status.textContent = result.total
-      ? uiText`Показано ${result.items.length} из ${result.total}`
-      : query.value.trim() ? uiText("Совпадений нет.") : "";
+    const shown = offset ? (offset + 1) + "–" + (offset + result.items.length) : result.items.length;
+    if (result.total) status.textContent = uiText`Показано ${shown} из ${result.total}`;
+    else status.textContent = query.value.trim() ? uiText("Совпадений нет.") : "";
   }
 
   function open() {
@@ -120,15 +160,28 @@ function mountSearch(trigger, view, go) {
   function reset() {
     root.close();
     query.value = "";
+    kind = "";
+    offset = 0;
     list.replaceChildren();
     first = undefined;
     index = [];
     inputRevision = null;
   }
 
-  query.addEventListener("input", render);
+  query.addEventListener("input", () => {
+    offset = 0;
+    render();
+  });
   query.addEventListener("keydown", event => {
-    if (!first || event.isComposing) return;
+    if (event.isComposing) return;
+    // A native search field otherwise consumes Escape and leaves the modal over the video.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      root.close();
+      return;
+    }
+    if (!first) return;
     if (event.key === "Enter") {
       event.preventDefault();
       go(root, first, trigger);
@@ -138,7 +191,7 @@ function mountSearch(trigger, view, go) {
       list.querySelector("button")?.focus();
     }
   });
-  root.append(labelled(uiText("Речь, текст на кадре или предмет"), query), status, list);
+  root.append(labelled(uiText("Речь, текст на кадре или предмет"), query), filters, status, pages, list);
   trigger.addEventListener("click", open);
   return {open, render, reset, root};
 }
@@ -310,10 +363,13 @@ function mountReview(trigger, count, view, go) {
   function open() {
     if (!root.open) root.showModal();
     const duration = reviewDuration(view.current());
+    // An existing draft owns its timecodes even after changing the video selection.
     if (!noteText.value) {
       const here = Math.max(0, Math.min(view.position(), duration - 1));
-      start.value = String(here / 1000);
-      end.value = String(Math.min(duration, here + 1000) / 1000);
+      const region = view.range?.();
+      const useRegion = region && region.endMs <= duration;
+      start.value = String((useRegion ? region.startMs : here) / 1000);
+      end.value = String((useRegion ? region.endMs : Math.min(duration, here + 1000)) / 1000);
     }
     render();
   }
@@ -384,7 +440,7 @@ export function mountAnalysisReview(find, view) {
   const toolbar = make("div");
   toolbar.className = "analysis-review-tools";
   toolbar.hidden = true;
-  const searchButton = reviewIcon("analysis-search-open", "search", uiText("Поиск"));
+  const searchButton = reviewIcon("analysis-search-open", "search", uiText("Поиск по анализу"));
   searchButton.setAttribute("aria-keyshortcuts", "Control+k Meta+k");
   searchButton.setAttribute("aria-haspopup", "dialog");
   const reviewButton = reviewIcon("analysis-review-open", "clipboard-check", uiText("Проверка анализа"));

@@ -4,10 +4,13 @@
 
 ## Видео и транскрипция
 
+PicoDet-M 416 (LCNet, COCO) устанавливается отдельно из [PaddleDetection](https://github.com/PaddlePaddle/PaddleDetection/tree/release/2.8/configs/picodet). Студия использует [ONNX без постобработки](https://paddledet.bj.bcebos.com/deploy/third_engine/picodet_m_416_coco_lcnet.onnx). Веса не входят в дистрибутив. [Лицензия проекта](https://github.com/PaddlePaddle/PaddleDetection/blob/release/2.8/LICENSE).
+
 | Компонент | Лицензия и условия для сборки | Официальные источники |
 | --- | --- | --- |
 | Apple SoundAnalysis и Sherpa-ONNX Zipformer Small INT8 | Apple SoundAnalysis использует системный классификатор macOS. Код Sherpa-ONNX и точные веса Zipformer Small Audio Tagging от 2024-04-15 опубликованы под Apache-2.0. | [Apple SoundAnalysis](https://developer.apple.com/documentation/soundanalysis), [Лицензия Sherpa-ONNX](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE), [Карточка весов](https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-small-audio-tagging-2024-04-15) |
 | Apple Vision OCR | Системный фреймворк macOS. Фреймворк и его модели остаются в системе. Для Mac App Store потребуется собирать и подписывать собственный OCR-помощник вместе с приложением. | [API распознавания текста](https://developer.apple.com/documentation/vision/vnrecognizetextrequest), [условия Apple и распространение на macOS](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/) |
+| PP-OCRv5 Mobile + eslav | Устанавливается отдельно. В пакете RapidOCR 3.10.1 файлы LICENSE и MODEL_LICENSES.md указывают Apache-2.0 для кода и зарегистрированных моделей PaddleOCR. Детектор и распознаватель ONNX из каталога RapidAI v3.10.0 сверяются по размеру и SHA-256. | [RapidOCR 3.10.1](https://pypi.org/project/rapidocr/3.10.1/), [модели RapidAI](https://www.modelscope.cn/models/RapidAI/RapidOCR), [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE) |
 | Apple Translation | Системный фреймворк macOS. В сборку входит адаптер студии. Языковые пакеты предоставляет и хранит macOS. | [API TranslationSession](https://developer.apple.com/documentation/translation/translationsession), [языки для офлайн-перевода](https://support.apple.com/guide/mac-help/mchldd8b3c15/mac) |
 | Tesseract и словари `tessdata_fast` RU/EN | Apache-2.0 для движка и файлов `rus.traineddata`, `eng.traineddata`. | [Лицензия Tesseract](https://github.com/tesseract-ocr/tesseract/blob/main/LICENSE), [лицензия tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast/blob/main/LICENSE) |
 | OpenCC Python 0.1.7 | Apache-2.0. Для экспорта упрощённого письма SRT сборка включает библиотеку и словари. | [Исходники, лицензия и уведомления](https://github.com/yichen0831/opencc-python) |

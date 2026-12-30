@@ -1,0 +1,63 @@
+/* The toolbar meets the square resize bar inside a bounded editor. Only the outer frame is rounded. */
+#media-editor-timeline { border-start-start-radius: 0; border-start-end-radius: 0; }
+#media-editor-timeline > .editor-toolbar,
+#media-editor-timeline > .editor-scroll { border-radius: 0; }
+
+/* Keep the transport and timestamps readable on the dark reel, including the light cabinet. */
+:root[data-design-profile="retro"] #media-editor-timeline {
+  --reel-face: #30251c;
+  --reel-light: #fff2dc;
+  --reel-time: #e4c8a2;
+  --reel-amber: #ffb75e;
+  --editor-rule: #4b3b2d;
+  --editor-content: #1e1813;
+}
+:root[data-design-profile="retro"] #media-editor-timeline :is(.editor-scroll,.editor-selection,.editor-shortcuts) {
+  --ink: var(--reel-light);
+  --muted: var(--reel-time);
+  --accent: var(--reel-amber);
+  --editor-amber: var(--reel-amber);
+  --line: #534335;
+  --surface: #241c16;
+  --surface-alt: #392b20;
+  --control: #80664b;
+  color: var(--muted);
+}
+:root[data-design-profile="retro"] #media-editor-clock {
+  background: #21170e;
+  color: var(--reel-amber, #ffb75e);
+  border: 1px solid #805635;
+  box-shadow: inset 0 2px 3px #0007;
+}
+:root[data-design-profile="retro"] #media-editor-timeline .editor-label { background: var(--reel-face); }
+:root[data-design-profile="retro"] #media-editor-timeline .editor-tick { border-color: #937454; }
+:root[data-design-profile="retro"] #media-editor-timeline .editor-clip-filmstrip > span {
+  background: #674125;
+  color: var(--reel-light);
+  font-family: inherit;
+}
+:root[data-design-profile="retro"] #media-editor-timeline .editor-clip-filmstrip :is(img,canvas) { background: #17120f; }
+:root[data-design-profile="retro"] #media-editor-timeline .editor-band-spectrogram:has(.editor-waveform) .editor-track { background: #352314; }
+:root[data-design-profile="retro"] #media-editor-timeline .editor-waveform { color: #ffc677; }
+:root[data-design-profile="retro"] #media-editor-sheet .editor-band-samples :is(.review-switch,.review-dot:not(:empty)) {
+  background: #21180f;
+  box-shadow: inset 0 1px 3px #0006;
+}
+:root[data-design-profile="retro"] #editor-events .review-event {
+  background: var(--surface-alt);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+:root[data-design-profile="retro"] #editor-events .review-event[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
+  outline-color: var(--accent);
+}
+:root[data-design-profile="retro"][data-color-mode="light"] #editor-events .review-event {
+  border-inline-start-color: color-mix(in srgb, var(--mark-ink) 50%, #23180a);
+}
+:root[data-design-profile="retro"] #media-reference-comparison > summary {
+  font-size: .9rem;
+  padding-block: .6rem;
+}
+:root[data-design-profile="retro"] .reference-still,
+:root[data-design-profile="retro"] #media-editor-scroll { box-shadow: inset 0 2px 5px #0003; }

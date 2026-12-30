@@ -36,6 +36,25 @@ test("only valid full-track manifests supply a download handle", () => {
   assert.equal(isFaceMotionManifest({...manifest, endMs: 0}), false);
 });
 
+test("short manual measurements cover only their own half-open interval over the full track", async () => {
+  const override = {...page(1000, true), endMs: 1040};
+  const full = page(0);
+  let reads = 0;
+  const pages = createFaceMotionPages(manifest, async () => {
+    reads++;
+    return full;
+  }, () => {}, assert.fail, override);
+  assert.equal(pages.pageAt(1000, true), override);
+  assert.equal(pages.pageAt(1039, false), override);
+  assert.equal(reads, 0);
+  assert.equal(pages.pageAt(1040, true), undefined);
+  await flush();
+  assert.equal(pages.pageAt(1040, false), full);
+  assert.equal(pages.pageAt(999, false), full);
+  assert.equal(pages.pageAt(1000, false), override);
+  assert.equal(reads, 1);
+});
+
 test("preload exactly one next page, drop older pages and never move the live track for a snapshot", async () => {
   const f = fixture();
   f.tick(0); f.tick(40); f.tick(80);

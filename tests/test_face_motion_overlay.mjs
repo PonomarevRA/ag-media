@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {faceMotionLabel, paintFaceMotion} from "../web/face-motion-overlay.js";
+import {watchPausedSeeks} from "../web/editor-playback-controls.js";
 import {faceMotionAt, mountVideoOverlay, paintTechnicalFrame} from "../web/video-overlay.js";
 
 const oval = [[.25, .2], [.75, .2], [.5, .8]];
@@ -109,4 +110,101 @@ test("a standalone interval uses contained image dimensions, respects both switc
   assert.equal(visible.faceMotion, undefined);
   overlay.setFaceMotion(null);
   assert.equal(canvas.hidden, true);
+});
+
+test("a pause or late page keeps the presented contour until the next seek", t => {
+  let callback, visible, resize;
+  const ctx = drawing();
+  const video = Object.assign(new EventTarget(), {videoWidth: 400, videoHeight: 200,
+    clientWidth: 300, clientHeight: 300, currentTime: .92, paused: false,
+    requestVideoFrameCallback(fn) { callback = fn; return 1; },
+    cancelVideoFrameCallback() { callback = undefined; }});
+  const technical = Object.assign(new EventTarget(), {checked: true});
+  const contours = Object.assign(new EventTarget(), {checked: true});
+  const oldWindow = globalThis.window, oldObserver = globalThis.ResizeObserver;
+  globalThis.window = {devicePixelRatio: 1};
+  globalThis.ResizeObserver = class { constructor(fn) { resize = fn; } observe() {} };
+  t.after(() => { globalThis.window = oldWindow; globalThis.ResizeObserver = oldObserver; });
+  const overlay = mountVideoOverlay(video, {getContext: () => ctx}, {}, technical, value => { visible = value; },
+    null, null, {faceMotion: contours});
+  overlay.setFaceMotion(report);
+  callback(0, {mediaTime: .89998});
+  assert.equal(visible.faceMotion, frame);
+  // Same place, different person after the 950 ms cut. A late repaint must keep the original ID.
+  const hits = Array.from({length:20}, (_, i) => [[i, ...face.box, 0, i < 19 ? 15 : 17]]);
+  overlay.setData({timeline:{stepMs:50, frames:hits}}, []);
+  video.currentTime = .963;
+  video.paused = true;
+  video.dispatchEvent(new Event("pause"));
+  overlay.setFaceMotion(report);
+  resize();
+  assert.equal(visible.faceMotion, frame);
+  assert.equal(visible.faces[0][6], 15);
+  assert.equal(visible.timeMs, 900);
+  overlay.setData(null, []);
+  video.seeking = true;
+  video.dispatchEvent(new Event("seeking"));
+  assert.equal(visible.faceMotion, undefined);
+  video.seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+  assert.equal(visible.faceMotion.faces.length, 0);
+  callback(0, {mediaTime: .96});
+  assert.equal(visible.faceMotion.faces.length, 0);
+  // An occluded WebView fires seeked before the first useful presentation callback.
+  Object.assign(video, {webkitPresentationMode:"inline", currentSrc:"blob:local", currentTime:.92, seeking:true});
+  video.dispatchEvent(new Event("seeking"));
+  video.seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+  assert.equal(visible.faceMotion, undefined);
+  callback(0, {mediaTime: .25});
+  assert.equal(visible.faceMotion, undefined);
+  callback(0, {mediaTime: .90});
+  assert.equal(visible.faceMotion, frame);
+  video.dispatchEvent(new Event("seeking"));
+  video.dispatchEvent(new Event("seeked"));
+  assert.equal(visible.faceMotion, undefined);
+  video.readyState = 4;
+  video.dispatchEvent(new Event("pause"));
+  assert.equal(visible.faceMotion, frame);
+});
+
+test("a paused one-frame step across a cut rejects the old WebKit callback in both listeners", t => {
+  const prior = {timeMs:3337, endMs:3378, faces:[]};
+  const next = {timeMs:3378, endMs:3420, faces:[face]};
+  const callbacks = new Map();
+  let id = 0, visible, watchdog;
+  const video = Object.assign(new EventTarget(), {videoWidth:400, videoHeight:200, clientWidth:300,
+    clientHeight:300, currentSrc:"blob:local", webkitPresentationMode:"inline", currentTime:3.338, paused:true,
+    requestVideoFrameCallback(fn) { callbacks.set(++id, fn); return id; },
+    cancelVideoFrameCallback(key) { callbacks.delete(key); }});
+  const enabled = () => Object.assign(new EventTarget(), {checked:true});
+  const oldWindow = globalThis.window, oldObserver = globalThis.ResizeObserver;
+  globalThis.window = {devicePixelRatio:1};
+  globalThis.ResizeObserver = class { observe() {} };
+  t.after(() => { globalThis.window = oldWindow; globalThis.ResizeObserver = oldObserver; });
+  const overlay = mountVideoOverlay(video, {getContext:drawing}, {}, enabled(), value => { visible = value; },
+    null, null, {faceMotion:enabled()});
+  overlay.setFaceMotion({status:"ok",startMs:3337,endMs:3420,frames:[prior,next]});
+  t.after(watchPausedSeeks(video, {
+    setTimeout(fn) { watchdog = fn; }, clearTimeout() { watchdog = undefined; },
+  }));
+  /** Process the callbacks registered at the beginning of this presentation only. */
+  function present(mediaTime) {
+    for (const [key, fn] of [...callbacks]) {
+      if (callbacks.delete(key)) fn(0, {mediaTime});
+    }
+  }
+  video.currentTime = 3.379;
+  video.seeking = true;
+  video.dispatchEvent(new Event("seeking"));
+  video.seeking = false;
+  video.dispatchEvent(new Event("seeked"));
+  present(3.336667);
+  assert.equal(visible.faceMotion, undefined);
+  assert.equal(typeof watchdog, "function");
+  present(3.378375);
+  assert.equal(visible.faceMotion, next);
+  assert.equal(watchdog, undefined);
+  video.dispatchEvent(new Event("emptied"));
+  assert.equal(callbacks.size, 0);
 });

@@ -148,3 +148,16 @@ and OCR budget in both modes. Later interface crops, mosaics and object
 refinements keep their existing schedule. Parallel OCR is enabled by default
 and works with frame-change detection disabled. Set `parallelPrimaryOcr` to
 `false` in the **Frame Changes** mod settings to use sequential processing.
+
+## Track-OCR
+
+In the Frame Changes mod, choose assist mode and enable Track-OCR for
+brief changes to text and objects. For OCR reuse, install and select
+PP-OCRv5 and leave ag-container enabled. This feature is opt-in and may
+increase processing time on clips with frequent changes.
+
+The public worker keeps at most one detector input and output pair
+(up to 16 MiB per worker) within a continuous sequence. Different inputs
+run through the full detector. A seek, new region or shot resets reuse.
+Text recognition also uses a bounded pool and splits wide batches.
+No model weights or external SDK are included.

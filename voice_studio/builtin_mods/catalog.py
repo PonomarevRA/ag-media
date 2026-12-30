@@ -49,7 +49,7 @@ MODELS = tuple((key, row["name"], row["capability"], row["path"], row["license"]
 
 def resource_protocol(capability):
     """Separate compatible local artifacts from architecture-independent batch outputs."""
-    batch_vision = {'vision.ocr', 'vision.visual-batch', 'vision.scene-batch', 'vision.person-batch', 'vision.frame-changes'}
+    batch_vision = {'vision.ocr', 'vision.ocr-fallback', 'vision.visual-batch', 'vision.scene-batch', 'vision.person-batch', 'vision.frame-changes'}
     return capability.endswith('-resource') or capability.startswith('prosody.') or (
         capability.startswith('vision.') and capability not in batch_vision)
 
@@ -104,6 +104,8 @@ def manifests():
                                       'protocol': 'local-model-resource-v1' if resource_protocol(capability) else 'named-batch-result-v1'}})
     for item in result:
         key = item['id']
+        if key == 'builtin.picodet':
+            item['capabilities'][0]['default'] = False
         if key == GIGAAM_ID:
             from voice_studio.core.optional_runtime import runtime_path
             from voice_studio.provision.assets import GIGAAM
@@ -111,6 +113,15 @@ def manifests():
             item['description'] = 'Локальное распознавание русского. В режиме Авто язык сначала определяет Whisper.'
             item['availability']['files'] = [*(str(asset.path) for asset in GIGAAM),
                                              str(runtime_path("gigaam") / ".studio-ready")]
+        if key == 'builtin.tesseract':
+            item['capabilities'].append({'id': 'vision.ocr-fallback', 'kind': 'provider', 'default': False})
+        if key == 'builtin.pp-ocrv5':
+            from voice_studio.core.optional_runtime import runtime_path
+            from voice_studio.provision.assets import PP_OCRV5
+
+            item['description'] = 'PP-OCRv5 Mobile detector + eslav_PP-OCRv5_mobile_rec · CPU'
+            item['availability']['files'] = [*(str(asset.path) for asset in PP_OCRV5),
+                                             str(runtime_path("pp-ocrv5") / ".studio-ready")]
         if key == 'builtin.apple-translation':
             item['description'] = 'On-device text translation using language packs installed in macOS 26 or later.'
         if key == 'builtin.frame-changes':
@@ -120,7 +131,8 @@ def manifests():
                                 'adaptiveThreshold': False, 'compensateCamera': False, 'motionEvidence': False,
                                 'sampling': 'baseline', 'ocrBudget': 0, 'interfaceStateOcr': False,
                                 'smallUiControls': False, 'objectTrackContinuation': False, 'parallelPrimaryOcr': True,
-                                'trafficSignalRecovery': False, 'textTrackContinuation': False}
+                                'trafficSignalRecovery': False, 'textTrackContinuation': False,
+                                'trackOcr': False}
             item['settingsSchema']['properties'].update({
                 'mode': {'type': 'string', 'enum': ['measure', 'objects', 'assist'], 'title': 'Mode'},
                 'pixelThreshold': {'type': 'integer', 'minimum': 8, 'maximum': 96,
@@ -138,6 +150,10 @@ def manifests():
                 'objectTrackContinuation': {'type': 'boolean', 'title': 'Продолжение трека по слабой детекции'},
                 'textTrackContinuation': {'type': 'boolean', 'title': 'Продолжение треков надписей',
                                           'description': 'Ведёт рамки после OCR и перечитывает их при потере опоры.'},
+                'trackOcr': {'type': 'boolean', 'title': 'Track-OCR (эксперимент)',
+                             'description': 'В режиме assist ищет краткие изменения текста и предметов. '
+                                            'Для повторного использования результатов включите AG Container и установите PP-OCRv5. '
+                                            'Расход памяти и время анализа могут вырасти.'},
                 'trafficSignalRecovery': {'type': 'boolean', 'title': 'Мелкие светофоры',
                                           'description': 'Дополнительная проверка цветных областей. Действует и без поиска зон изменений.'},
                 'parallelPrimaryOcr': {'type': 'boolean', 'title': 'Параллельный OCR и поиск предметов',

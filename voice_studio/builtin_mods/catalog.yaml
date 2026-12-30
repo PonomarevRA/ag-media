@@ -165,6 +165,16 @@
       "installGroup": "vision"
     },
     {
+      "id": "picodet",
+      "name": "PicoDet-M 416",
+      "capability": "vision.objects",
+      "group": "objects",
+      "path": "vision/picodet_m_416.onnx",
+      "license": "PaddleDetection (Apache-2.0)",
+      "entrypoint": "vision/scene_objects.py:ObjectDetector",
+      "installGroup": "picodet"
+    },
+    {
       "id": "light-asd",
       "name": "Light ASD AVA",
       "capability": "vision.active-speaker",
@@ -201,6 +211,17 @@
       "path": null,
       "license": "Apple system framework",
       "entrypoint": "vision/scene_ocr.py:recognize"
+    },
+    {
+      "id": "pp-ocrv5",
+      "name": "PP-OCRv5 Mobile · eslav",
+      "capability": "vision.ocr-fallback",
+      "group": "video",
+      "path": "vision/pp-ocrv5/ch_PP-OCRv5_det_mobile.onnx",
+      "license": "Apache-2.0",
+      "entrypoint": "vision/pp_ocr.py:read_batch",
+      "installGroup": "pp-ocrv5",
+      "languages": ["ru", "en"]
     },
     {
       "id": "tesseract",

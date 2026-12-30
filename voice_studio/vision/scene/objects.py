@@ -21,6 +21,7 @@ class SceneObjects:
         from voice_studio.vision.object_appearance import ObjectAppearance
         from voice_studio.vision.scene_objects import ObjectDetector, calibrate_tiles, refine_drinkware
         from voice_studio.vision.small_object_pass import SmallObjectPass
+        from voice_studio.vision.scene.animal_review import AnimalReview
         from voice_studio.vision.traffic_signal_pass import TrafficSignalPass
 
         self.folder = folder
@@ -54,6 +55,7 @@ class SceneObjects:
             self.seconds += perf_counter() - started
         self.small = SmallObjectPass() if detector and request["objectSampling"] == "small-detail" else None
         self.appearance = ObjectAppearance()
+        self.review = AnimalReview(cv2)
 
     def samples(self):
         """
@@ -99,6 +101,7 @@ class SceneObjects:
                 else:
                     frame["objects"] = detector.detect(image, sectors=sectors)
             refined, correction = self.refine(detector, image, frame["objects"])
+            refined = self.review.check(image, frame, refined)
             frame["objects"] = refined
             if self.track:
                 self.tracking_raw[frame["timeMs"]] = (path, [*refined, *extra])
@@ -178,4 +181,6 @@ class SceneObjects:
             "objectFrames": sum(row["checked"] for row in checks),
             "objectModelRuns": self.detector.model_runs if self.detector else 0,
             "objectViewCacheHits": self.detector.cache_hits if self.detector else 0,
+            "objectVerification": {"provider": "picodet", "runs": self.review.runs,
+                                   "accepted": self.review.accepted},
         }

@@ -193,7 +193,8 @@ function providerRow(item, revision, change, reveal, view, trialLanguage = null)
   const detail = document.createElement("div");
   detail.dataset.agWidth = "content";
   detail.dataset.agWidthMinEm = "7";
-  detail.append(label("strong", item.name));
+  const title = item.capability === "vision.ocr-fallback" ? uiText("Резервный OCR") + " · " + item.name : item.name;
+  detail.append(label("strong", title));
   if (item.recommended) detail.append(label("em", uiText("Рекомендуется")));
   if (item.selected) detail.append(label("em", uiText("Выбрана")));
   detail.append(label("small", item.id + " · " + item.capability), label("small", modelFacts(item)));

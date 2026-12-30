@@ -1,4 +1,5 @@
 const paths = {
+  "cue-range": "M7 4H3v16h4M17 4h4v16h-4M9 8l6 4-6 4Z",
   edit: "m4 16 12-12 4 4L8 20H4v-4Zm10-10 4 4",
   check: "m5 12 4 4L20 5",
   search: "M16 16l5 5m-3-10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z",
@@ -8,10 +9,15 @@ const paths = {
   archive: "M3 4h18v5H3Zm2 5v11h14V9m-10 4h6",
   graph: "M7 7l10 4m0 2-10 4M7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm14 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM7 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
   pin: "m9 3 6 0-1 6 4 4H6l4-4-1-6Zm3 10v8",
+  waveform: "M2 12h4l3-8 5 16 3-8h5",
+  spectrogram: "M3 20h18M5 16V9m5 7V4m5 12v-6m5 6V6",
   voices: "M3 8v8m4-11v14m4-9v4m3-6v8m4-13v18m4-12v6",
   spell: "M3 15 7 4l4 11M5 10h4m5 8 3 3 5-6",
   info: "M12 10v7m0-10h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
   photo: "M3 4h18v16H3Zm0 12 5-5 5 5 3-3 5 5M16 8h.01",
+  compare: "M12 2v20M9 5H2v14h7M15 5h7v14h-7M2 15l4-4 3 3m6-2 2-2 5 5",
+  volume: "M3 9h4l5-4v14l-5-4H3Zm12-1a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
+  muted: "M3 9h4l5-4v14l-5-4H3Zm13 0 6 6m0-6-6 6",
   "face-check": "M9 9h.01M14 9h.01M9 14q2 2 4 0M20 11a9 9 0 1 0-8 10m3-3 3 3 5-6",
   "face-partial": "M9 9h.01M14 9h.01M8 14h6M20 11a9 9 0 1 0-8 10m3-3h7",
   "face-question": "M9 9h.01M14 9h.01M8 14h6M20 11a9 9 0 1 0-8 10m4-5a2 2 0 1 1 3 2v1m0 3h.01",
@@ -123,17 +129,22 @@ function attachStudioHelp(node) {
   };
 }
 
-/** Attach a non-interactive icon and let the action supply its accessible name. */
-export function attachStudioIcon(node) {
+/** Build a decorative glyph separately so changing its state never rebinds the button's hints. */
+export function createStudioIcon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");
   const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", paths[node.dataset.icon]);
+  path.setAttribute("d", paths[name]);
   svg.append(path);
-  node.prepend(svg);
+  return svg;
+}
+
+/** Attach a non-interactive icon and let the action supply its accessible name. */
+export function attachStudioIcon(node) {
+  node.prepend(createStudioIcon(node.dataset.icon));
   if (node.hasAttribute("data-help")) attachStudioHelp(node);
   else if (node.hasAttribute("data-hint")) attachStudioHint(node, node.dataset.hint || node.getAttribute("aria-label"));
 }

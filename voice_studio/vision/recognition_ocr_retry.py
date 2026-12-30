@@ -1,8 +1,10 @@
 """Retry empty OCR crops with photometric corrections and optional enlargement."""
 
+import os
 from pathlib import Path
 
 from voice_paths import temporary_directory
+from voice_studio.vision import track_ocr
 from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.recognition_input_policy import MEASUREMENT_LIMITS, RETRY_LIMITS, current_recognition_inputs
 
@@ -52,9 +54,27 @@ def prepared_ocr_job(job, folder, index, diagnostics):
     return stamp, target, bounds, corrected.shape[1], corrected.shape[0]
 
 
-def retry_empty_ocr(jobs, batches, read, scope):
+def select_retry_policy(stages, page_mode):
+    """Only bypass large full-image blanks after a clean PP-only batch in the pilot."""
+    if page_mode == 11 and stages == {"pp-ocrv5": "ok"} and (
+            track_ocr.use_graph() or os.getenv("AC13_RETRY") == "roi"):
+        return "roi"
+    return "all"
+
+
+def retry_candidate(job, lines, policy):
+    """Keep failures, small images and all cropped regions eligible for correction."""
+    if lines:
+        return False
+    _, _, bounds, width, height = job
+    return (policy != "roi" or lines is None or min(width, height) < 720
+            or tuple(bounds or ()) != (0, 0, 1, 1))
+
+
+def retry_empty_ocr(jobs, batches, read, scope, *, policy="all"):
     """Read a bounded set of corrected crops and retain original reads verbatim."""
-    eligible = [index for index, lines in enumerate(batches) if not lines][:MEASUREMENT_LIMITS["ocr"]]
+    eligible = [index for index, lines in enumerate(batches)
+                if retry_candidate(jobs[index], lines, policy)][:MEASUREMENT_LIMITS["ocr"]]
     if not eligible:
         return batches
     diagnostics = current_recognition_inputs()

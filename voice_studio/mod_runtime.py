@@ -26,7 +26,7 @@ LAYER_CAPABILITIES = {
     'audio': ('audio.classification',),
     'visual': ('vision.visual-batch', 'vision.faces', 'vision.face-embedding', 'vision.active-speaker', 'vision.expressions', 'vision.objects', 'vision.appearance', 'vision.frame-changes'),
     'people': ('vision.person-batch', 'vision.objects', 'vision.gaze', 'vision.segmentation'),
-    'scene': ('vision.scene-batch', 'vision.objects', 'vision.ocr', 'vision.frame-changes', 'vision.depth'),
+    'scene': ('vision.scene-batch', 'vision.objects', 'vision.ocr', 'vision.ocr-fallback', 'vision.frame-changes', 'vision.depth'),
     'object_review': ('vision.objects',),
 }
 
@@ -58,6 +58,12 @@ def _builtin(mod_id, capability, payload, settings):
         from voice_studio.vision.frame_changes import run_scan
         return run_scan(payload['inputs'], payload['folder'], payload['clockFilter'], settings)
     if '_call' in payload:
+        if capability == "vision.objects" and mod_id == "builtin.picodet":
+            from voice_studio.provision.assets import PICODET
+            from voice_studio.mods import ModError
+            if not PICODET[0].present():
+                raise ModError("Install PicoDet-M 416 before selecting it for object detection.")
+            return str(PICODET[0].path)
         return payload['_call']()
     operation = payload['_operation']
     if operation not in OPERATIONS:
@@ -230,6 +236,9 @@ def is_replacement(capability, default):
     """Check the frozen provider choice before allocating an optional native model."""
     snapshot = current_snapshot()
     selected = snapshot.selected(capability, default=default)
+    # NanoDet tensor, Metal and region caches are incompatible with PicoDet's four feature levels.
+    if capability == "vision.objects" and selected == "builtin.picodet":
+        return True
     return not builtin_provider(snapshot, capability, selected)
 
 
@@ -291,10 +300,34 @@ def run_provenance(snapshot):
             for record in snapshot.provenance()]
 
 
+def animal_review_asset(snapshot):
+    """Allow optional cross-checks only with enabled builtins and no manual selection."""
+    from voice_studio.provision.assets import PICODET
+
+    if "vision.objects" in snapshot.to_wire()["selections"]:
+        return None
+    enabled = {entry["modId"] for entry in snapshot.provenance(["vision.objects"])
+               if entry.get("origin") == "builtin" and entry.get("enabled")}
+    if {"builtin.nanodet", "builtin.picodet"} <= enabled and PICODET[0].present():
+        return PICODET[0]
+    return None
+
+
 def layer_fingerprint(name):
     """Invalidate only the native layer whose provider selection/settings changed."""
     snapshot = current_snapshot()
     fingerprint = snapshot.fingerprint(LAYER_CAPABILITIES.get(name, ()))
+    if name == "scene":
+        from voice_studio.vision.pp_ocr import ready
+        from voice_studio.vision.ocr_fallback import pilot_profile
+        fingerprint += ":pp-ocrv5=" + str(ready()) + pilot_profile()
+        asset = animal_review_asset(snapshot)
+        if asset:
+            fingerprint += ":animal-review-v1=" + str(_resource_stamp(asset.path))
+    if name in ("scene", "visual"):
+        from voice_studio.vision.track_ocr import enabled
+        if enabled() or os.getenv("AC20_FLASH") == "1":
+            fingerprint += ":short-pulse-v1"
     if name == "scene" and snapshot.to_wire()["mods"].get("builtin.frame-changes", {}).get(
             "settings", {}).get("trafficSignalRecovery") is True:
         return fingerprint + ":traffic-signal-recovery-v2"

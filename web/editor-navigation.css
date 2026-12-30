@@ -1,0 +1,125 @@
+/* Keep search outside the scrollport so navigating a long transcript retains the input. */
+#media-result > .editor-panel-heading { display: flex; align-items: center; gap: .35rem; }
+#media-result #editor-inspector-title { flex: 1 1 auto; margin-inline-end: auto; }
+#media-result #cue-search-toggle { flex: none; }
+#cue-search-toggle[aria-expanded=true], #media-editor-clock[data-selected] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+#cue-search:not([hidden]) {
+  flex: none;
+  padding: .4rem .65rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+#cue-search #cue-query {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.2em;
+  padding: .3em .6em;
+  font-size: .94rem;
+  border: 1px solid var(--control);
+  border-radius: var(--profile-radius, 5px);
+  color: var(--ink);
+  background: var(--surface-alt);
+}
+#cue-search > div { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding-block-start: 5px; }
+#cue-search-count {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: .84rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+#cue-previous svg { transform: rotate(180deg); }
+#cue-search button.studio-icon { flex: none; min-width: 32px; min-height: 32px; padding: 4px; border: 0; box-shadow: none; }
+#cue-search button.studio-icon:hover { background: var(--surface-alt); }
+#media-segments [data-match] .transcript-message-speech { box-shadow: -3px 0 var(--accent); }
+::highlight(transcript-hit) { color: #241807; background-color: #ffdc79; }
+#transcript-material-save[hidden] + #transcript-save-info { display: none; }
+#transcript-save-info { font-size: .82rem; line-height: 1.4; margin-block: .35rem; }
+
+/* Selection belongs to playback. No additional row is allocated below the picture. */
+#editor-transport .editor-transport-clock {
+  min-inline-size: 0;
+  min-block-size: 32px;
+  padding: 2px 5px;
+  color: var(--ink);
+  font: .82rem/1.4 ui-monospace, monospace;
+  background: transparent;
+  box-shadow: none;
+  border: 1px solid var(--line);
+  border-radius: var(--profile-radius, 5px);
+}
+#media-editor-clock:hover { border-color: var(--accent); }
+#editor-transport .editor-seek {
+  background: linear-gradient(90deg, transparent var(--range-start), var(--accent) var(--range-start) var(--range-end), transparent var(--range-end)) bottom / 100% 3px no-repeat;
+}
+.editor-range-band {
+  position: absolute; inset-block: 0;
+  min-width: 2px;
+  border-inline: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  pointer-events: none;
+}
+#review-range {
+  inline-size: min(29rem, 96vw);
+  max-inline-size: calc(100vw - 16px);
+  max-block-size: 92dvh;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: min(1rem, 4vw);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--profile-radius, 10px);
+  overflow-wrap: anywhere;
+}
+#review-range::backdrop { background: rgb(0 0 0 / .54); }
+#review-range header, #review-range .range-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .45rem;
+  flex-wrap: wrap;
+}
+#review-range header h3 { margin: 0; flex: 1 1 10ch; }
+#review-range .range-line { align-items: stretch; }
+#review-range .range-line:has(input) button { flex: 1 1 8em; }
+#review-range header, #range-jump { padding-bottom: .75rem; border-bottom: 1px solid var(--line); }
+#review-range form, #review-range .range-pair {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: .5rem;
+  margin: 0;
+}
+#review-range form { padding-top: .75rem; }
+#review-range .range-line input {
+  flex: 1 1 11ch;
+  font: 1rem/1.3 ui-monospace, monospace;
+  padding: .48em;
+  min-inline-size: 0;
+  width: 100%;
+  color: var(--ink);
+  background: var(--surface-alt);
+  border: 1px solid var(--control);
+  border-radius: var(--profile-radius, 5px);
+}
+#review-range .range-line button {
+  flex: 1 0 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+  padding: .45em .65em;
+}
+#review-range :is(small, p) { display: block; margin: 0; font-size: .88rem; line-height: 1.45; }
+#range-error:not(:empty) { color: var(--ink); border-left: .2rem solid var(--accent); padding: .5rem; }
+@media (max-width: 24rem) {
+  #review-range .range-line input { flex-basis: 100%; padding-inline: .3em; }
+  #review-range .range-line button { padding-inline: .3em; }
+  #media-result > .editor-panel-heading { padding-inline: .25rem; }
+}
+@media (pointer:coarse) {
+  #cue-search button.studio-icon, #editor-transport .editor-transport-clock, #review-range button { min-block-size: 44px; min-inline-size: 44px; }
+}

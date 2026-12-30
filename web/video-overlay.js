@@ -8,6 +8,10 @@ import {prepareRgbGrid, paintRgbGrid} from "./video-color-grid.js";
 import {prepareTextureGrid, paintTextureGrid} from "./video-texture-grid.js";
 import {uiComponentLabel} from "./video-ui-components.js";
 
+import {marksInside} from "./editor-observations.js";
+import {matchesSeekFrame, setSeekFrameLookup} from "./editor-playback-controls.js";
+import {paintIsolated, paintMeasuredMarks, reviewFrame} from "./editor-marks.js";
+
 export const FRAME_COLORS = Object.freeze({
   face: "#f5f1e8", speech: "#ffb34e", body: "#70dddb", object: "#99e198", text: "#c7adfb",
   interface: "#98bfff", change: "#ffdf66", graphic: "#ff9ddc",
@@ -948,10 +952,17 @@ export function previewChangeRegions(exact, inspected, cuts, time) {
   return visible;
 }
 
+/** Resolve the one-based shot number in both the full monitor and an isolated selection. */
+function shotAtTime(cuts, timeMs) {
+  if (!cuts.length) return null;
+  const count = after(cuts, timeMs, value => value);
+  return Math.max(1, cuts[0] > 0 ? count + 1 : count);
+}
+
 /** Share the MP4 layout with the monitor. Only live and frozen previews pass face contours. */
 export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, timeMs, width, height,
                                     selected, textFrames = [], lookups, onFrame, panelFrames = [], objectTracks = null,
-                                    changes = [], faceMotion) {
+                                    changes = [], faceMotion, review) {
   const bounds = [0, 0, width, height];
   const {faces, phrase, speakerFace, speakingFaces} = frameAnnotation(evidence, phrases, timeMs, lookups);
   const overlap = phrase && (mixedSpeakerLabel(phrase, timeMs) ||
@@ -963,11 +974,19 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   const panelFrame = selected?.panelChecked ? selected : sceneFrameAt(panelFrames, cuts, timeMs, PANEL_RADIUS_MS);
   const panels = panelFrame?.interfaces?.filter(panel => panel?.panelType === "mobile-ui" || panel?.panelType === "ui") ?? [];
   const graphicPanel = graphicPanelAt(panelFrames, cuts, timeMs, selected);
-  const objects = selected
+  let objects = selected
     ? objectMarks.filter(item => !DISPLAY_LABELS.has(item.label) || !coveredByPanel(item.box, panels, .9))
     : prominentMarks(objectMarks, panels, OBJECT_LIMIT);
-  const text = selected ? textFrame.text : prominentMarks(textFrame?.text, panels, TEXT_LIMIT);
-  if (selected) drawScene(ctx, {...selected, objects}, bounds);
+  let text = selected ? textFrame.text : prominentMarks(textFrame?.text, panels, TEXT_LIMIT);
+  if (review?.points) {
+    objects = review.points.filter(point => point.kind === "object");
+    text = review.points.filter(point => point.kind === "text");
+    // Keep legacy detections that do not provide sample tracks, only on their measured frame.
+    if (!objectTracks && nearbyFrame?.timeMs === Math.round(timeMs) && !review.solo) {
+      objects = nearbyFrame.objects ?? [];
+      drawObjects(ctx, objects, width, height);
+    }
+  } else if (selected) drawScene(ctx, {...selected, objects}, bounds);
   else {
     drawObjects(ctx, objects, width, height);
     drawTextRegions(ctx, text, width, height);
@@ -994,12 +1013,14 @@ export function paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, cuts, t
   const speaker = phrase && effectiveSpeaker(phrase);
   const speechLabel = overlap ?? (speaker ? uiText`Спикер ${speaker}` : null);
   if (phrase) drawCaption(ctx, phrase, anchored, width, height, speechLabel, labels);
+  const suppressed = review?.points ? paintMeasuredMarks(ctx, review, width, height, faces, phrase) : 0;
   const personSample = onFrame && personSampleAt(evidence?.editorTimeline?.personPilot?.samples ?? [],
     cuts, timeMs, lookups?.personCuts);
   onFrame?.({
     timeMs, faces, marks, speakingFaces, phrase, speechLabel, faceMotion,
+    observations: review?.points, suppressed,
     personCount: personSample?.count ?? null, personSample,
-    shot: cuts.length ? Math.max(1, after(cuts, timeMs, value => value) + (cuts[0] > 0 ? 1 : 0)) : null,
+    shot: shotAtTime(cuts, timeMs),
     objects, text, panels: graphicPanel ? [...panels, graphicPanel] : panels, changes: frameChanges, graphics,
     panelTimeMs: panelFrame?.timeMs, objectTimeMs: nearbyFrame?.timeMs,
     depthPairs: nearbyFrame?.depthPairs,
@@ -1166,14 +1187,25 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   let changesAt = intervalLookup();
   let graphicsAt = regionLookup();
   let pending;
+  let presentedMs;
+  let waitingForImage = false;
   let currentFrame;
   let inspected;
+  let review;
+  let activePage;
+  let onPage;
   let faceMotion;
+  setSeekFrameLookup(video, selectedFaceMotion);
 
   /** Gate both the overlay and the metadata on the same two switches. */
   function selectedFaceMotion(timeMs, live = false) {
     if (!toggle.checked || !frameToggles.faceMotion?.checked) return;
     const page = faceMotion?.pageAt ? faceMotion.pageAt(timeMs, live) : faceMotion;
+    if (live && activePage !== page) {
+      activePage = page;
+      // Never rebuild the timeline while a canvas is painting or after the source changes.
+      queueMicrotask(() => { if (activePage === page) onPage?.(page); });
+    }
     return faceMotionAt(page, timeMs);
   }
 
@@ -1238,7 +1270,7 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   }
 
   /** Redraw when the media clock, monitor dimensions or technical layers change. */
-  function paint(time = video.currentTime, nativeFrame = false) {
+  function paint(time = video.currentTime) {
     const width = video.clientWidth;
     const height = video.clientHeight;
     if (canvas.hidden || !video.videoWidth || width < 80 || !height) return;
@@ -1251,20 +1283,33 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height);
-    const timeMs = time * 1000;
+    // A pause or late page can occur across a cut. Use a single presented clock for the
+    // contour, the coarse face ID and its label, even if the player clock has advanced.
+    const followFrame = faceMotion && frameToggles.faceMotion?.checked && presentedMs !== undefined;
+    const timeMs = followFrame ? presentedMs : time * 1000;
     const [left, top, imageWidth, imageHeight] = imageBounds(video, width, height);
     const selected = sceneFrame && video.paused && Math.abs(timeMs - sceneFrame.timeMs) < 120 ? sceneFrame : null;
     ctx.translate(left, top);
     const boundaries = sceneCuts ?? (cuts.length ? cuts : inferredCuts);
-    const structuralDetails = frameAnalysis(ctx, imageWidth, imageHeight, boundaries, timeMs);
-    // Decoder PTS are rounded to ms. A native frame callback can be a fraction of a ms earlier.
-    const contours = video.seeking ? undefined : selectedFaceMotion(nativeFrame ? Math.round(timeMs) : timeMs, true);
-    paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, boundaries, timeMs,
+    const structuralDetails = review?.mode === "selection" ? {} :
+      frameAnalysis(ctx, imageWidth, imageHeight, boundaries, timeMs);
+    const contours = video.seeking || waitingForImage ? undefined : selectedFaceMotion(timeMs, true);
+    const layer = reviewFrame(review, timeMs, contours, inspected);
+    if (layer.solo) {
+      const phrase = paintIsolated(ctx, layer, imageWidth, imageHeight, timeMs, phrases);
+      if (phrase) drawCaption(ctx, phrase, null, imageWidth, imageHeight, null, []);
+      const suppressed = paintMeasuredMarks(ctx, layer, imageWidth, imageHeight, [], phrase);
+      presentFrame({timeMs, shot: shotAtTime(boundaries, timeMs), observations: layer.points, suppressed,
+        faceMotion: layer.contours, phrase,
+        faces: [], marks: new Map(), speakingFaces: [], panels: [], changes: [], graphics: [],
+        objects: layer.points.filter(point => point.kind === "object"),
+        text: layer.points.filter(point => point.kind === "text")});
+    } else paintTechnicalFrame(ctx, evidence, phrases, sceneFrames, boundaries, timeMs,
                         contours ? imageWidth : Math.round(imageWidth), contours ? imageHeight : Math.round(imageHeight),
                         selected, textFrames, lookups,
                         frame => presentFrame({...frame, ...structuralDetails}),
-                        panelFrames, objectTracks, visibleChanges(timeMs), contours);
-    if (Array.isArray(inspected?.box) && Math.abs(timeMs - inspected.timeMs) < 100) {
+                        panelFrames, objectTracks, visibleChanges(timeMs), layer.contours, review ? layer : undefined);
+    if (!inspected?.sampleId && Array.isArray(inspected?.box) && Math.round(timeMs) === inspected.timeMs) {
       const [x, y, w, h] = inspected.box;
       ctx.strokeStyle = FRAME_COLORS[inspected.kind] ?? SPEAKING;
       ctx.lineWidth = 3;
@@ -1272,8 +1317,9 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     }
   }
 
-  function schedule() {
-    if (pending !== undefined || canvas.hidden || video.paused || video.ended) return;
+  function schedule(once = false) {
+    if (pending !== undefined || canvas.hidden || video.ended) return;
+    if (video.paused && !(once === true && frameCallbacks && faceMotion)) return;
     if (frameCallbacks) {
       pending = video.requestVideoFrameCallback((_, frame) => tick(frame.mediaTime));
     } else {
@@ -1284,8 +1330,22 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   /** Advance from the native presentation clock, or the ordinary player clock on older hosts. */
   function tick(time) {
     pending = undefined;
-    paint(time, frameCallbacks);
-    schedule();
+    if (video.seeking) return;
+    // Ignore queued frames from before a seek, or throttled callbacks from a hidden view.
+    const stale = waitingForImage ? !matchesSeekFrame(video, video.currentTime, time)
+      : Math.abs(time - video.currentTime) > .1;
+    if (stale) {
+      presentedMs = undefined;
+      paint();
+      schedule(true);
+      return;
+    }
+    waitingForImage = false;
+    if (frameCallbacks) presentedMs = Math.round(time * 1000);
+    paint(time);
+    // A paused decoder can deliver one more presentation after the seeked event.
+    // Native callbacks sleep between frames. Never poll a paused video with animation frames.
+    schedule(true);
   }
 
   function cancel() {
@@ -1323,6 +1383,8 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     canvas.hidden = !available || !toggle.checked;
     if (canvas.hidden) {
       cancel();
+      presentedMs = undefined;
+      waitingForImage = false;
       presentFrame(null);
     }
     else {
@@ -1341,6 +1403,12 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
     const xRatio = (event.clientX - rect.left - left) / width;
     const yRatio = (y - top) / height;
     if (!Number.isFinite(xRatio + yRatio) || xRatio < 0 || xRatio > 1 || yRatio < 0 || yRatio > 1) return;
+    const samples = marksInside(currentFrame.observations ?? [], xRatio, yRatio);
+    if (samples.length) {
+      event.preventDefault();
+      onInspect(samples[0].kind, currentFrame, {samples: [samples[0]]});
+      return;
+    }
     const mark = frameMarkAt(currentFrame, xRatio, yRatio);
     if (!mark) return;
     event.preventDefault();
@@ -1348,7 +1416,21 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   });
   toggle.addEventListener("change", update);
   frameToggles.faceMotion?.addEventListener("change", update);
-  video.addEventListener("seeking", () => { if (faceMotion) paint(); });
+  /** Drop the previous image clock before seeking, even if the new page is already cached. */
+  function resetClock() {
+    cancel();
+    presentedMs = undefined;
+    waitingForImage = false;
+  }
+  video.addEventListener("emptied", resetClock);
+  video.addEventListener("seeking", () => {
+    resetClock();
+    // WebKit may report seeked with the old pixels still visible. Do not draw a new face on them.
+    waitingForImage = Boolean(faceMotion && !canvas.hidden && frameCallbacks && video.paused &&
+      "webkitPresentationMode" in video && video.currentSrc.startsWith("blob:"));
+    if (faceMotion) paint();
+    schedule(true);
+  });
   changeToggle?.addEventListener("change", update);
   const analysisControls = controls.map(([, control]) => control);
   if (frameToggles.rgb) analysisControls.push(frameToggles.rgb);
@@ -1360,19 +1442,41 @@ export function mountVideoOverlay(video, canvas, options, toggle, onFrame, chang
   }
   for (const event of ["loadedmetadata", "emptied", "error"]) video.addEventListener(event, update);
   video.addEventListener("play", schedule);
+  video.addEventListener("timeupdate", () => {
+    if (!faceMotion || !frameCallbacks || video.seeking || canvas.hidden) return;
+    if (presentedMs !== undefined && Math.abs(video.currentTime * 1000 - presentedMs) <= 100) return;
+    presentedMs = undefined;
+    paint();
+  });
   for (const event of ["seeked", "pause", "ended"]) {
     video.addEventListener(event, () => {
+      // A hidden WKWebView can finish decoding and pause before delivering a frame callback.
+      // In this case the settled media clock is the only available timestamp.
+      if (event === "pause" && !video.seeking && video.readyState >= 2) waitingForImage = false;
       paint();
-      if (video.paused || video.ended) cancel();
+      if (video.ended || (video.paused && !frameCallbacks)) cancel();
+      else schedule(true);
     });
   }
   new ResizeObserver(() => paint()).observe(video);
 
   return {
+    /** The interactive monitor owns filters separately from the exported video. */
+    review(next) { review = next; paint(); },
     /** Draw the pin only beside its measured time, leaving the exported overlays untouched. */
     setInspection(target) { inspected = target; paint(); },
     /** Install or clear the opt-in interval independently of normal analysis updates. */
-    setFaceMotion(report) { faceMotion = report; update(); },
+    setFaceMotion(report) {
+      faceMotion = report;
+      if (!report) waitingForImage = false;
+      if (!report && activePage) {
+        activePage = undefined;
+        queueMicrotask(() => { if (!faceMotion) onPage?.(null); });
+      }
+      update();
+    },
+    /** Expose only the currently decoded contour window to the point tracks. */
+    watchPage(callback) { onPage = callback; },
     exportBody(source, toneMap = false) {
       if (!video.videoWidth || !Number.isFinite(video.duration)) {
         throw new Error(uiText("Дождись загрузки предпросмотра."));

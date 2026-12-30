@@ -6,6 +6,15 @@ from voice_studio.graph.media_graph_model import build_graph
 
 
 class MediaGraphModelTests(TestCase):
+    def test_picodet_source_is_preserved_on_the_object_node(self):
+        """The graph must identify the detector which supplied this observation."""
+        report = {"sceneEvidence": {"stages": {"picodet": "ok"}, "frames": [
+            {"timeMs": 100, "objects": [{"label": "cup", "box": [.1, .1, .2, .2]}]}]}}
+        graph = build_graph(report, kind="video", duration_ms=1000)
+        node = next(n for n in graph["nodes"] if n["kind"] == "object_observation")
+        self.assertEqual(node["data"]["source"], "picodet")
+        self.assertEqual(node["data"]["rawLabel"], "cup")
+
     def test_unbound_visible_face_keeps_its_own_profile_attributes_without_speech_identity(self):
         report = {"videoEvidence": {"editorTimeline": {
             "faceAttributes": {"17": {"age": 31, "ageSource": "measured-model", "ageSamples": 2}},

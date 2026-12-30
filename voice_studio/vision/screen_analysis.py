@@ -11,6 +11,8 @@ from time import perf_counter
 import cv2
 import numpy as np
 
+from voice_studio.vision.image_status import ocr_status
+from voice_studio.vision.ocr_fallback import ocr_fingerprint
 from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.scene_ocr import FULL, TESSDATA, pixel_view, recognize
 from voice_studio.vision.frame_change_panels import SplitPanelProbe
@@ -544,7 +546,7 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
         fingerprint = sha256(pixels.tobytes())
         fingerprint.update(json.dumps(
             [mode, scope["box"], width, height, pixels.shape, include_ui, include_objects, include_qr, 11,
-             RECOGNITION_INPUT_REVISION, adaptive_inputs_enabled()],
+             RECOGNITION_INPUT_REVISION, adaptive_inputs_enabled(), ocr_fingerprint()],
         ).encode())
         cache_path = Path(session_dir) / (fingerprint.hexdigest() + ".json")
         if result := cached_layout(cache_path):
@@ -580,7 +582,7 @@ def screenshot_layout(source, mode="full", region=None, session_dir=None, work_d
         from voice_studio.vision.image_status import ocr_coverage
         result["uiStatus"] = ocr_coverage(statuses, has_lines=bool(lines))
     if cache_path and result.get("objectStatus", "ok") == result.get("qrStatus", "ok") == "ok" and all(
-        statuses.get(f"{prefix}tesseract", statuses.get(f"{prefix}apple-vision", "ok")) == "ok"
+        ocr_status(statuses, prefix) == "ok"
         for prefix in ("", "controls-", "tiles-")
     ):
         save_layout(cache_path, result)

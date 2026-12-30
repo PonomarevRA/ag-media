@@ -47,6 +47,25 @@
   border-radius: .38rem;
 }
 .analysis-review-dialog textarea { resize: vertical; }
+.analysis-search-filters, .analysis-search-pages:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin-top: .6rem;
+}
+.analysis-search-filters button, .analysis-search-pages button {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline: .6em;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.analysis-search-filters [aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--surface-alt);
+  box-shadow: inset 0 -3px currentColor;
+}
 .analysis-review-dialog [role="status"] { margin: 0; }
 .analysis-review-dialog [role="status"]:not(:empty) { margin: .35rem 0; }
 .analysis-review-dialog form { display: grid; gap: .65rem; margin-block: .85rem; }

@@ -12,8 +12,8 @@ function covers(page, timeMs) {
   return page && page.startMs <= timeMs && timeMs < page.endMs;
 }
 
-/** Keep only the displayed page and one lookahead. Snapshot reads never move the live playhead. */
-export function createFaceMotionPages(manifest, request, refresh, failed) {
+/** Keep the displayed page, one lookahead and at most one explicit short override. */
+export function createFaceMotionPages(manifest, request, refresh, failed, interval = null) {
   let current, next, pending, prefetchedAt;
   let blocked = false;
 
@@ -56,6 +56,8 @@ export function createFaceMotionPages(manifest, request, refresh, failed) {
 
   /** Read synchronously during painting, and initiate only the missing live request. */
   function pageAt(timeMs, live) {
+    // Outside a successful spot check resume the full track, never stretch the last face.
+    if (covers(interval, timeMs)) return interval;
     if (!Number.isFinite(timeMs) || !covers(manifest, timeMs)) return;
     if (!live) {
       if (covers(current, timeMs)) return current;

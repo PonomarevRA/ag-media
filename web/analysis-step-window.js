@@ -7,6 +7,7 @@ const retryNames = new Map([
   ["geometry", "Грани и перспектива"],
   ["rhythm", "Ритмы в кадре"],
   ["backtrack", "Уточнение начала треков"],
+  ["face-motion", "Контуры лица, глаз и губ"],
 ]);
 
 /** Show a measured step in the same working-window and recovery system as object details. */

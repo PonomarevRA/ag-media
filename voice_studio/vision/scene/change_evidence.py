@@ -1,7 +1,9 @@
 """Reconcile frame-change observations with the final cuts and targeted OCR."""
 
 from contextlib import nullcontext
+import os
 
+from voice_studio.vision import track_ocr
 
 def augment_samples(plan, frames, cuts, native_cuts, shot_starts, changes):
     """
@@ -45,6 +47,10 @@ def recognize_changes(detector, samples, frames, folder, interfaces, ocr, recogn
     if any(sample.get("changeRecognitionRegions") for sample in samples):
         with ocr.targeted() if ocr is not None else nullcontext():
             change_recognition = recognize_change_regions(detector, samples, folder, recognize=recognize)
+        if (ocr is None and track_ocr.use_graph()
+                and os.getenv("VOICE_SCENE_OCR", "auto") == "auto"):
+            from voice_studio.vision.scene.temporal_context import inspect
+            change_recognition["temporalContext"] = inspect(samples, folder)
     return change_objects, change_recognition
 
 

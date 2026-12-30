@@ -17,6 +17,10 @@
   <link rel="stylesheet" href="/dub-chat.css">
   <link rel="stylesheet" href="/trial-workspace.css">
   <link rel="stylesheet" href="/listening.css">
+  <link rel="stylesheet" href="/editor-review.css">
+  <link rel="stylesheet" href="/editor-navigation.css">
+  <link rel="stylesheet" href="/video-reference-comparison.css">
+  <link rel="stylesheet" href="/editor-retro.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -378,6 +382,10 @@
                 <label class="inline-check" data-ag-width="content" data-ag-width-min-em="5"><input id="media-face-contours" type="checkbox"
                   aria-describedby="media-face-contours-note"> Контуры лица, глаз и губ</label>
                 <small id="media-face-contours-note" class="muted" data-ag-width="content" data-ag-width-min-em="5">Всё видео по частям. В мониторе можно отдельно проверить короткий фрагмент.</small>
+                <div id="media-contour-update" class="media-layer-action" data-ag-width="fill" hidden>
+                  <small id="media-contour-state" role="status"></small>
+                  <button type="button" id="media-contour-run" class="primary" aria-describedby="media-contour-state">Построить контуры</button>
+                </div>
                 <label class="inline-check"><input id="media-scene" type="checkbox" checked aria-controls="media-object-options"> Сцена: надписи, предметы и камера</label>
                 <label class="inline-check"><input id="media-geometry" type="checkbox" checked> Грани и перспектива</label>
                 <label class="inline-check"><input id="media-rhythm" type="checkbox" checked> Ритмы в кадре</label>
@@ -403,9 +411,18 @@
           </div>
         </section>
       </section>
+      <div id="media-settings-update" class="media-layer-action" data-ag-width="fill" hidden>
+        <span id="media-settings-state" role="status"></span>
+        <button type="button" class="primary" id="media-settings-run" aria-describedby="media-settings-state">Применить настройки</button>
+      </div>
       <details id="media-stage-options" class="capture-options media-stage-options" data-ag-width="fill">
         <summary>Этапы и повтор анализа</summary>
         <div class="media-stage-panel" data-ag-width="fill">
+          <div id="media-stage-current" class="media-layer-action" data-ag-width="fill" hidden>
+            <strong id="media-stage-file"></strong>
+            <button type="button" id="media-stage-contours">Построить контуры</button>
+            <button type="button" id="media-stage-settings">Повторить с текущими настройками</button>
+          </div>
           <label class="inline-check"><input id="media-stage-manual" type="checkbox"> При загрузке выполнять только выбранные этапы</label>
           <p class="muted" data-ag-width="content" data-ag-width-min-em="7">Необходимые зависимости выполняются автоматически. Готовые незатронутые слои сохраняются; устаревшие помечаются для пересчёта.</p>
           <div id="media-stage-choices" class="media-stage-choices" data-ag-width="fill"></div>
@@ -460,6 +477,7 @@
       <section id="media-analysis" class="media-analysis capture-options" aria-labelledby="media-analysis-title" data-ag-width="fill" hidden>
         <header class="media-analysis-heading" data-ag-width="fill">
           <h3 id="media-analysis-title">Ход анализа <span id="media-analysis-elapsed" class="muted mono"></span></h3>
+          <button type="button" id="media-analysis-expand" hidden aria-expanded="false" aria-controls="media-analysis-stages">Показать этапы</button>
           <button id="media-analysis-cancel" class="studio-icon studio-quiet-action" type="button" aria-label="Отменить анализ"
                   data-icon="close" data-hint hidden></button>
         </header>
@@ -468,11 +486,37 @@
         <progress id="media-analysis-meter" max="100" aria-label="Приблизительный прогресс анализа"></progress>
       </section>
       <details id="media-dialogue-audit" class="capture-options" data-ag-width="fill" hidden></details>
+      <dialog id="editor-snapshot-dialog" aria-labelledby="editor-snapshot-title">
+        <form method="dialog"><h3 id="editor-snapshot-title">Снимок кадра</h3><button type="submit">Закрыть</button></form>
+        <canvas aria-labelledby="editor-snapshot-info"></canvas>
+        <p id="editor-snapshot-info" role="status"></p>
+        <label class="inline-check"><input type="checkbox" id="editor-snapshot-bare"> Без разметки</label>
+        <button type="button" id="editor-snapshot-save">Сохранить PNG</button>
+      </dialog>
+      <dialog id="editor-measurements" aria-labelledby="editor-measurement-title">
+        <form method="dialog"><h3 id="editor-measurement-title">Измерения</h3><button type="submit">Закрыть</button></form>
+        <div></div>
+      </dialog>
       <div class="editor-workbench" data-ag-width="fill">
         <section class="editor-preview" data-ag-width="content" data-ag-width-min-em="9" aria-labelledby="editor-monitor-title">
           <header class="editor-panel-heading" data-ag-width="fill">
             <h3 id="editor-monitor-title">Монитор</h3>
             <span id="editor-source-name"></span>
+            <label id="editor-mode-picker" class="studio-icon" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M1 7 10 2l9 5-9 5zm0 5 9 5 9-5M1 17l9 5 4-2.2"/>
+                <path d="m16 18 3.5 3.5L23 18"/>
+              </svg>
+              <select id="editor-overlay-mode" aria-label="Слой монитора">
+                <option value="original">Оригинал</option>
+                <option value="selection">Выбор</option>
+                <option value="technical" selected>Технический</option>
+              </select>
+            </label>
+            <button type="button" id="editor-snapshot" class="studio-icon" data-icon="photo" data-hint
+                    aria-label="Снимок кадра" aria-haspopup="dialog" hidden></button>
+            <button type="button" id="editor-reference-toggle" class="studio-icon" data-icon="compare" data-hint
+                    aria-label="Сравнение кадров" aria-controls="media-reference-comparison" aria-expanded="false" hidden></button>
             <button id="editor-monitor-fullscreen" class="studio-icon editor-monitor-fullscreen" type="button"
                     aria-label="Полноэкранный просмотр" aria-controls="editor-monitor-picture editor-transport"
                     aria-pressed="false" data-icon="monitor-fullscreen" data-hint hidden></button>
@@ -482,7 +526,7 @@
           </header>
           <div id="editor-monitor-picture" class="media-monitor" data-ag-width="fill">
             <div class="media-video" data-ag-width="content" data-ag-width-min-em="5">
-              <video id="media-preview" aria-label="Предпросмотр видео" controls controlslist="nofullscreen"
+              <video id="media-preview" tabindex="0" aria-label="Предпросмотр видео" controlslist="nofullscreen"
                      playsinline preload="metadata" hidden></video>
               <canvas id="media-overlay" aria-hidden="true" hidden></canvas>
             </div>
@@ -492,6 +536,8 @@
                 <h4 id="media-frame-title">Данные кадра</h4>
                 <span data-frame-time></span>
               </header>
+              <div id="editor-events" hidden></div>
+              <small id="editor-hidden-count" hidden></small>
               <dl></dl>
               <p data-frame-face-motion data-ag-width="content" data-ag-width-min-em="4" hidden></p>
               <p data-frame-depth hidden></p>
@@ -500,8 +546,52 @@
             </aside>
           </div>
           <p id="media-preview-status" class="muted" role="status" hidden></p>
+          <dialog id="review-range" aria-labelledby="review-range-title">
+            <header>
+              <h3 id="review-range-title">Переход и фрагмент</h3>
+              <button id="range-close" type="button" class="studio-icon" data-icon="close" aria-label="Закрыть"></button>
+            </header>
+            <form id="range-jump">
+              <label for="range-time">Таймкод</label>
+              <div class="range-line">
+                <input id="range-time" data-ag-width="fill" autocomplete="off" aria-describedby="range-format" maxlength="20" autofocus>
+                <button type="submit">Перейти</button>
+              </div>
+              <small id="range-format" class="muted">Минуты и секунды или секунды целиком, например 01:02.500 или 62,5</small>
+            </form>
+            <form id="range-edit">
+              <div class="range-pair">
+                <label for="range-in">Начало · I</label>
+                <div class="range-line">
+                  <input id="range-in" data-ag-width="fill" maxlength="20" autocomplete="off">
+                  <button type="button" id="range-start">Отсюда</button>
+                </div>
+                <label for="range-out">Конец · O</label>
+                <div class="range-line">
+                  <input id="range-out" data-ag-width="fill" maxlength="20" autocomplete="off">
+                  <button type="button" id="range-end">Досюда</button>
+                </div>
+              </div>
+              <p class="muted">Фрагмент задаёт границы просмотра и новой заметки. Экспорт сохраняет весь ролик.</p>
+              <label class="inline-check"><input id="range-repeat" type="checkbox"> Повторять фрагмент</label>
+              <div class="range-line">
+                <button type="submit" id="range-play">Смотреть фрагмент</button>
+                <button type="button" id="range-apply">Выделить</button>
+                <button type="button" id="range-clear">Сбросить</button>
+              </div>
+            </form>
+            <p id="range-error" role="alert"></p>
+          </dialog>
           <details id="media-face-motion" class="capture-options" data-ag-width="fill" hidden>
             <summary>Контуры лица, губ и взгляд</summary>
+            <p id="media-face-motion-status" role="status" data-ag-width="content" data-ag-width-min-em="4"></p>
+            <button id="media-face-motion-restore" type="button" hidden>Вернуться ко всему видео</button>
+            <button id="media-face-motion-retry" type="button" hidden>Повторить загрузку контуров</button>
+            <div id="media-face-motion-result" class="face-motion-controls" data-ag-width="fill" hidden>
+              <label class="inline-check"><input id="media-face-motion-toggle" type="checkbox" aria-controls="media-overlay" checked> Показать контуры</label>
+              <button id="media-face-motion-seek" type="button">К первому контуру</button>
+              <button id="media-face-motion-json" type="button">Скачать JSON</button>
+            </div>
             <p id="media-face-motion-hint" class="muted" data-ag-width="content" data-ag-width-min-em="4">Разовая проверка от текущего кадра · до 90 кадров и 3 лиц. Стрелка показывает оценку направления взгляда.</p>
             <div class="face-motion-controls" data-ag-width="fill" data-ag-form-row="row">
               <div class="select-field" data-ag-form-field>
@@ -512,15 +602,7 @@
                   <option value="3000">3</option>
                 </select>
               </div>
-              <button id="media-face-motion-submit" type="button" aria-describedby="media-face-motion-hint media-face-motion-status">Построить контуры</button>
-            </div>
-            <p id="media-face-motion-status" role="status" data-ag-width="content" data-ag-width-min-em="4"></p>
-            <button id="media-face-motion-restore" type="button" hidden>Вернуться ко всему видео</button>
-            <button id="media-face-motion-retry" type="button" hidden>Повторить загрузку контуров</button>
-            <div id="media-face-motion-result" class="face-motion-controls" data-ag-width="fill" hidden>
-              <label class="inline-check"><input id="media-face-motion-toggle" type="checkbox" aria-controls="media-overlay" checked> Показать контуры</label>
-              <button id="media-face-motion-seek" type="button">К первому контуру</button>
-              <button id="media-face-motion-json" type="button">Скачать JSON</button>
+              <button id="media-face-motion-submit" type="button" aria-describedby="media-face-motion-hint media-face-motion-status">Проверить от текущего кадра</button>
             </div>
           </details>
           <details id="media-motion-evidence" class="capture-options" data-ag-width="fill" hidden></details>
@@ -560,27 +642,55 @@
                     aria-expanded="false" aria-controls="media-face-motion" hidden></button>
             <span id="media-video-export-status" class="muted" role="status"></span>
           </div>
-          <details id="media-reference-comparison" class="capture-options reference-comparison" hidden>
+          <details id="media-reference-comparison" class="capture-options reference-comparison" data-ag-width="fill" hidden>
             <summary>Сравнение кадров</summary>
-            <div class="reference-comparison-frames">
-              <figure>
-                <figcaption>До <output id="media-reference-before-time"></output></figcaption>
-                <canvas id="media-reference-before-frame" width="1" height="1" role="img" hidden></canvas>
-                <button id="media-reference-before-capture" type="button" disabled>Снять кадр «до»</button>
+            <div class="reference-comparison-frames" data-ag-width="fill">
+              <figure data-ag-width="content" data-ag-width-min-em="5">
+                <figcaption>
+                  <strong>До</strong>
+                  <button type="button" id="media-reference-before-time" class="reference-time" title="Перейти к кадру" hidden></button>
+                  <button id="media-reference-before-capture" type="button" aria-label="Снять кадр «до»" disabled>Снять кадр</button>
+                </figcaption>
+                <div class="reference-still">
+                  <canvas id="media-reference-before-frame" width="1" height="1" role="img" hidden></canvas>
+                </div>
               </figure>
-              <figure>
-                <figcaption>После <output id="media-reference-after-time"></output></figcaption>
-                <canvas id="media-reference-after-frame" width="1" height="1" role="img" hidden></canvas>
-                <button id="media-reference-after-capture" type="button" disabled>Снять кадр «после»</button>
+              <figure data-ag-width="content" data-ag-width-min-em="5">
+                <figcaption>
+                  <strong>После</strong>
+                  <button type="button" id="media-reference-after-time" class="reference-time" title="Перейти к кадру" hidden></button>
+                  <button id="media-reference-after-capture" type="button" aria-label="Снять кадр «после»" disabled>Снять кадр</button>
+                </figcaption>
+                <div class="reference-still">
+                  <canvas id="media-reference-after-frame" width="1" height="1" role="img" hidden></canvas>
+                  <canvas id="media-reference-mask" class="reference-mask" width="1" height="1" aria-hidden="true" hidden></canvas>
+                </div>
               </figure>
             </div>
-            <label class="reference-comparison-field">Наблюдение <textarea id="media-reference-note" rows="2" maxlength="1000"></textarea></label>
-            <label class="reference-comparison-field">Ссылка на исходный ролик
-              <input id="media-reference-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false"
-                     aria-describedby="media-reference-link-status">
-            </label>
-            <p id="media-reference-link-status" class="muted" role="status" hidden></p>
-            <a id="media-reference-link" target="_blank" rel="noopener noreferrer" hidden>Открыть исходный ролик</a>
+            <div class="reference-tools" data-ag-width="fill">
+              <label class="inline-check"><input type="checkbox" id="media-reference-highlight" checked disabled> Подсветить разницу</label>
+              <button id="media-reference-enlarge" type="button" aria-haspopup="dialog" disabled>Увеличить пару</button>
+              <details id="media-reference-notes">
+                <summary>Заметка и ссылка</summary>
+                <label class="reference-comparison-field">Наблюдение <textarea id="media-reference-note" rows="2" maxlength="1000"></textarea></label>
+                <label class="reference-comparison-field">Ссылка на исходный ролик
+                  <input id="media-reference-url" type="url" maxlength="2048" autocomplete="off" spellcheck="false"
+                         aria-describedby="media-reference-link-status">
+                </label>
+                <p id="media-reference-link-status" class="muted" role="status" hidden></p>
+                <a id="media-reference-link" target="_blank" rel="noopener noreferrer" hidden>Открыть исходный ролик</a>
+              </details>
+            </div>
+            <p id="media-reference-difference" class="muted" role="status" hidden></p>
+            <dialog id="media-reference-view" aria-labelledby="media-reference-heading">
+              <form method="dialog">
+                <strong id="media-reference-heading">Сравнение кадров</strong>
+                <span id="media-reference-view-difference" class="muted"></span>
+                <label class="inline-check"><input type="checkbox" id="media-reference-view-highlight"> Подсветить разницу</label>
+                <button type="submit" autofocus>Закрыть</button>
+              </form>
+              <div class="reference-comparison-frames"></div>
+            </dialog>
             <p id="media-reference-frame-status" class="muted" role="status" hidden></p>
           </details>
           <details id="media-clothing-export" class="capture-options" hidden>
@@ -599,9 +709,22 @@
         </section>
         <section id="media-result" class="editor-inspector" data-ag-width="content" data-ag-width-min-em="9" aria-labelledby="editor-inspector-title" hidden>
           <header class="editor-panel-heading"><h3 id="editor-inspector-title">Расшифровка</h3>
+            <button id="cue-search-toggle" class="studio-icon" type="button" data-icon="search" data-hint
+                    aria-label="Поиск по расшифровке" aria-controls="cue-search" aria-expanded="false" hidden></button>
             <button id="media-statistics" class="studio-icon" type="button" data-icon="chart" data-hint
                     aria-label="Статистика ролика" title="Статистика ролика" aria-haspopup="dialog" aria-controls="media-statistics-dialog" disabled></button>
           </header>
+          <div id="cue-search" role="search" aria-label="Поиск по расшифровке" data-ag-width="fill" hidden>
+            <input id="cue-query" type="search" maxlength="300" autocomplete="off" placeholder="Найти фразу" aria-label="Найти фразу"
+                   aria-describedby="cue-search-count" data-ag-width="fill">
+            <div>
+              <output id="cue-search-count" for="cue-query" aria-live="polite"></output>
+              <button type="button" id="cue-previous" class="studio-icon" data-icon="chevron-down" data-hint aria-label="Предыдущее совпадение (Shift + Enter)"></button>
+              <button type="button" id="cue-next" class="studio-icon" data-icon="chevron-down" data-hint aria-label="Следующее совпадение (Enter)"></button>
+              <button type="button" id="cue-range" class="studio-icon" data-icon="cue-range" data-hint aria-label="Открыть фразу как фрагмент" aria-haspopup="dialog" aria-controls="review-range" hidden></button>
+              <button type="button" id="cue-search-close" class="studio-icon" data-icon="close" data-hint aria-label="Закрыть поиск"></button>
+            </div>
+          </div>
           <div class="editor-inspector-body" data-ag-width="fill">
             <section id="editor-inspector-selection" aria-labelledby="editor-inspector-selection-title" hidden>
               <header aria-live="polite" aria-atomic="true">
@@ -609,12 +732,15 @@
                 <span id="editor-inspector-selection-time"></span>
               </header>
               <p id="editor-inspector-selection-text" hidden></p>
+              <p id="editor-measurement-status" hidden></p>
               <div class="editor-inspector-selection-actions">
+                <button type="button" id="editor-show-track" hidden>Показать дорожку</button>
                 <button id="editor-inspector-selection-seek" class="editor-icon editor-compact-action" type="button" data-icon="technical" data-hint aria-label="Показать кадр"></button>
                 <button id="editor-inspector-selection-detail" class="editor-icon editor-compact-action" type="button" data-icon="info" data-hint aria-label="Открыть подробности" aria-haspopup="dialog"></button>
               </div>
             </section>
-            <button id="transcript-material-save" type="button" hidden>Сохранить для правки</button>
+            <button id="transcript-material-save" type="button" aria-describedby="transcript-save-info" hidden>Сохранить для правки</button>
+            <p id="transcript-save-info" class="muted">Сохраняется текст без видео. Чтобы изменить фразу, откройте «Правка и данные анализа» под ней.</p>
             <div class="editor-inspector-meta" data-ag-width="fill">
               <p id="transcript-current" class="muted" data-ag-width="content" data-ag-width-min-em="1" hidden></p>
               <div class="editor-inspector-actions" data-ag-width="content" data-ag-width-min-em="2">
@@ -657,7 +783,8 @@
           <header class="editor-toolbar" data-ag-width="fill">
             <div class="editor-heading" data-ag-width="content" data-ag-width-min-em="4">
               <h3 id="media-editor-title" class="visually-hidden">Монтажная шкала</h3>
-              <output id="media-editor-clock" aria-label="Позиция на шкале">00:00.00</output>
+              <button id="media-editor-clock" type="button" aria-label="Позиция на шкале" aria-haspopup="dialog"
+                      aria-controls="review-range" data-ag-width="content" data-ag-width-min-em="4">00:00.00</button>
             </div>
               <label id="media-editor-objects-control" class="inline-check editor-layer-control" hidden>
                 <input id="media-editor-objects" type="checkbox" checked> Предметы
@@ -681,12 +808,12 @@
                 <button id="media-editor-zoom-in" type="button" aria-label="Увеличить масштаб">+</button>
               </div>
           </header>
-          <div id="media-editor-scroll" class="editor-scroll" tabindex="0" aria-label="Шкала реплик и склеек" aria-keyshortcuts="Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End">
+          <div id="media-editor-scroll" class="editor-scroll" tabindex="0" aria-label="Шкала реплик и склеек" aria-keyshortcuts="Space ArrowLeft ArrowRight Shift+ArrowLeft Shift+ArrowRight Home End I O Shift+I Shift+O / Shift+/">
             <div id="media-editor-sheet" class="editor-sheet"></div>
           </div>
           <p id="media-editor-ui-empty" class="editor-selection" role="status" hidden>Интерфейсы не найдены</p>
           <p id="media-editor-selection" class="editor-selection" hidden></p>
-          <p class="editor-shortcuts muted">Пробел · воспроизведение и пауза. ← / → · шаг по сетке анализа. Shift + ← / → · одна секунда.</p>
+          <p class="editor-shortcuts muted">Пробел · пуск и пауза. ← / → · шаг по сетке. Shift + ← / → · 1 с. I / O · границы. / · фрагмент. Shift + / · повтор.</p>
         </section>
       </div>
       <details id="media-dub" class="capture-options media-dub" data-ag-width="fill" hidden>

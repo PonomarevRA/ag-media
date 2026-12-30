@@ -96,7 +96,7 @@ export function frameDetailValues(frame) {
   const surfaces = Array.isArray(frame.surfaces) ? frame.surfaces : [];
   const surfaceNames = new Set(surfaces.map(surface => SURFACE_LABELS[surface?.kind]).filter(Boolean));
   return {
-    shot: frame.shot === null ? "" : String(frame.shot),
+    shot: Number.isInteger(frame.shot) ? String(frame.shot) : "",
     speech: frame.phrase ? [frame.speechLabel, frame.phrase.text].filter(Boolean).join(" · ") : "",
     face: frame.faces.length || "",
     body: bodies || "",

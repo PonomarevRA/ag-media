@@ -72,7 +72,7 @@ def _weight_hint(model):
     group = jobs.GROUPS.get(model.get("installGroup"))
     if not group:
         return None
-    if model["id"] in {"gigaam-v4", "zipformer"}:
+    if model["id"] in {"gigaam-v4", "zipformer", "pp-ocrv5"}:
         return sum(asset.size for asset in group.assets)
     for asset in group.assets:
         if asset.name == model["path"]:

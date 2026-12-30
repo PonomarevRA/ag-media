@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mergeAnalysisPartial, readAnalysisStream, analysisStageStatus, pipelineDuration, measuredStageStatus} from "../web/video-analysis.js";
+import {mergeAnalysisPartial, readAnalysisStream, analysisStageStatus, pipelineDuration, measuredStageStatus, sceneEngines} from "../web/video-analysis.js";
+
+test("reported scene engines distinguish OCR repairs, skipped detectors and missing evidence", () => {
+  assert.equal(sceneEngines(), "");
+  const stages = {"apple-vision": "partial", "pp-ocrv5": "ok", tesseract: "unavailable", nanodet: "ok"};
+  const label = sceneEngines({stages, objectModelRuns: 350});
+  assert.match(label, /Apple Vision \(.+\) \+ PP-OCRv5 \+ NanoDet/);
+  assert.equal(sceneEngines({stages: {tesseract: "ok", nanodet: "ok"}, objectModelRuns: 0}), "Tesseract");
+  assert.equal(sceneEngines({stages: {"unknown-provider": "ok"}}), "");
+  assert.equal(sceneEngines({stages: {picodet: "ok"}, objectModelRuns: 3}), "PicoDet-M 416");
+  assert.equal(sceneEngines({stages: {picodet: "ok"}, objectModelRuns: 0}), "");
+  const reviewed = {stages: {nanodet: "ok"}, objectModelRuns: 5};
+  const verification = {provider: "picodet", runs: 2};
+  assert.equal(sceneEngines({...reviewed, objectVerification: verification}), "NanoDet + PicoDet-M 416");
+  assert.equal(sceneEngines({...reviewed, objectVerification: {...verification, runs: 0}}), "NanoDet");
+});
 import {studioWebTools} from "../web/web-mcp.js";
 import {visibleSceneFrames} from "../web/video-scene.js";
 

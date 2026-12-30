@@ -240,5 +240,6 @@ class PersonFacePilot:
 
     def data(self):
         """Expose sampled counts and retry diagnostics without implying continuous coverage."""
-        return {"status": "ok" if self.samples else "unavailable", "detector": "NanoDet",
+        detector = "PicoDet-M 416" if getattr(self.people, "picodet", False) is True else "NanoDet"
+        return {"status": "ok" if self.samples else "unavailable", "detector": detector,
                 "samples": self.samples, **self.stats}

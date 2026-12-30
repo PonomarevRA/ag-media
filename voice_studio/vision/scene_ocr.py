@@ -19,6 +19,7 @@ from time import monotonic
 
 from voice_studio.core.media_resources import stage_threads
 from voice_studio.vision.scene_objects import iou
+from voice_studio.vision.ocr_fallback import PADDLE, TESSERACT, fallback_provider, ocr_fingerprint, repair_crops
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.vision.scene_ocr_reuse import current_scope, scene_ocr_scope
 from voice_studio.vision.recognition_input_policy import adaptive_inputs_enabled
@@ -389,43 +390,9 @@ def native_readings(jobs, workers, compile_missing, adaptive_retry, *, allow_fal
     return batches
 
 
-def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=False, tess_language=None,
-                 tess_min_score=None):
-    """Read crop-relative geometry with native OCR and bounded Tesseract repair."""
+def tesseract_batch(jobs, command, workers, deadline, page_mode, tess_language, tess_min_score):
+    """Use a bounded pool and one shared deadline for the selected crops."""
     scope = current_scope()
-    cores = stage_threads(os.cpu_count() or 1)
-    setting = os.getenv("VOICE_SCENE_OCR_WORKERS")
-    workers = 2 if (setting == "2" and cores >= 4) or (setting is None and cores >= 8) else 1
-    if setting is None:
-        from voice_studio.vision.ocr_session import ACTIVE
-        schedule = getattr(ACTIVE.get(), "schedule", None)
-        if schedule:
-            workers = min(workers, schedule.workers)
-    batches = [None] * len(jobs)
-    stages = {}
-    command = shutil.which("tesseract")
-    fallback_ready = command and all((TESSDATA / f"{lang}.traineddata").is_file() for lang in ("rus", "eng"))
-    try:
-        if backend != "tesseract":
-            native = native_readings(jobs, workers, compile_vision or not fallback_ready, adaptive_retry,
-                                     allow_fallback=bool(fallback_ready) and backend != "apple-ocr")
-            if native is not None:
-                batches = native
-                stages["apple-vision"] = "partial" if None in batches else "ok"
-    except (OSError, ValueError, subprocess.SubprocessError):
-        stages["apple-vision"] = "partial"
-    missing = [index for index, batch in enumerate(batches)
-               if batch is None or (page_mode in (7, ISOLATED_LINE_MODE) and not batch)]
-    if backend == 'apple-ocr' and missing:
-        raise RuntimeError('Explicit Apple OCR provider could not recognize all crops.')
-    if not missing:
-        return batches, stages
-    if not fallback_ready:
-        return batches, {**stages, "tesseract": "unavailable"}
-
-    from voice_studio.vision.ocr_session import check_vision_cancelled
-    check_vision_cancelled()
-    deadline = monotonic() + (6 if adaptive_retry else 36)
 
     def read(job):
         """Keep individual crop failures from discarding other readings."""
@@ -444,10 +411,73 @@ def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=Fal
             return None
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        repairs = pool.map(read, (jobs[index] for index in missing))
-        for index, result in zip(missing, repairs):
-            batches[index] = result
-    return batches, {**stages, "tesseract": "partial" if None in batches else "ok"}
+        return list(pool.map(read, jobs))
+
+
+def ocr_workers():
+    """Keep concurrent native and Tesseract work within the current scene budget."""
+    cores = stage_threads(os.cpu_count() or 1)
+    setting = os.getenv("VOICE_SCENE_OCR_WORKERS")
+    workers = 2 if (setting == "2" and cores >= 4) or (setting is None and cores >= 8) else 1
+    if setting is None:
+        from voice_studio.vision.ocr_session import ACTIVE
+        schedule = getattr(ACTIVE.get(), "schedule", None)
+        if schedule:
+            workers = min(workers, schedule.workers)
+    return workers
+
+
+def read_batches(jobs, *, page_mode, compile_vision, backend, adaptive_retry=False, tess_language=None,
+                 tess_min_score=None):
+    """Read crop-relative geometry with native OCR and the configured repair provider."""
+    workers = ocr_workers()
+    batches = [None] * len(jobs)
+    stages = {}
+    command = shutil.which("tesseract")
+    tess_ready = bool(command) and all((TESSDATA / f"{lang}.traineddata").is_file() for lang in ("rus", "eng"))
+    force_tess = backend == "tesseract" or (backend is None and os.getenv("VOICE_SCENE_OCR") == "tesseract")
+    if force_tess or backend == "apple-ocr":
+        provider, fallback_ready = TESSERACT, tess_ready
+    else:
+        provider, fallback_ready = fallback_provider(tess_ready)
+    try:
+        if not force_tess:
+            native = native_readings(jobs, workers, compile_vision or not fallback_ready, adaptive_retry,
+                                     allow_fallback=bool(fallback_ready) and backend != "apple-ocr")
+            if native is not None:
+                batches = native
+                stages["apple-vision"] = "partial" if None in batches else "ok"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        stages["apple-vision"] = "partial"
+    missing = [index for index, batch in enumerate(batches)
+               if batch is None or (page_mode in (7, ISOLATED_LINE_MODE) and not batch)]
+    if backend == 'apple-ocr' and missing:
+        raise RuntimeError('Explicit Apple OCR provider could not recognize all crops.')
+    if not missing:
+        return batches, stages
+    name = provider.removeprefix("builtin.") if provider in (PADDLE, TESSERACT) else "ocr-fallback"
+    if not fallback_ready:
+        return batches, {**stages, name: "unavailable"}
+
+    from voice_studio.vision.ocr_session import check_vision_cancelled
+    check_vision_cancelled()
+    deadline = monotonic() + (6 if adaptive_retry else 36)
+
+    failed = [jobs[index] for index in missing]
+
+    def tesseract():
+        """Keep explicit language and confidence overrides on Tesseract-only reads."""
+        return tesseract_batch(failed, command, workers, deadline, page_mode, tess_language, tess_min_score)
+
+    if provider == PADDLE and (scope := current_scope()) is not None:
+        scope.engine_started()
+    if force_tess:
+        repairs, complete = tesseract(), True
+    else:
+        repairs, complete = repair_crops(provider, failed, deadline, tesseract)
+    for index, result in zip(missing, repairs, strict=True):
+        batches[index] = result
+    return batches, {**stages, name: "ok" if complete and None not in batches else "partial"}
 
 
 def measure_scene_ocr(operation):
@@ -492,7 +522,7 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
         """Share only successful, byte-identical corrections across timestamps and crops."""
         if scope is None or scope.corrected is None:
             return retry_batch(selected)
-        key = (page_mode, backend, os.getenv("VOICE_SCENE_OCR"), tess_language, tess_min_score)
+        key = (page_mode, backend, os.getenv("VOICE_SCENE_OCR"), tess_language, tess_min_score, ocr_fingerprint())
         return scope.corrected.read_native(selected, retry_batch, key)
 
     use_adaptive = adaptive_inputs_enabled() and backend is None
@@ -502,15 +532,16 @@ def recognize(jobs, *, line_limit=24, keep_numbers=False, page_mode=11, compile_
     else:
         # Crops use local coordinates. Time, offset and final line filtering belong to collect_lines.
         identity = (page_mode, compile_vision, backend, os.getenv("VOICE_SCENE_OCR"), use_adaptive,
-                    tess_language, tess_min_score)
+                    tess_language, tess_min_score, ocr_fingerprint())
         batches, statuses = scope.read_native(jobs, native, identity)
 
     # Retry quotas and per-frame evidence belong to the original timeline, including duplicates.
     if use_adaptive and any(state in {"ok", "partial"} for state in statuses.values()):
-        from voice_studio.vision.recognition_ocr_retry import retry_empty_ocr
+        from voice_studio.vision.recognition_ocr_retry import retry_empty_ocr, select_retry_policy
 
         try:
-            batches = retry_empty_ocr(jobs, batches, corrected, scope)
+            policy = select_retry_policy(statuses, page_mode)
+            batches = retry_empty_ocr(jobs, batches, corrected, scope, policy=policy)
         except (ImportError, OSError, ValueError, subprocess.SubprocessError):
             pass
     minimum = 1 if page_mode == ISOLATED_LINE_MODE else 3

@@ -1,4 +1,4 @@
-"""Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime."""
+"""Run the NanoDet-Plus and PicoDet-M 416 COCO detectors through OpenCV DNN."""
 
 from voice_studio.mod_runtime import model_resource, is_replacement
 from voice_studio.vision.frame_pool import resized_frame, scratch_lease
@@ -134,7 +134,9 @@ def unstable_rounding(score, coordinates):
 
 
 class ObjectDetector:
-    """Detect prominent objects from a 416px letterboxed view of a frame."""
+    """Keep model-specific preprocessing and grids separate from shared COCO filtering."""
+
+    picodet = False
 
     def __init__(self, weights, *, reuse_views=False):
         """Load fixed weights and optionally retain one exact previous model view."""
@@ -155,6 +157,7 @@ class ObjectDetector:
         self.adaptive_measured = 0
         self.net = cv2.dnn.readNet(str(weights))
         self.outputs = self.net.getUnconnectedOutLayersNames()
+        self.picodet = set(self.outputs) == {f"transpose_{i}.tmp_0" for i in range(8)}
         from voice_studio.graph_runtime import nano_plan
         self.graph = nano_plan.load(weights) if tuple(self.outputs) == HEADS else None
         self.portable = QualifiedSession(weights) if tuple(self.outputs) == HEADS else None
@@ -169,17 +172,24 @@ class ObjectDetector:
             self._input_scratch = optional_scratch(DetectorInputScratch(), PIXEL_LUT, SIDE)
         return self._input_scratch
 
+    @classmethod
+    def from_resolved(cls, weights):
+        """Open an already selected local model without resolving the primary provider again."""
+        detector = cls.__new__(cls)
+        detector._initialize(weights, False)
+        return detector
+
     def fork(self):
         """Reuse only the resolved weight path, without sharing mutable OpenCV state."""
-        sibling = ObjectDetector.__new__(ObjectDetector)
-        sibling._initialize(self.weights, False)
+        sibling = ObjectDetector.from_resolved(self.weights)
         sibling.compute = self.compute
         return sibling
 
     def prepare_views(self, image, sectors, threshold):
         """Compute only the primary forward for each view, without policy decisions."""
+        resize = pico_view if self.picodet else resize_view
         return [(view, threshold, self.detect_resized_view(view, False, minimum_score=threshold))
-                for view in primary_views(image, sectors)]
+                for view in primary_views(image, sectors, resize=resize)]
 
     def enable_primary_history(self):
         """Keep at most six resized model inputs (under 3 MiB of pixels) on repetitive videos."""
@@ -266,7 +276,7 @@ class ObjectDetector:
 
     def detect_view(self, image, *, people=False, minimum_score=None):
         """Return person or object proposals in the view's normalized coordinates."""
-        resized = resize_view(image)
+        resized = pico_view(image) if self.picodet else resize_view(image)
         options = {} if minimum_score is None else {"minimum_score": minimum_score}
         if not self.reuse_views:
             return self.detect_recognition_view(resized, people, options)
@@ -326,7 +336,16 @@ class ObjectDetector:
         return self.net.forward(self.outputs)
 
     def detect_resized_view(self, resized, people, *, minimum_score=PROPOSAL_SCORE):
-        """Letterbox a resized BGR image and decode one inference in its normalized coordinates."""
+        """Decode one normalized view using square RGB for PicoDet or padded BGR for NanoDet."""
+        if self.picodet:
+            # Prepared regions may have entered through the shared aspect-preserving queue.
+            square = pico_view(resized)
+            with scratch_lease((1, 3, SIDE, SIDE), np.float32) as target:
+                scratch = self.input_scratch()
+                data = scratch.blob if target is None else target
+                # The BGR lookup tables have ImageNet's mean and sigma in reverse order.
+                scratch.prepare(square, 0, 0, target=data[0, ::-1])
+                return self._infer_view(data, square, people, minimum_score)
         scaled_h, scaled_w = resized.shape[:2]
         left, top = (SIDE - scaled_w) // 2, (SIDE - scaled_h) // 2
         scratch = self.input_scratch()
@@ -382,7 +401,7 @@ class ObjectDetector:
         if self._output_scratch is None or self._output_scratch.logits.dtype != outputs[0].dtype:
             self._output_scratch = DetectorOutputScratch(outputs[0].dtype)
         boxes, scores, classes = decode_boxes(outputs, people=people, minimum_score=minimum_score,
-                                              scratch=self._output_scratch)
+                                              scratch=self._output_scratch, picodet=self.picodet)
         return project_candidates(boxes, scores, classes, resized, minimum_score,
                                   retry if graph_input is not None else None)
 
@@ -414,13 +433,21 @@ def project_candidates(boxes, scores, classes, resized, minimum_score, retry, *,
     return objects
 
 
-def primary_views(image, sectors):
+def primary_views(image, sectors, *, resize=None):
     """Keep full-frame and optional tiled model inputs in the original order."""
-    yield resize_view(image)
+    resize = resize or resize_view
+    yield resize(image)
     if sectors:
         height, width = image.shape[:2]
         for left, top, right, bottom in object_sectors(width, height):
-            yield resize_view(image[top:bottom, left:right])
+            yield resize(image[top:bottom, left:right])
+
+
+def pico_view(image):
+    """Match the PaddleDetection 416 evaluation reader's square bicubic resize."""
+    if image.shape[:2] == (SIDE, SIDE):
+        return image
+    return cv2.resize(image, (SIDE, SIDE), interpolation=cv2.INTER_CUBIC)
 
 
 def resize_view(image):
@@ -580,14 +607,15 @@ def confirm_objects(frames):
         frame["objects"] = confirmed[:12]
 
 
-def decode_boxes(outputs, *, people=False, minimum_score=PROPOSAL_SCORE, scratch=None):
+def decode_boxes(outputs, *, people=False, minimum_score=PROPOSAL_SCORE, scratch=None, picodet=False):
     """Pair output heads by grid size so inference works across OpenCV output orderings."""
     heads = {(out.shape[1], out.shape[2]): out[0] for out in outputs}
     if scratch is None:
         scratch = DetectorOutputScratch(outputs[0].dtype)
     boxes, scores, classes = [], [], []
-    for stride in (8, 16, 32):
-        side = SIDE // stride
+    strides = (8, 16, 32, 64) if picodet else (8, 16, 32)
+    for stride in strides:
+        side = (SIDE + stride - 1) // stride
         count = side ** 2
         probabilities = heads[count, len(LABELS)]
         anchors, confidence, class_ids = scratch.candidates(probabilities, people=people,
@@ -596,8 +624,9 @@ def decode_boxes(outputs, *, people=False, minimum_score=PROPOSAL_SCORE, scratch
             continue
         offsets = scratch.distances(heads[count, 32], anchors, stride)
         for anchor, (left, top, right, bottom) in zip(anchors, offsets):
-            x = (anchor % side) * stride + (stride - 1) / 2
-            y = (anchor // side) * stride + (stride - 1) / 2
+            center = stride / 2 if picodet else (stride - 1) / 2
+            x = (anchor % side) * stride + center
+            y = (anchor // side) * stride + center
             boxes.append([float(x - left), float(y - top), float(left + right), float(top + bottom)])
             scores.append(float(confidence[anchor]))
             classes.append(int(class_ids[anchor]))

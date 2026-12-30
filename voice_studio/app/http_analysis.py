@@ -76,6 +76,14 @@ def transcribe_upload(handler, query, language, *, clip):
     Use language as the fallback speech language and allow clip-only options for
     uploaded media. Reject invalid sampling or people counts with ValueError.
     """
+    # A rerun owns only the overlay. An empty stage list on a normal upload
+    # still has its existing meaning and may recover a cached transcript.
+    if "contours_only" in query:
+        if not clip or query.get("contours_only") != ["1"] or query.get("face_contours") != ["1"]:
+            raise ValueError("Контуры доступны только для видео.")
+        handler.receive_media(language, progress=query.get("progress") == ["1"],
+                              context=False, contours_only=True)
+        return
     count = query.get("speaker_count", [None])[0]
     object_sampling = query.get("object_sampling", [DEFAULT_OBJECT_SAMPLING])[0]
     if object_sampling not in OBJECT_SAMPLING:

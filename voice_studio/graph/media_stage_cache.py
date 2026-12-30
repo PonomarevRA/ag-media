@@ -20,7 +20,7 @@ from voice_studio.core.analysis_cancel import check_cancelled
 from voice_studio.core.optional_runtime import runtime_path
 from voice_studio.core.storage_cache import use_cache
 from voice_studio.graph.media_analysis_revolver import AnalysisRevolver, analysis_fingerprint, file_identity, result_fingerprint
-from voice_studio.graph.frame_change_graph import pilot_ocr_incomplete
+from voice_studio.graph.frame_change_graph import complete_crop_ocr, pilot_ocr_incomplete
 from voice_studio.graph.media_stage_selection import StageSelection
 from voice_studio.vision.recognition_input_policy import OCR_FRAME_SELECTION_ENV, RECOGNITION_INPUT_ENV
 from voice_studio.vision.spatial_color import SPATIAL_COLOR_ENV
@@ -334,9 +334,7 @@ def retain_scene(report):
 def usable_scene(result):
     """Cache complete detection and OCR, including crops recovered by the fallback."""
     stages = result.get("stages", {})
-    ocr_recovered = stages.get("apple-vision") == "partial" and stages.get("tesseract") == "ok"
-    workers_complete = all(status == "ok" or (name == "apple-vision" and ocr_recovered)
-                           for name, status in stages.items())
+    workers_complete = complete_crop_ocr(stages)
     changes = result.get("frameChanges") or {}
     return (result.get("status") == "ok" and result.get("interfaceStatus", "ok") == "ok"
             and workers_complete and not pilot_ocr_incomplete(result)

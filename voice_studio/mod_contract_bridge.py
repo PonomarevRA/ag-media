@@ -21,7 +21,7 @@ def validate_provider_output(capability, payload, result):
         jobs = payload.get('jobs')
         if isinstance(jobs, list) and len(result) != len(jobs):
             raise ModExecutionError('ASR provider must return exactly one canonical result per input job.')
-    if capability == 'vision.ocr' and isinstance(payload, dict):
+    if capability in ('vision.ocr', 'vision.ocr-fallback') and isinstance(payload, dict):
         jobs = payload.get('jobs')
         if isinstance(jobs, list):
             allowed = {str(job[0]) for job in jobs if isinstance(job, (tuple, list)) and job}

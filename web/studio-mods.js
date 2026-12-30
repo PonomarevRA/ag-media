@@ -16,7 +16,7 @@ const CAPABILITY_LABELS = {
   "audio.background": "Фон для озвучки", "vision.faces": "Поиск лиц",
   "vision.face-embedding": "Сопоставление лиц", "vision.objects": "Поиск предметов",
   "vision.active-speaker": "Кто говорит в кадре", "vision.expressions": "Выражения лица",
-  "vision.ocr": "Текст в кадре", "vision.gaze": "Взгляд и поворот головы",
+  "vision.ocr-fallback": "Резервный OCR", "vision.ocr": "Текст в кадре", "vision.gaze": "Взгляд и поворот головы",
   "vision.segmentation": "Маски персонажей", "vision.appearance": "Внешние признаки лица",
   "translation.text": "Перевод текста", "synthesis.tts": "Синтез речи", "prosody.context": "Ударения по контексту",
   "prosody.lexical": "Ударения в словах", "vision.visual-batch": "Полный анализ лиц",
@@ -52,6 +52,15 @@ export function mediaModProviders(items, selections = {}) {
   for (const capability of Object.keys(selections)) {
     if (!groups.has(capability)) groups.set(capability, []);
   }
+  // Keep the primary and fallback controls adjacent even when sorted by package ID.
+  if (groups.has("vision.ocr") && groups.has("vision.ocr-fallback")) {
+    const ordered = new Map();
+    for (const [key, providers] of groups) {
+      if (key !== "vision.ocr-fallback") ordered.set(key, providers);
+      if (key === "vision.ocr") ordered.set("vision.ocr-fallback", groups.get("vision.ocr-fallback"));
+    }
+    return ordered;
+  }
   return groups;
 }
 
@@ -60,7 +69,8 @@ export function providerOptions(items, capability, current) {
   const options = [];
   for (const item of items) {
     const variants = item.modelChoices?.[capability];
-    const disabled = !item.enabled || Boolean(item.error) || Boolean(item.requirementsMissing?.length);
+    const disabled = !item.enabled || Boolean(item.error) || Boolean(item.requirementsMissing?.length)
+      || (item.id === "builtin.picodet" && !item.manifest.availability?.ready);
     for (const model of variants?.choices ?? [null]) {
       const selected = current === item.id && (!model || model.id === variants.modelId);
       const label = model ? `${item.manifest.name} · ${model.name}` : item.manifest.name;
@@ -376,6 +386,12 @@ export function mountStudioMods(find, request, onChange = () => {}, view = {}) {
       const defaultOption = document.createElement("option");
       defaultOption.value = "";
       defaultOption.textContent = uiText("По умолчанию");
+      if (capability === "vision.ocr-fallback") {
+        const paddle = items.find(item => item.id === "builtin.pp-ocrv5");
+        defaultOption.textContent = paddle?.enabled && paddle.manifest.availability?.ready
+          ? uiText("Авто · PP-OCRv5 Mobile") : uiText("Авто · резервный OCR");
+        select.title = uiText("Если PP-OCRv5 не установлен или выключен, в режиме Авто используется Tesseract.");
+      }
       select.append(defaultOption);
       const current = catalog.selections?.[capability];
       const choices = providerOptions(items, capability, current);

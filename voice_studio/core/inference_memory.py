@@ -42,10 +42,17 @@ def embedding_mib():
 
 
 def worker_reservation(module):
-    """Reserve before importing model code, including detached services and cold retries."""
+    """Return the launch context for a Studio module, with or without its package prefix.
+
+    Reserve before model imports, including cold retries. PP-OCR keeps this
+    same lease through idle waits. Shared admission failures propagate.
+    """
     name = module.removeprefix("voice_studio.")
     if name in _PARENT_OWNED or name in _UTILITIES:
         return nullcontext()
+    if name == "vision.pp_ocr_worker":
+        from voice_studio.core.pp_memory import reservation
+        return reservation()
     if name == "speech.speaker_review":
         return memory_budget.reserve(embedding_mib())
     return memory_budget.reserve(_WORKER_MIB.get(name, 512))

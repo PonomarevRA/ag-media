@@ -5,6 +5,7 @@ from time import perf_counter
 
 import cv2
 
+from voice_studio.vision.image_status import ocr_status
 from voice_studio.vision.frame_pool import read_frame
 from voice_studio.vision.graphic_ui_details import (
     graphic_candidate, graphic_layout, graphic_ui_elements, measure_graphic_ui,
@@ -118,8 +119,8 @@ def measure_scene_graphic_ui(folder, request, frame_paths, readings, interfaces,
         interfaces.setdefault(stamp, []).append(layout)
         components += len(elements)
         frames += 1
-    # Native OCR can fail without leaving a gap when Tesseract completed its fallback.
-    incomplete = (caption_statuses.get("tesseract", caption_statuses.get("apple-vision", "ok")) != "ok"
+    # Native OCR can fail without leaving a gap when the fallback completed.
+    incomplete = (ocr_status(caption_statuses) != "ok"
                   or any(state != "ok" for key, state in statuses.items() if not key.startswith("captions-")))
     status = "partial" if len(pending) != selected_count or incomplete else "ok"
     return {"status": status, "frames": frames, "components": components, "ocrCrops": jobs + len(captions),

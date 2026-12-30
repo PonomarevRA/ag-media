@@ -7,6 +7,31 @@ multiple models, for example Base and Small for one Whisper executable. The Stud
 settings panel and MCP share one local mod registry. Existing single-model providers
 keep their v1 manifests and default routing.
 
+## Choose fallback OCR for video and screenshots
+
+Open **Настройки → Моды и модели → Установка моделей** and install
+**Резервный OCR (PP-OCRv5 Mobile)** once. The two ONNX weights total 12.7 MB.
+Studio also installs a separate CPU runtime. Analysis works offline.
+
+Under **Выбор обработчиков**, keep **Текст в кадре** on its default for Apple
+Vision with repair. **Резервный OCR** selects the repair provider independently.
+
+- **Авто** prefers the enabled PP-OCRv5 Mobile detector with
+  `eslav_PP-OCRv5_mobile_rec`. Until installed, it uses an available Tesseract
+  with Russian and English data.
+- Pick **Tesseract Russian + English** to restore the previous repair path.
+- An explicit PP-OCRv5 selection reports missing resources as unavailable.
+  Explicit primary OCR choices retain their strict behavior.
+
+Only failed crops and blank isolated lines (modes 7 and 13) enter repair.
+A valid blank on an ordinary frame stays blank. Specialized Tesseract-only
+checks retain their own language and confidence thresholds.
+
+User mods can provide `vision.ocr-fallback` with the `studio.ocr` result contract.
+Each job contains a zero-based batch index, local crop path, unit bounds,
+width and height. Return normalized crop-relative boxes keyed by index.
+Studio projects them onto the original frame and preserves successful readings.
+
 ## Clone a recorded voice with OmniVoice
 
 On Apple Silicon, install **OmniVoice BF16 MLX** under **Моды и модели**.

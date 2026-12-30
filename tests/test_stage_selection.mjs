@@ -1,6 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {stageSelectionQuery, retainedSpeakerEdits, speakerEditKey} from "../web/analysis-stage-selection.js";
+import {reportedStage, settingsKey, stageSelectionQuery, retainedSpeakerEdits, speakerEditKey} from "../web/analysis-stage-selection.js";
+
+test("full upload states use measured workers unless the stage contract overrides them", () => {
+  const report = {pipeline: {stages: [{stage: "audio", state: "done"}]}};
+  assert.equal(reportedStage(report, "speech"), undefined);
+  report.pipeline.stages.push({stage: "whisper", state: "done", cacheHit: true},
+    {stage: "scene", state: "failed", reason: "fixture"});
+  assert.equal(reportedStage(report, "speech").state, "reused");
+  assert.equal(reportedStage(report, "scene").reason, "fixture");
+  report.analysisStages = {speech: {state: "invalidated"}};
+  assert.equal(reportedStage(report, "speech").state, "invalidated");
+});
+
+test("language and manual stage changes require reanalysis, contours can run independently", () => {
+  const before = settingsKey({quality: "1"}, "en");
+  assert.equal(before, settingsKey({quality: "1", face_contours: "1"}, "en"));
+  assert.notEqual(before, settingsKey({quality: "1"}, "ru"));
+  assert.notEqual(before, settingsKey({quality: "1", selected_stages: "scene"}, "en"));
+});
 import {objectProfileViews} from "../web/video-object-profile.js";
 
 test("omitted selection keeps defaults, while an empty selection explicitly requests no stage", () => {

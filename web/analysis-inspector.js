@@ -73,7 +73,8 @@ export function mountAnalysisInspector(find, {seek, expanded, onChange}) {
     title.textContent = next.label || uiText(headings[next.kind]);
     const total = Math.floor(next.timeMs / 10);
     time.textContent = `${Math.floor(total / 6000)}:${String(Math.floor(total / 100) % 60).padStart(2, "0")}.${String(total % 100).padStart(2, "0")}`;
-    description.textContent = next.text ?? "";
+    description.textContent = next.text === next.label ? uiText(headings[next.kind]) : next.text ?? "";
+    if (next.sampleId) body.scrollTop = 0;
     description.hidden = !description.textContent;
     seekButton.hidden = !mediaReady;
     seekButton.onclick = () => seek(next.timeMs);
@@ -82,7 +83,7 @@ export function mountAnalysisInspector(find, {seek, expanded, onChange}) {
     selection.hidden = false;
     onChange(next);
     seek(next.timeMs);
-    syncCues(true);
+    syncCues(!next.sampleId);
     return true;
   }
 

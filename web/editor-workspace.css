@@ -154,7 +154,7 @@ body.editor-workspace-focused { overflow: hidden; }
   .editor-workbench[data-workspace="editor"] .editor-transport .inline-check { min-block-size: 32px; min-height: 32px; }
 }
 .editor-workbench[data-workspace="editor"] .editor-toolbar { padding: 4px 8px; gap: 4px 12px; }
-.editor-workbench[data-workspace="editor"] .editor-heading output { padding: 2px 5px; font-size: .8rem; }
+.editor-workbench[data-workspace="editor"] .editor-heading #media-editor-clock { padding: 2px 5px; font-size: .8rem; }
 .editor-workbench[data-workspace="editor"] .editor-transport { padding-block: 3px; gap: 4px; }
 .editor-transport .media-overlay-options { margin: 0; padding: 0 4px; gap: 4px; flex: none; max-inline-size: 100%; min-inline-size: 0; justify-content: center; }
 .editor-transport .media-overlay-options[hidden] { display: none !important; }
@@ -210,8 +210,25 @@ body.editor-workspace-focused { overflow: hidden; }
 .editor-transport-controls > [hidden] { display: none !important; }
 .editor-transport-controls .media-overlay-options { padding: 0; }
 .editor-workbench[data-workspace="editor"] .editor-transport-controls :is(button:not(:disabled):hover, .editor-overlay-switch:hover) { background: var(--surface-alt); }
-.editor-workbench[data-workspace="editor"] .editor-transport-controls :is(button[aria-expanded="true"], .editor-overlay-switch:has(input:checked)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 -2px currentColor; }
+.editor-workbench[data-workspace="editor"] .editor-transport-controls :is(button[aria-expanded="true"], button[data-contours="on"], .editor-overlay-switch:has(input:checked)) { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 -2px currentColor; }
 .editor-transport-controls button:disabled { opacity: .38; }
+#editor-transport input[type="range"] {
+  margin: 0; padding: 0; min-inline-size: 0; min-block-size: 0; inline-size: 100%;
+  accent-color: var(--accent); cursor: pointer; box-sizing: border-box;
+}
+#editor-transport .editor-seek { grid-column: 1 / -1; block-size: 16px; }
+.editor-sound { position: relative; display: flex; align-items: center; }
+#editor-transport .editor-sound .editor-volume {
+  position: absolute; z-index: 3; bottom: 100%; inset-inline-start: 50%; transform: translateX(-50%);
+  inline-size: 7rem; max-inline-size: 110px; block-size: 2rem; padding: .25rem .55rem;
+  border-radius: var(--profile-radius, 6px); background: var(--surface); border: 1px solid var(--line);
+  opacity: 0; pointer-events: none;
+}
+#editor-transport .editor-sound:is(:hover, :focus-within) .editor-volume { opacity: 1; pointer-events: auto; }
+@media (pointer: coarse) {
+  #editor-transport .editor-seek { block-size: 28px; }
+  #editor-transport .editor-sound .editor-volume { block-size: 44px; }
+}
 .editor-overlay-switch { cursor: pointer; }
 .editor-overlay-switch:has(input:disabled) { opacity: .38; cursor: default; }
 .editor-overlay-switch input:disabled { cursor: default; }
@@ -226,10 +243,51 @@ body.editor-workspace-focused { overflow: hidden; }
 .editor-transport-controls [data-hint]::after { inset: auto auto calc(100% + 6px) 50%; transform: translateX(-50%); }
 .editor-transport-controls :is(#editor-clothing-toggle, #editor-face-motion-toggle, #media-video-export)[data-hint]::after { inset-inline: auto 0; transform: none; }
 .editor-preview-secondary > .actions:has(> #media-video-export-status:empty) { display: none; }
-:is(#media-clothing-export, #media-face-motion)[data-toolbar-disclosure="true"]:not([open]) { display: none; }
-:is(#media-clothing-export, #media-face-motion)[data-toolbar-disclosure="true"] > summary { display: none; }
+:is(#media-clothing-export, #media-face-motion, #media-reference-comparison)[data-toolbar-disclosure="true"]:not([open]) { display: none; }
+:is(#media-clothing-export, #media-face-motion, #media-reference-comparison)[data-toolbar-disclosure="true"] > summary { display: none; }
+.editor-preview > .editor-panel-heading > #editor-reference-toggle[aria-expanded="true"] { color: var(--accent); background: var(--surface-alt); }
 .editor-workbench[data-bounded="true"] .editor-preview-secondary:has(#media-clothing-export[open]:not([hidden])) { max-block-size: min(42dvh, 22rem); }
-.editor-workbench[data-bounded="true"] .editor-preview-secondary:has(#media-face-motion[open]:not([hidden])) { max-block-size: min(42dvh, 22rem); }
+/* Older embedded browsers keep the same disclosure out of the monitor's height calculation. */
+#media-face-motion[data-toolbar-disclosure]:not([popover])[open] {
+  position: fixed;
+  z-index: 11;
+  inset: auto 8px 8px auto;
+  inline-size: min(26rem, calc(100vw - 16px));
+  max-block-size: min(42dvh, 22rem);
+  background: var(--surface);
+  overflow: auto;
+}
+#media-face-motion[popover] {
+  position: fixed;
+  inset: auto;
+  left: var(--contour-left);
+  top: var(--contour-top);
+  inline-size: var(--contour-width);
+  max-block-size: var(--contour-height);
+  box-sizing: border-box;
+  margin: 0;
+  padding: .5rem .75rem;
+  border: 1px solid var(--control);
+  border-radius: var(--profile-radius, 8px);
+  background: var(--surface);
+  color: var(--ink);
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 .5rem 1.5rem #0005;
+}
+#media-face-motion[popover]:not(:popover-open) { display: none; }
+#media-face-motion[data-toolbar-disclosure][open] > summary {
+  display: list-item;
+  min-block-size: 0;
+  padding-block: .3rem;
+  color: var(--accent);
+  font-weight: 600;
+}
+#media-face-motion[popover] :is(p, button, label, select) { font-size: .875rem; }
+#media-face-motion[popover] .face-motion-controls > * { flex: 1 1 auto; margin: 0; }
+#media-face-motion[popover] .face-motion-controls .select-field { flex: 0 1 8rem; }
+#media-face-motion[popover] .face-motion-controls .inline-check { flex-basis: 100%; }
+#media-face-motion[popover] button { white-space: normal; overflow-wrap: anywhere; }
 #media-face-motion { margin: .25rem 0; padding-inline: .65rem; overflow-wrap: anywhere; }
 #media-face-motion > :is(summary, button) { min-block-size: 44px; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 #media-face-motion > p { margin-block: .25rem .5rem; }
@@ -242,25 +300,31 @@ body.editor-workspace-focused { overflow: hidden; }
 #media-face-motion-toggle { inline-size: 24px; block-size: 24px; }
 .media-frame-details [data-frame-face-motion] { white-space: pre-line; font-variant-numeric: tabular-nums; }
 @container (min-width: 25rem) {
-  .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport { grid-template-columns: minmax(0, 1fr) clamp(11.25rem, 30%, 14rem); }
-  .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport-clock { grid-column: 2; }
+  .editor-transport { grid-template-columns: minmax(0, 1fr) max-content; }
+  .editor-transport-clock { grid-column: 2; }
+  .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport { grid-template-columns: var(--monitor-rail) minmax(0, 1fr); }
+  .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport-controls { grid-column: 2; }
+  .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport-clock { grid-column: 1; justify-self: center; }
+}
+/* In narrow monitors let the buttons use the entire row instead of wrapping beside a wide clock. */
+@container (min-width: 25rem) and (max-width: 42rem) {
+  .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport { grid-template-columns: max-content minmax(0, 1fr); }
+}
+@media (pointer: fine) {
+  @container (min-width: 25rem) and (max-width: 46rem) {
+    .editor-transport-controls, .editor-transport-controls .media-overlay-options { gap: 1px; }
+    .editor-workbench[data-workspace="editor"] .editor-transport-controls :is(.editor-transport-button, .editor-overlay-switch) {
+      inline-size: clamp(26px, 5cqi, 32px);
+      min-inline-size: 26px;
+    }
+  }
 }
 @container (max-width: 24.99rem) {
   .editor-transport-clock { grid-area: 2 / 1; justify-self: center; }
+  #editor-transport .editor-sound .editor-volume { max-inline-size: 92px; }
 }
 @media (pointer: coarse) {
   .editor-workbench[data-workspace="editor"] .editor-transport-controls :is(.editor-transport-button, .editor-overlay-switch) { inline-size: 44px; min-inline-size: 44px; block-size: 44px; min-block-size: 44px; min-height: 44px; }
-}
-@container (max-width: 36rem) {
-  /* Keep the source name on its own line when the monitor is narrow. */
-  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 2px 8px;
-  }
-  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > h3 { grid-area: 1 / 1; min-inline-size: 0; overflow-wrap: anywhere; }
-  .editor-workbench[data-workspace="editor"] #editor-source-name { grid-area: 2 / 1; }
-  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-workspace-focus { grid-area: 1 / 2 / 3 / 3; margin: 0; }
-  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-monitor-fullscreen { grid-area: 1 / 3 / 3 / 4; }
-  .editor-workbench[data-workspace="editor"] .editor-preview > .editor-panel-heading > .editor-inspector-toggle { grid-area: 1 / 4 / 3 / 5; margin: 0; }
 }
 @media (min-width: 65rem) {
   .editor-workbench[data-workspace="editor"][data-focused="true"][data-bounded="false"] {
@@ -543,7 +607,7 @@ body:has(#media-panel[data-fullscreen="viewport"]) { overflow: hidden; }
   border: 0;
 }
 #media-panel[data-fullscreen] .editor-preview {
-  --fullscreen-details-width: clamp(11.25rem, 26%, 22rem);
+  --monitor-rail: clamp(10rem, 16vw, 14rem);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
@@ -572,9 +636,3 @@ body:has(#media-panel[data-fullscreen="viewport"]) { overflow: hidden; }
 }
 #media-panel[data-fullscreen] .editor-preview > .editor-preview-secondary { max-block-size: min(24dvh, 12rem); overflow: auto; }
 #media-panel[data-fullscreen] .editor-preview > .editor-preview-secondary:not(:has(> :not([hidden]))) { display: none; }
-@container (min-width: 25rem) {
-  #media-panel[data-fullscreen] .editor-preview .media-monitor:has(.media-frame-details:not([hidden])),
-  #media-panel[data-fullscreen] .editor-preview:has(.media-frame-details:not([hidden])) .editor-transport {
-    grid-template-columns: minmax(0, 1fr) var(--fullscreen-details-width);
-  }
-}

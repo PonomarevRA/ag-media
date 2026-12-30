@@ -2,8 +2,11 @@
 
 from math import isfinite
 
+from voice_studio.vision.image_status import REPAIR_KEYS, ocr_status
+
 from voice_studio.vision.frame_change_events import REFERENCE_BASIS
 from voice_studio.vision.frame_changes import BASIS, GRAPHIC_BASIS
+from voice_studio.vision.frame_change_pulses import MAX_PULSE_MS, PULSE_BASIS, TRANSITION_BASIS
 
 
 def change_rows(scene, key="rows"):
@@ -54,7 +57,8 @@ def change_coverage(scene):
         return {}
     allowed = ("status", "mode", "basis", "framesCompared", "globalFrames", "omittedFrames",
                "cutCandidatesRemoved", "elapsedMs", "adaptiveThreshold", "compensateCamera", "compensatedFrames", "sampling",
-               "colorObjectCandidates", "colorObjectChecks")
+               "colorObjectCandidates", "colorObjectChecks", "droppedPulseRegions", "pulseRegions",
+               "transitionRegions", "droppedTransitionRegions")
     fields = {key: report[key] for key in allowed if type(report.get(key)) in (str, int, bool)}
     events = report.get("events")
     if isinstance(events, list):
@@ -81,8 +85,11 @@ def change_coverage(scene):
     if isinstance(recognition := report.get("recognition"), dict):
         fields["recognition"] = {key: recognition[key] for key in ("candidatesChecked", "reviewedRegions", "ocrCrops", "detectorRuns", "elapsedMs")
                                  if type(recognition.get(key)) is int}
+        if isinstance(priority := recognition.get("priority"), dict):
+            keys = ("limit", "requested", "dispatched", "reused", "dropped", "detectorRuns", "adaptiveCrops", "ocrMs")
+            fields["recognition"]["priority"] = {key: priority[key] for key in keys if type(priority.get(key)) is int}
         if isinstance(statuses := recognition.get("ocr"), dict):
-            ocr = {key: statuses[key] for key in ("apple-vision", "tesseract", "status")
+            ocr = {key: statuses[key] for key in ("apple-vision", *REPAIR_KEYS, "status")
                    if isinstance(statuses.get(key), str)}
             if not complete_crop_ocr(statuses) and complete_crop_ocr(ocr):
                 ocr["status"] = "partial"
@@ -91,8 +98,8 @@ def change_coverage(scene):
 
 
 def complete_crop_ocr(statuses):
-    """Treat complete Tesseract repair as a valid result after partial native OCR."""
-    repaired = statuses.get("apple-vision") == "partial" and statuses.get("tesseract") == "ok"
+    """Treat a complete repair as a valid result after partial native OCR."""
+    repaired = statuses.get("apple-vision") == "partial" and ocr_status(statuses) == "ok"
     return all(status == "ok" or (name == "apple-vision" and repaired) for name, status in statuses.items())
 
 
@@ -137,6 +144,36 @@ def recognition_rows(value, label_key, box_coordinates):
     return rows
 
 
+def pulse_evidence(region):
+    """Expose only bounded geometric evidence, separate from recognition confidence."""
+    frames = region.get("pulseFrames")
+    duration = region.get("pulseDurationMs")
+    score = region.get("pulseScore")
+    before, after = region.get("beforeSourceFrame"), region.get("returnSourceFrame")
+    if (type(frames) is int and frames in (1, 2)
+            and type(duration) is int and 0 < duration <= MAX_PULSE_MS
+            and type(score) in (float, int) and 0 <= score <= 1
+            and type(before) is int and type(after) is int and 0 <= before < after):
+        return {"detectionBasis": PULSE_BASIS, "pulseScore": score, "pulseFrames": frames,
+                "pulseDurationMs": duration, "beforeSourceFrame": before, "returnSourceFrame": after}
+    return {}
+
+
+def transition_evidence(region):
+    """A changed glyph is a local measurement, with no claim of a return."""
+    frames = region.get("changeFrames")
+    score = region.get("changeScore")
+    duration = region.get("changeDurationMs")
+    before, after = region.get("beforeSourceFrame"), region.get("nextSourceFrame")
+    if (type(frames) is int and frames in (1, 2)
+            and type(score) in (float, int) and 0 <= score <= 1
+            and type(duration) is int and 0 < duration <= MAX_PULSE_MS
+            and type(before) is int and type(after) is int and 0 <= before < after):
+        return {"detectionBasis": TRANSITION_BASIS, "changeScore": score, "changeFrames": frames,
+                "changeDurationMs": duration, "beforeSourceFrame": before, "nextSourceFrame": after}
+    return {}
+
+
 def valid_region(region, box_coordinates, basis):
     """Accept only a normalized box with a positive count measured on the analysis raster."""
     if not isinstance(region, dict) or not (box := box_coordinates(region.get("box"))):
@@ -145,6 +182,10 @@ def valid_region(region, box_coordinates, basis):
     if type(count) is not int or not 0 < count <= 320 * 320:
         return None
     result = {"box": box, "changedPixels": count, "basis": basis}
+    if basis == BASIS and region.get("detectionBasis") == PULSE_BASIS:
+        result.update(pulse_evidence(region))
+    if basis == BASIS and region.get("detectionBasis") == TRANSITION_BASIS:
+        result.update(transition_evidence(region))
     if region.get("detectionBasis") == REFERENCE_BASIS:
         result["detectionBasis"] = REFERENCE_BASIS
         focus = region.get("sharpness")
@@ -155,6 +196,8 @@ def valid_region(region, box_coordinates, basis):
         text = recognition_rows(reading.get("text"), "text", box_coordinates)
         result["recognition"] = {"status": "recognized" if objects or text else "unclassified",
                                  "objects": objects, "text": text}
+        if "cropBox" in reading and (crop := box_coordinates(reading["cropBox"])):
+            result["recognition"]["cropBox"] = crop
     return result
 
 

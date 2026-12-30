@@ -12,7 +12,7 @@ from voice_studio.app.first_run import missing_tools, prepare_tools
 from voice_studio.core.optional_runtime import runtime_ready, sherpa_ready
 from voice_studio.core.workspace_lock import workspace_lock
 from voice_studio.provision.assets import (DEPTH_ANYTHING, DUB_BACKGROUND, GIGAAM, LIGHT_ASD,
-                                           MEDIAPIPE, SOUNDS, SPEAKERS, VISION, install_assets)
+                                           MEDIAPIPE, PICODET, PP_OCRV5, SOUNDS, SPEAKERS, VISION, install_assets)
 from voice_studio.provision.runtime import install_runtime
 from voice_studio.speech.whisper_assets import install_base, whisper_base_model
 from voice_studio.vision.depth_anything import RUNTIME as DEPTH_RUNTIME
@@ -33,6 +33,8 @@ GROUPS = {
     "speakers": ModelGroup(SPEAKERS, "sherpa"),
     "sounds": ModelGroup(SOUNDS, "sherpa"),
     "vision": ModelGroup(VISION, "vision"),
+    "picodet": ModelGroup(PICODET, "vision"),
+    "pp-ocrv5": ModelGroup(PP_OCRV5, "pp-ocrv5"),
     "depth-anything": ModelGroup(DEPTH_ANYTHING, DEPTH_RUNTIME),
     "mediapipe": ModelGroup(MEDIAPIPE, "mediapipe"),
     "light-asd": ModelGroup(LIGHT_ASD, "light-asd"),
@@ -54,7 +56,7 @@ def supported(group):
     machine = platform.machine().lower()
     major = _macos_major() if sys.platform == "darwin" else ""
     apple_silicon = sys.platform == "darwin" and machine == "arm64" and major.isdecimal()
-    if group.runtime in {"light-asd", "gigaam"}:
+    if group.runtime in {"light-asd", "gigaam", "pp-ocrv5"}:
         if sys.version_info[:2] not in {(3, 12), (3, 13)}:
             return False
         return ((apple_silicon and int(major) >= 14)

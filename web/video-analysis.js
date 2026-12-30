@@ -17,7 +17,7 @@ const STAGES = [
   ["dialogue-audit", uiText("Диалог · проверка границ и фраз"), .1, .001],
   ["person-layer", uiText("Технический слой · фигуры и взгляд"), 1, .09],
   ["object-review", uiText("Сверка предметов по ракурсам"), .2],
-  ["scene", uiText("Tesseract + NanoDet · надписи и предметы"), 1, .23],
+  ["scene", uiText("Надписи и предметы в кадре"), 1, .23],
   ["geometry", uiText("Грани и перспектива"), .5],
   ["rhythm", uiText("Ритмы в кадре"), .5],
   ["track-refinement", uiText("Уточнение начала треков"), .5],
@@ -32,7 +32,8 @@ const CACHE_LAYERS = {
   "speaker-review": ["speaker-review"], people: ["person-layer"], scene: ["scene"],
   voice: ["voice-profiles"], object_review: ["object-review"],
 };
-const RETRY_GROUPS = {audio: "speech", "dialogue-audit": "voice", geometry: "geometry", rhythm: "rhythm", "track-refinement": "backtrack"};
+const RETRY_GROUPS = {audio: "speech", "dialogue-audit": "voice", geometry: "geometry", rhythm: "rhythm",
+  "track-refinement": "backtrack", "face-motion": "face-motion"};
 for (const [group, stages] of Object.entries(CACHE_LAYERS)) {
   if (group !== "speaker-review") for (const stage of stages) RETRY_GROUPS[stage] = group;
 }
@@ -151,6 +152,24 @@ export function measuredStageStatus(row, now) {
   return [row.name, row.progress, passed].filter(Boolean).join(" · ");
 }
 
+/** Name only engines reported by this scene, including partial OCR before a fallback. */
+export function sceneEngines(evidence) {
+  const engines = [];
+  const names = {"apple-vision": "Apple Vision", "pp-ocrv5": "PP-OCRv5", tesseract: "Tesseract",
+    nanodet: "NanoDet", picodet: "PicoDet-M 416"};
+  for (const [id, name] of Object.entries(names)) {
+    if ((id === "nanodet" || id === "picodet") && !(evidence?.objectModelRuns > 0)) continue;
+    const state = evidence?.stages?.[id];
+    if (state === "ok") engines.push(name);
+    if (state === "partial") engines.push(name + " (" + STATE.partial + ")");
+  }
+  const verification = evidence?.objectVerification;
+  if (verification?.provider === "picodet" && verification.runs > 0 && !evidence?.stages?.picodet) {
+    engines.push(names.picodet);
+  }
+  return engines.join(" + ");
+}
+
 /** Display actual server stages, measured wall time and the current ETA. */
 export function mountMediaAnalysis(find, retry) {
   const region = find("media-analysis");
@@ -160,6 +179,13 @@ export function mountMediaAnalysis(find, retry) {
   const status = find("media-analysis-status");
   const list = find("media-analysis-stages");
   const details = mountAnalysisStepWindow(find, retry);
+  const expand = find("media-analysis-expand");
+  /** The disclosure changes progress detail only. Reruns have their own buttons. */
+  function setExpanded(open) {
+    expand.setAttribute("aria-expanded", String(open));
+    expand.textContent = uiText(open ? "Скрыть этапы" : "Показать этапы");
+  }
+  if (expand) expand.onclick = () => setExpanded(!region.toggleAttribute("data-compact"));
   const rows = new Map();
   const cacheModes = new Map();
   let timer;
@@ -263,6 +289,11 @@ export function mountMediaAnalysis(find, retry) {
     row.line.dataset.state = row.state;
     row.line.dataset.cache = event.cacheHit === true ? "hit" : cacheModes.get(row.id) || "none";
     row.button.textContent = SYMBOLS[row.state];
+    labelStep(row);
+  }
+
+  /** Keep the accessible name, tooltip and open details in sync after the final report arrives. */
+  function labelStep(row) {
     const label = [row.name, row.status, row.elapsed].filter(Boolean).join(" · ");
     row.button.setAttribute("aria-label", label);
     row.button.dataset.hint = label;
@@ -296,6 +327,9 @@ export function mountMediaAnalysis(find, retry) {
     duration = undefined;
     started = terminal = undefined;
     delete region.dataset.runId;
+    delete region.dataset.complete;
+    delete region.dataset.compact;
+    if (expand) expand.hidden = true;
     clock.textContent = "";
     const returnStep = details.close();
     hideCancel();
@@ -325,7 +359,7 @@ export function mountMediaAnalysis(find, retry) {
       for (const layer of (flags.selected_stages ?? "").split(",")) {
         for (const id of CACHE_LAYERS[layer] ?? []) enabled.add(id);
       }
-      if (flags.selected_stages === "" && (flags.geometry || flags.rhythm || flags.backtrack)) {
+      if (flags.contours_only === "1" || flags.selected_stages === "" && (flags.geometry || flags.rhythm || flags.backtrack)) {
         for (const id of enabled) {
           if (!["upload", "source-probe", "geometry", "rhythm", "track-refinement", "face-motion"].includes(id)) enabled.delete(id);
         }
@@ -357,7 +391,7 @@ export function mountMediaAnalysis(find, retry) {
       meter.hidden = true;
       status.textContent = uiText("Анализ отменён.");
     },
-    finish(error, stageReport, pipeline = terminal) {
+    finish(error, stageReport, pipeline = terminal, sceneEvidence) {
       clearInterval(timer);
       hideCancel();
       if (pipeline?.runId) region.dataset.runId = pipeline.runId;
@@ -378,6 +412,14 @@ export function mountMediaAnalysis(find, retry) {
         if (row.state === "running") applyStep({stage: row.id, state: error ? "failed" : "done", reason: error});
         if (row.state === "queued") applyStep({stage: row.id, state: error ? "pending" : "skipped"});
       }
+      const scene = rows.get("scene");
+      if (!error && scene && ["done", "partial"].includes(scene.state)) {
+        const engines = sceneEngines(sceneEvidence);
+        if (engines) {
+          scene.name = uiText("Надписи и предметы в кадре") + " · " + engines;
+          labelStep(scene);
+        }
+      }
       const wallTime = pipeline?.elapsedMs ?? (performance.now() - started);
       clock.textContent = "· " + pipelineDuration(wallTime);
       if (error) {
@@ -389,6 +431,12 @@ export function mountMediaAnalysis(find, retry) {
         meter.value = 100;
         const hasIssues = [...rows.values()].some(row => ["failed", "partial"].includes(row.state) || row.lastFailure
           || (["person-layer", "face-motion"].includes(row.id) && row.state === "skipped" && row.reason));
+        if (expand) {
+          expand.hidden = false;
+          region.dataset.complete = "true";
+          if (!hasIssues) region.dataset.compact = "true";
+          setExpanded(hasIssues);
+        }
         status.textContent = uiText(hasIssues ? "Анализ завершён с замечаниями" : "Анализ завершён");
       }
     },

@@ -101,6 +101,20 @@ GIGAAM = (
     Asset(f"gigaam-v4/{GIGAAM_VOCAB}", f"{GIGAAM_SOURCE}/{GIGAAM_VOCAB}",
           9982, "4af4f59269ff664ea6a55838b12fa0cb5e07bd5e019202b4d38b3fbc9275e923"),
 )
+PP_OCRV5_SOURCE = "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5"
+PP_OCRV5 = (
+    Asset("vision/pp-ocrv5/ch_PP-OCRv5_det_mobile.onnx",
+          f"{PP_OCRV5_SOURCE}/det/ch_PP-OCRv5_det_mobile.onnx",
+          4819576, "4d97c44a20d30a81aad087d6a396b08f786c4635742afc391f6621f5c6ae78ae"),
+    Asset("vision/pp-ocrv5/eslav_PP-OCRv5_rec_mobile.onnx",
+          f"{PP_OCRV5_SOURCE}/rec/eslav_PP-OCRv5_rec_mobile.onnx",
+          7911802, "08705d6721849b1347d26187f15a5e362c431963a2a62bfff4feac578c489aab"),
+)
+PICODET = (
+    Asset("vision/picodet_m_416.onnx",
+          "https://paddledet.bj.bcebos.com/deploy/third_engine/picodet_m_416_coco_lcnet.onnx",
+          13879463, "73175223e66d458a341be0443cb469d8ae1d83a86c1a0fe4d29b85e0770830d6"),
+)
 VISION = (
     Asset("vision/yunet.onnx", f"{ZOO}/face_detection_yunet/face_detection_yunet_2023mar.onnx",
           232589, "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),

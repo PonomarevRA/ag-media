@@ -1,5 +1,70 @@
 import {uiText} from "./i18n.js";
 
+/** Compare effective request flags, excluding the independent full-video contour layer. */
+export function settingsKey(query, language) {
+  const {face_contours, ...settings} = query;
+  return JSON.stringify([language, settings]);
+}
+
+/** Keep the current file action available after leaving the settings tab. */
+export function mountAnalysisRerun(find, {read, run, contours, reveal}) {
+  const inline = find("media-contour-run");
+  const stage = find("media-stage-contours");
+  const repeat = find("media-stage-settings");
+  const apply = find("media-settings-run");
+  const note = find("media-contour-state");
+  let baseline;
+  let message;
+  let showOnlyContours = false;
+
+  /** Only a successful whole-file run acknowledges all settings. */
+  function refresh() {
+    const {file, busy, key, enabled, layer, tracing, canReveal, hasReport} = read();
+    const video = file?.type.startsWith("video/") && hasReport;
+    const ready = layer?.status === "ok" || layer?.status === "no-faces";
+    const changed = baseline !== undefined && baseline !== key;
+    showOnlyContours = !changed && video && enabled && !ready;
+    find("media-stage-current").hidden = !file;
+    find("media-stage-file").textContent = file?.name ?? "";
+    find("media-contour-update").hidden = !video || !enabled;
+    stage.hidden = !video;
+    inline.disabled = stage.disabled = repeat.disabled = apply.disabled = busy || !file;
+    stage.classList.toggle("primary", Boolean(showOnlyContours));
+    repeat.classList.toggle("primary", changed);
+    stage.textContent = uiText(ready ? "Пересчитать контуры" : "Построить контуры");
+    inline.textContent = canReveal && !message ? uiText("К первому контуру") : stage.textContent;
+    if (tracing) note.textContent = uiText("Строим контуры для всего видео…");
+    else if (message) note.textContent = message;
+    else if (layer?.status === "unavailable") note.textContent = uiText("Не удалось построить контуры.");
+    else if (layer?.status === "no-faces") note.textContent = uiText("Во всём видео лица не обнаружены.");
+    else if (ready) note.textContent = uiText("Контуры готовы.");
+    else note.textContent = uiText("Только контуры. Расшифровка и другие слои сохранятся.");
+
+    const bar = find("media-settings-update");
+    bar.hidden = !file || !(changed || showOnlyContours);
+    if (showOnlyContours) bar.dataset.contours = "true";
+    else delete bar.dataset.contours;
+    find("media-settings-state").textContent = showOnlyContours
+      ? uiText`Контуры для всего видео · ${file.name}` : uiText`Настройки изменены · ${file?.name ?? ""}`;
+    apply.textContent = showOnlyContours ? stage.textContent : uiText("Применить настройки");
+  }
+
+  inline.onclick = () => read().canReveal && !message ? reveal() : contours();
+  stage.onclick = contours;
+  repeat.onclick = run;
+  apply.onclick = () => showOnlyContours ? contours() : run();
+  for (const id of ["media-analysis-options", "media-speech-language", "media-stage-options"]) {
+    find(id).addEventListener("change", refresh);
+  }
+  find("media-preview").addEventListener("loadedmetadata", refresh);
+  find("media-speaker-count").addEventListener("input", refresh);
+  return {
+    refresh,
+    commit(key) { baseline = key; message = ""; refresh(); },
+    feedback(value) { message = value; refresh(); },
+  };
+}
+
 export const ANALYSIS_STAGE_CHOICES = [
   ["speech", "Речь и таймкоды"], ["audio", "Музыка, фон и интонация"],
   ["visual", "Лица и говорящие в кадре"], ["people", "Фигуры и взгляд"],
@@ -9,7 +74,25 @@ export const ANALYSIS_STAGE_CHOICES = [
 const STATES = {
   done: "Готово", reused: "Из кэша", pending: "Ещё не выполнен",
   invalidated: "Нужен пересчёт", failed: "Ошибка",
+  skipped: "Пропущен", partial: "Частично", running: "В работе",
 };
+
+// Ordinary uploads publish worker measurements instead of the selective stage report.
+// Audio extraction alone does not prove that speech recognition finished.
+const PRIMARY_STEP = {
+  speech: "whisper", audio: "audio-layers", visual: "light-asd", people: "person-layer",
+  scene: "scene", voice: "voice-profiles", object_review: "object-review",
+};
+
+/** Explicit invalidations and pending states take precedence over worker history. */
+export function reportedStage(report, id) {
+  const explicit = report?.analysisStages?.[id];
+  if (explicit != null) return explicit;
+  if (!Array.isArray(report?.pipeline?.stages)) return;
+  const row = report.pipeline.stages.find(step => step?.stage === PRIMARY_STEP[id]);
+  if (row?.state === "done" && row.cacheHit) return {...row, state: "reused"};
+  return row;
+}
 
 /** Validate a bounded stage selection before serializing it to the shared API. */
 export function stageSelectionQuery(selected, force = false) {
@@ -108,7 +191,7 @@ export function mountAnalysisStageSelection(find, run) {
     /** Show authoritative completion separately from a user's next selection. */
     setReport(report) {
       for (const [id, {state}] of controls) {
-        const info = report?.analysisStages?.[id];
+        const info = reportedStage(report, id);
         const value = typeof info === "string" ? info : info?.state;
         state.textContent = uiText(STATES[value] ?? "Ещё не выполнен");
         state.dataset.state = value ?? "pending";

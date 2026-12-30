@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import {filterMediaMods, mediaModProviders, providerOptions} from "../web/studio-mods.js";
 import {modSettingValue, readModSetting, modSettingsForm} from "../web/studio-mod-fields.js";
 
+test("PicoDet is selectable only when installed", () => {
+  const provider = {id: "builtin.picodet", enabled: true, manifest: {name: "PicoDet-M 416", availability: {ready: false}}};
+  assert.equal(providerOptions([provider], "vision.objects")[0].disabled, true);
+  provider.manifest.availability.ready = true;
+  assert.equal(providerOptions([provider], "vision.objects")[0].disabled, false);
+});
+
 const items = [
   {id: "builtin.whisper", origin: "builtin", enabled: true,
     manifest: {name: "Whisper Small", description: "Speech recognition", capabilities: [{id: "asr.decode", kind: "provider"}]}},
@@ -161,4 +168,17 @@ test("catalog distinguishes disk usage, live launch estimates and manual simulat
   const unknown = modelFacts({weightPlan: {mode: "blocked", reason: "budget_unavailable", budgetMiB: 0}});
   assert.match(unknown, /Не удалось проверить доступную память/);
   assert.doesNotMatch(unknown, /доступно 0 МиБ|undefined/);
+});
+
+test("fallback OCR stays beside primary OCR and Tesseract selection is independent", () => {
+  const repair = "vision.ocr-fallback";
+  const primary = "vision.ocr";
+  const provider = (id, ...caps) => ({id, enabled: true, manifest: {name: id,
+    capabilities: caps.map(id => ({id, kind: "provider"}))}});
+  const entries = [provider("apple", primary), ...items, provider("pp", repair), provider("tess", primary, repair)];
+  const groups = mediaModProviders(entries);
+  assert.deepEqual([...groups.keys()].slice(0, 2), [primary, repair]);
+  assert.deepEqual(groups.get(primary).map(item => item.id), ["apple", "tess"]);
+  assert.deepEqual(providerOptions(groups.get(repair), repair, "tess").map(item => item.selected), [false, true]);
+  assert.deepEqual(filterMediaMods(entries, "Резервный OCR").map(item => item.id), ["pp", "tess"]);
 });

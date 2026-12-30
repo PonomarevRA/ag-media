@@ -9,7 +9,8 @@ import {createUiBridge} from "../web/mcp-bridge.js";
 import * as words from "../web/i18n.js";
 import * as speakers from "../web/speaker-label.js";
 import {mergeAnalysisPartial} from "../web/video-analysis.js";
-import {retainedSpeakerEdits, speakerEditKey} from "../web/analysis-stage-selection.js";
+import {mountAnalysisRerun, retainedSpeakerEdits, settingsKey, speakerEditKey} from "../web/analysis-stage-selection.js";
+import {isFaceMotionManifest} from "../web/face-motion-pages.js";
 import {mountTranscriptOcrChecks} from "../web/transcript-ocr-checks.js";
 import {mountTranscriptSrt} from "../web/transcript-srt.js";
 import {mountFaceMotion} from "../web/face-motion.js";
@@ -63,6 +64,7 @@ async function mountedHost(upload = true, cancelStatus = "cancelling") {
   const panel = () => new Proxy({}, {get: () => noWork});
   let emitChunk, stopLiveCapture;
   const known = {...words, ...speakers, mergeAnalysisPartial, retainedSpeakerEdits, speakerEditKey,
+    isFaceMotionManifest, mountAnalysisRerun, settingsKey,
     mountTranscriptOcrChecks, mountTranscriptSrt, mountFaceMotion, mountMotionEvidence: () => noWork,
     mountMediaAnalysis: (_find, rerun) => { retry = rerun; return panel(); },
     editorFaceBindings: () => null, speakerProfiles: () => [],
@@ -181,11 +183,76 @@ async function checkHost() {
   assert.notEqual(f.host.contextRevision(), beforeReset, "source reset must advance the host epoch");
   lifecycle.abort();
   await checkLiveHost();
+  await checkSettingsRerun();
   await checkGeometryHost();
   await checkFileCancellation();
   await checkVideoSwitch();
   await checkFaceMotion();
   await checkHdrExport();
+}
+
+/** Verify a contour-only request preserves the live edit and ignores superseded replies. */
+async function checkSettingsRerun() {
+  const f = await mountedHost(false);
+  const input = f.find("media-upload");
+  const file = Object.assign(new Blob(["clip"], {type: "video/mp4"}), {name: "clip.mp4"});
+  const flag = f.find("media-face-contours");
+  const submit = f.find("media-contour-run");
+  const base = {durationMs: 5000, language: "en", srt: "", segments: [
+    {startMs: 0, endMs: 500, speaker: 1, text: "Original cue"}]};
+  const layer = {schema: "face-motion/paged-v1", handle: "a".repeat(32), status: "ok",
+    startMs: 0, endMs: 5000, frameCount: 125, firstFaceMs: 260, pageCount: 1};
+  input.files = [file];
+  input.onchange();
+  f.finish(base);
+  await new Promise(setImmediate);
+  const video = f.find("media-preview");
+  video.currentTime = 2.8;
+  video.videoWidth = 1280;
+  video.dispatchEvent(new Event("loadedmetadata"));
+  const saved = f.host.currentTranscript();
+  const selector = f.find("media-segments").children[0].children[1].children[0];
+  selector.value = "2";
+  selector.onchange();
+  flag.checked = true;
+  flag.dispatchEvent(new Event("change"));
+  assert.equal(f.find("media-contour-update").hidden, false);
+  const job = submit.onclick();
+  assert.equal(submit.disabled, true);
+  await f.retry(["face-motion"], true);
+  assert.equal(f.runs.length, 2, "only one active request");
+  const {signal, onProgress, ...flags} = f.requested();
+  assert.deepEqual(flags, {selected_stages: "", face_contours: "1", contours_only: "1"});
+  f.progress({phase: "base", report: {...base, segments: []}});
+  f.finish({faceMotion: layer, segments: []});
+  await job;
+  assert.equal(f.host.currentTranscript(), saved);
+  assert.equal(saved.segments[0].speakerNumber, 2);
+  assert.equal(saved.faceMotion.handle, undefined);
+  assert.equal(saved.faceMotion.frameCount, 125);
+  assert.equal(video.currentTime, 2.8);
+  assert.equal(f.find("media-settings-update").hidden, true);
+  assert.match(submit.textContent, /К первому контуру/);
+  const previous = saved.faceMotion;
+  const retry = f.find("media-stage-contours").onclick();
+  f.finish({faceMotion: {status: "unavailable", reason: "model failed"}});
+  await retry;
+  assert.equal(saved.faceMotion, previous);
+  assert.match(f.find("media-contour-state").textContent, /model failed/);
+  const cancelled = f.retry(["face-motion"], true);
+  await f.find("media-analysis-cancel").onclick();
+  f.finish({faceMotion: {...layer, frameCount: 47}});
+  await cancelled;
+  assert.equal(saved.faceMotion, previous);
+  assert.equal(submit.disabled, false);
+  const stale = f.retry(["face-motion"], true);
+  const old = f.runs.at(-1);
+  input.onchange();
+  old.resolve({faceMotion: layer});
+  await stale;
+  f.finish(base);
+  await new Promise(setImmediate);
+  assert.equal(f.host.currentTranscript().faceMotion, undefined);
 }
 
 /** Exercise automatic analysis and manual overrides, including reselecting the same File. */
@@ -270,7 +337,7 @@ async function checkFaceMotion() {
   assert.equal(controls.hidden, false);
   video.currentTime = 4;
   f.find("media-face-motion-seek").dispatchEvent(new Event("click"));
-  assert.equal(video.currentTime, 1.15);
+  assert.equal(video.currentTime, 1.151);
   assert.match(status.textContent, /00:01\.123/);
   const restore = f.find("media-face-motion-restore");
   assert.equal(restore.hidden, false, "a late manifest stays available after the manual request");
@@ -278,12 +345,33 @@ async function checkFaceMotion() {
   assert.equal(restore.hidden, true);
   video.duration = 90;
   f.find("media-face-motion-seek").dispatchEvent(new Event("click"));
-  assert.equal(video.currentTime, 67.123);
+  assert.equal(video.currentTime, 67.124, "seek inside the measured frame, past PTS rounding");
   submit.dispatchEvent(new Event("click"));
   f.videoRequests[2].reject(new Error("unavailable"));
   await new Promise(setImmediate);
   assert.equal(status.textContent, "unavailable");
-  assert.equal(controls.hidden, true);
+  assert.equal(controls.hidden, false, "a failed spot check must not remove the active track");
+  const seek = f.find("media-face-motion-seek");
+  assert.match(seek.textContent, /01:07\.123/);
+  video.currentTime = 0;
+  submit.dispatchEvent(new Event("click"));
+  assert.equal(controls.hidden, false);
+  f.videoRequests[3].resolve({status: "no-faces"});
+  await new Promise(setImmediate);
+  assert.match(status.textContent, /На этом отрезке/);
+  assert.equal(controls.hidden, false);
+  seek.dispatchEvent(new Event("click"));
+  assert.equal(video.currentTime, 67.124);
+  open();
+  submit.dispatchEvent(new Event("click"));
+  f.finish(automatic);
+  await new Promise(setImmediate);
+  f.videoRequests[4].resolve({status: "no-faces"});
+  await new Promise(setImmediate);
+  assert.equal(controls.hidden, false, "a late full track survives an empty spot check");
+  assert.equal(restore.hidden, true);
+  seek.dispatchEvent(new Event("click"));
+  assert.equal(video.currentTime, 67.124);
   input.files = [Object.assign(new Blob(["sound"], {type: "audio/wav"}), {name: "example.wav"})];
   input.onchange();
   assert.equal(f.requested().face_contours, undefined, "the opt-in only applies to video");

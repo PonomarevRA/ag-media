@@ -38,6 +38,15 @@ from the [upstream v1.28.2 release](https://github.com/microsoft/onnxruntime/rel
 The bundled Certifi 2026.10.23 source files and license are available in the
 [upstream package](https://pypi.org/project/certifi/2026.10.23/).
 
+The optional PP-OCRv5 Mobile pack installs [RapidOCR 3.10.1](https://pypi.org/project/rapidocr/3.10.1/)
+and ONNX Runtime 1.32.0 outside the application. The RapidOCR wheel includes
+LICENSE and MODEL_LICENSES.md for the RapidOCR Authors' code and the registered
+PaddleOCR models attributed to Baidu and the applicable PaddleOCR rights holders.
+Keep both notices with that wheel. The two selected ONNX files come from
+[RapidAI v3.10.0](https://www.modelscope.cn/models/RapidAI/RapidOCR).
+Their sizes and SHA-256 digests are pinned in `voice_studio/provision/assets.py`.
+These optional downloads are excluded from the source export.
+
 The existing resource record flags these release questions:
 
 - The exact FFmpeg/OpenCV binary build and codec closure need a separate audit.

@@ -12,6 +12,10 @@ export function mountFaceMotion(find, video, request, overlay) {
   const controls = find("media-face-motion-result");
   const toggle = find("media-face-motion-toggle");
   const technical = find("media-overlay-toggle");
+  const mode = find("editor-overlay-mode");
+  const button = find("editor-face-motion-toggle");
+  const hint = find("media-face-motion-hint");
+  const intervalHint = hint.textContent;
   const seek = find("media-face-motion-seek");
   const restore = find("media-face-motion-restore");
   const retry = find("media-face-motion-retry");
@@ -20,8 +24,25 @@ export function mountFaceMotion(find, video, request, overlay) {
   let manual = false;
   let revision = 0;
 
+  /** The disclosure can close without turning off a measured layer. */
+  function indicateLayer() {
+    const visible = result?.status === "ok" && technical.checked && toggle.checked;
+    if (visible) button.dataset.contours = "on";
+    else delete button.dataset.contours;
+    hint.textContent = visible
+      ? uiText("Закрой панель для просмотра. Контуры останутся на кадрах с лицами. Стрелка показывает оценку направления взгляда.")
+      : intervalHint;
+  }
+
+  /** A manual interval may start between two decoded frames. */
+  function firstContour(report) {
+    const first = report?.firstFaceMs ?? report?.frames?.find(frame => frame.faces.length)?.timeMs;
+    if (Number.isFinite(first)) return Math.max(report.startMs, first);
+  }
+
   /** Keep the master switch authoritative even if it was turned off during inference. */
   function showStatus() {
+    indicateLayer();
     if (!result) return;
     const range = reviewTimecode(result.startMs) + " – " + reviewTimecode(result.endMs);
     const count = result.frameCount ?? result.frames.length;
@@ -36,15 +57,16 @@ export function mountFaceMotion(find, video, request, overlay) {
     }
   }
 
-  /** Cancel all reads before changing tracks. The original manifest stays available until source reset. */
+  /** A new source invalidates both the spot check and the paged reader. */
   function clear() {
     pending?.abort();
     pages?.cancel();
     pages = pending = result = null;
-    submit.disabled = duration.disabled = false;
+    submit.disabled = duration.disabled = restore.disabled = false;
     controls.hidden = retry.hidden = true;
     restore.hidden = !manual || !fullTrack;
     status.textContent = "";
+    indicateLayer();
     overlay.setFaceMotion(null);
   }
 
@@ -61,11 +83,25 @@ export function mountFaceMotion(find, video, request, overlay) {
     panel.open = true;
   }
 
-  /** The full track owns at most two pages. A manual response already contains its bounded frames. */
-  function display(report) {
+  /** Keep the manual download scoped to its interval even while playing the full track outside it. */
+  function connectLayer() {
+    pages?.cancel();
+    pages = null;
+    retry.hidden = true;
+    if (isFaceMotionManifest(fullTrack) && fullTrack.status === "ok") {
+      pages = createFaceMotionPages(fullTrack, request, refresh, pageError, manual ? result : null);
+      refresh();
+    } else {
+      overlay.setFaceMotion(result.status === "ok" ? result : null);
+    }
+  }
+
+  /** Commit only usable results. An empty spot check must never detach the current reader. */
+  function display(report, interval = false) {
     const paged = isFaceMotionManifest(report);
     if (!paged && report?.status === "no-faces") {
       status.textContent = uiText("На этом отрезке лица не обнаружены.");
+      if (fullTrack?.status === "ok") status.textContent += " " + uiText("Доступны контуры всего видео.");
       return;
     }
     if (!paged && !(report?.status === "ok" && report.frames?.some(frame => frame.faces.length))) {
@@ -73,17 +109,17 @@ export function mountFaceMotion(find, video, request, overlay) {
       panel.open = true;
       return;
     }
+    manual = interval;
+    restore.hidden = !manual || !fullTrack;
     result = report;
     controls.hidden = false;
-    seek.disabled = paged && !Number.isInteger(report.firstFaceMs);
+    const first = firstContour(report);
+    seek.disabled = first === undefined;
+    seek.textContent = first === undefined ? uiText("К первому контуру")
+      : uiText`К первому контуру · ${reviewTimecode(first)}`;
     download.textContent = paged ? uiText("Скачать JSON всего видео") : uiText("Скачать JSON");
     showStatus();
-    if (paged && report.status === "ok") {
-      pages = createFaceMotionPages(report, request, refresh, pageError);
-      refresh();
-    } else if (!paged) {
-      overlay.setFaceMotion(report);
-    }
+    connectLayer();
   }
 
   /** Check against the media clock when clicked, independent of the transcript timeline. */
@@ -97,22 +133,22 @@ export function mountFaceMotion(find, video, request, overlay) {
       return;
     }
     video.pause();
-    manual = true;
-    clear();
     pending = new AbortController();
     const {signal} = pending;
-    submit.disabled = duration.disabled = true;
+    submit.disabled = duration.disabled = restore.disabled = true;
     status.textContent = uiText`Строим контуры от ${reviewTimecode(startMs)}…`;
     try {
       const body = packMedia(source, {startMs, durationMs, maxFrames: 90, maxFaces: 3});
       const report = await request("face-motion", body, {signal});
-      if (!signal.aborted) display(report);
+      if (!signal.aborted) display(report, true);
     } catch (error) {
       if (!signal.aborted) status.textContent = error.message || uiText("Запрос не выполнен.");
     } finally {
       if (!signal.aborted) {
-        submit.disabled = duration.disabled = false;
+        submit.disabled = duration.disabled = restore.disabled = false;
         pending = null;
+        // A full analysis may have finished while the interval was being checked.
+        if (!manual && fullTrack && fullTrack !== result) display(fullTrack);
       }
     }
   }
@@ -126,9 +162,7 @@ export function mountFaceMotion(find, video, request, overlay) {
 
   submit.addEventListener("click", analyze);
   restore.addEventListener("click", () => {
-    if (!fullTrack) return;
-    manual = false;
-    clear();
+    if (!fullTrack || pending) return;
     display(fullTrack);
   });
   retry.addEventListener("click", () => {
@@ -140,12 +174,30 @@ export function mountFaceMotion(find, video, request, overlay) {
     if (!technical.checked) interruptRead();
     else showStatus();
   });
-  toggle.addEventListener("change", () => { if (!toggle.checked) interruptRead(); });
+  toggle.addEventListener("change", () => {
+    if (!toggle.checked) interruptRead();
+    else showStatus();
+  });
   seek.addEventListener("click", () => {
-    const first = result?.firstFaceMs ?? result?.frames?.find(item => item.faces.length)?.timeMs;
-    if (!Number.isFinite(first)) return;
+    const first = firstContour(result);
+    if (first === undefined) return;
     video.pause();
-    video.currentTime = Math.max(result.startMs, first) / 1000;
+    // Only this explicit action may reveal contours over an original or selection-only view.
+    if (!technical.checked || mode.value === "selection") {
+      mode.value = "technical";
+      mode.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    if (!toggle.checked) {
+      toggle.checked = true;
+      toggle.dispatchEvent(new Event("change", {bubbles: true}));
+    }
+    // A PTS such as 3378.375 ms is stored as 3378. Seek inside the measured
+    // frame so the decoder cannot leave the preceding shot under its contour.
+    const end = result.frames?.find(frame => frame.faces.length)?.endMs ?? result.endMs;
+    const offset = first > 0 && end > first + 1 && video.duration * 1000 > first + 1 ? 1 : 0;
+    video.currentTime = (first + offset) / 1000;
+    panel.open = false;
+    button.focus({preventScroll: true});
   });
   video.addEventListener("seeking", interruptRead);
   video.addEventListener("loadedmetadata", () => { panel.hidden = !source || !video.videoWidth; });
@@ -156,6 +208,16 @@ export function mountFaceMotion(find, video, request, overlay) {
 
   return {
     get result() { return result; },
+    get canReveal() {
+      return !pending && fullTrack?.status === "ok" && firstContour(fullTrack) !== undefined && !panel.hidden;
+    },
+    /** Explicit navigation from settings reuses the monitor's mode and seek handling. */
+    revealFirst() {
+      if (pending || !fullTrack) return;
+      if (manual) display(fullTrack);
+      seek.click();
+      video.scrollIntoView({block: "center"});
+    },
     get downloadURL() {
       if (isFaceMotionManifest(result)) return `/api/face-motion-export/${result.handle}.json`;
     },
@@ -167,9 +229,10 @@ export function mountFaceMotion(find, video, request, overlay) {
         if (isFaceMotionManifest(report) || report.status === "ok" && report.frames?.length) fullTrack = report;
         if (manual) {
           restore.hidden = !fullTrack;
+          connectLayer();
           return;
         }
-        display(report);
+        if (!pending) display(report);
       };
     },
     /** Each file selection starts fresh, even for the very same File object. */

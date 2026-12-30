@@ -6,6 +6,8 @@ const MODELS = {
   speakers: ["Разделение говорящих", "Sherpa · определение голосов и границ реплик"],
   sounds: ["Музыка и фоновые звуки", "Zipformer Small INT8 · разметка музыки и шумов"],
   vision: ["Лица, предметы и выражения", "YuNet, SFace, NanoDet и OpenCV"],
+  picodet: ["PicoDet-M 416", "Поиск предметов · 13,9 МБ. После установки выберите модель в разделе «Моды»."],
+  "pp-ocrv5": ["Резервный OCR (PP-OCRv5 Mobile)", "Детектор и распознаватель eslav · 12,7 МБ весов и отдельная среда CPU."],
   "depth-anything": ["Глубина кадра (Depth Anything V2 Small)", "Локальная модель · 19,1 МБ весов. Уточняет порядок перекрытий и выбор текстуры фона."],
   mediapipe: ["Взгляд и маски одежды", "MediaPipe · взгляд, поворот головы, цвет волос и маски одежды"],
   "light-asd": ["Говорящий в кадре", "Light-ASD · определение того, чьё лицо говорит"],
@@ -103,7 +105,7 @@ export function mountModelInstall(find, request, onComplete) {
     if (item.error) return apiText(item.error);
     if (!item.supported) {
       if (item.id === "mediapipe") return uiText("Нужен Mac с Apple Silicon либо Windows или Linux x64");
-      if (["light-asd", "gigaam", "depth-anything"].includes(item.id)) {
+      if (["light-asd", "gigaam", "depth-anything", "pp-ocrv5"].includes(item.id)) {
         return uiText("Нужны Python 3.12–3.13 и Windows или Linux x64 либо Mac с Apple Silicon и macOS 14+");
       }
       return uiText("Нужен Mac с Apple Silicon и macOS 26+");

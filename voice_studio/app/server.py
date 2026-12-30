@@ -24,7 +24,7 @@ from voice_studio.speech.transcription_languages import CLIP_LANGUAGES, STUDIO_L
 from voice_studio.speech.media_transcript import FORMATS, MAX_MEDIA_BYTES, compatibility_preview, transcribe_media, transcribe_stream
 from voice_studio.app.http_transport import LoopbackRequestHandler
 from voice_studio.app import container_settings, interface_language, listening
-from voice_studio.app.media_pipeline import transcribe_uploaded_media
+from voice_studio.app.media_pipeline import analyze_contours, transcribe_uploaded_media
 from voice_studio.core.media_limits import MAX_UPLOAD_BYTES
 from voice_studio.vision.video_export import MAX_METADATA, export_video
 from voice_studio.app.live_capture import EXTENSION_ORIGIN, MAX_BYTES as MAX_LIVE_BYTES, LiveBusy, LiveCapture
@@ -265,7 +265,7 @@ class Handler(LoopbackRequestHandler):
             yield (path, layer) if overlay else path
 
     def receive_media(self, language, limit=MAX_UPLOAD_BYTES, allow_empty=False, *,
-                      progress=False, context=False, track_run=True, **settings):
+                      progress=False, context=False, track_run=True, contours_only=False, **settings):
         """Transcribe an upload through the JSON or streaming client contract."""
         registry = getattr(self.server, "analysis_runs", None) if track_run else None
         scope = registry.track() if registry is not None else nullcontext()
@@ -309,9 +309,12 @@ class Handler(LoopbackRequestHandler):
 
                 previews = self.server.scroll_previews.analysis() if settings.get("scene") else nullcontext()
                 with previews as publish_mosaic:
-                    result = transcribe_uploaded_media(studio.root, language, path, allow_empty=allow_empty, emit=notify,
-                                              publish=publish if progress else None, publish_mosaic=publish_mosaic,
-                                              **settings)
+                    if contours_only:
+                        result = {"faceMotion": analyze_contours(studio.root, path, notify)}
+                    else:
+                        result = transcribe_uploaded_media(
+                            studio.root, language, path, allow_empty=allow_empty, emit=notify,
+                            publish=publish if progress else None, publish_mosaic=publish_mosaic, **settings)
                     check_cancelled()
                     if context:
                         with stage(notify, "speaker-context") as progress_stage:

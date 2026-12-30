@@ -69,6 +69,7 @@
 | `voice_studio/core/memory_budget.py` | Local cooperative admission in MiB, shared by Studio and the container SDK. |
 | `voice_studio/core/model_artifacts.py` | Pinned file identities shared by installation, calibration and model execution. |
 | `voice_studio/core/optional_runtime.py` | Find optional inference wheels installed outside the application bundle. |
+| `voice_studio/core/pp_memory.py` | Cooperative memory accounting for one PP-OCR worker in the isolated pilot. |
 | `voice_studio/core/process_usage.py` | Collect process timings without requiring Unix-only resource counters. |
 | `voice_studio/core/service_endpoints.py` | Own and validate the private POSIX directory shared by a Studio and its workers. |
 | `voice_studio/core/storage_cache.py` | Coordinate regenerable storage with its readers across Studio and MCP processes. |
@@ -208,6 +209,7 @@
 | `voice_studio/vision/frame_change_motion.py` | Optional exposure and camera-motion compensation for the frame-change raster. |
 | `voice_studio/vision/frame_change_objects.py` | Use measured regions as additional, bounded detector requests. |
 | `voice_studio/vision/frame_change_panels.py` | Use measured change distribution to locate a persistent split-screen panel. |
+| `voice_studio/vision/frame_change_pulses.py` | Keep short returns through native decoding, cut reconciliation and crop selection. |
 | `voice_studio/vision/frame_change_recognition.py` | Read the contents of selected frame-change crops without inventing objects. |
 | `voice_studio/vision/frame_change_reference.py` | Detect local changes relative to adjacent and last stable frame tiles. |
 | `voice_studio/vision/frame_changes.py` | Measure bounded pixel-change candidates before selecting OCR and object frames. |
@@ -272,16 +274,23 @@
 | `voice_studio/vision/object_tracking_camera.py` | Measure camera displacement outside object boxes for a disputed track continuation. |
 | `voice_studio/vision/object_tracking_contract.py` | Wire contract for detector proposals retained only as existing track evidence. |
 | `voice_studio/vision/ocr_batch.py` | Group private Vision crop requests across uploads, preserving each caller's order. |
+| `voice_studio/vision/ocr_fallback.py` | Choose a repair provider for missing crops inside the current Studio run. |
 | `voice_studio/vision/ocr_frame_quality.py` | Bounded local stroke measurements for ranking already verified OCR crops. |
+| `voice_studio/vision/ocr_reuse.py` | Bound exact PP-OCRv5 detector reuse to one continuous sequence in one worker. |
 | `voice_studio/vision/ocr_session.py` | Share at most two native Vision processes during one scene analysis. |
 | `voice_studio/vision/ocr_texture_retry.py` | Prepare texture-assisted OCR retries for an already tracked line. |
+| `voice_studio/vision/ort_memory.py` | Per-worker ORT memory experiments for synchronous RapidOCR 3.10.1 on CPU. |
 | `voice_studio/vision/person_face_pilot.py` | Sample visible people and retry YuNet on source-resolution head crops. |
 | `voice_studio/vision/person_layers.py` | Select and execute bounded body, gaze or clothing-mask tasks. |
 | `voice_studio/vision/person_motion.py` | Estimate shot-local person motion and relative depth from existing geometry. |
 | `voice_studio/vision/perspective_tracking.py` | Corroborate measured geometry in two samples of the same shot. |
 | `voice_studio/vision/portable_nano.py` | Optional single-image NanoDet provider, preserving OpenCV decoding and recovery. |
+| `voice_studio/vision/pp_ocr.py` | Run the pinned PP-OCRv5 Mobile pair in a separate, reusable CPU worker. |
+| `voice_studio/vision/pp_ocr_profiles.py` | AC-13 pilot controls for the single-request PP-OCRv5 worker (RapidOCR 3.10.1). |
+| `voice_studio/vision/pp_ocr_worker.py` | Private line protocol for local PP-OCRv5 inference. No runtime downloads. |
 | `voice_studio/vision/projective_families.py` | Fit several vanishing directions, including directions at infinity. |
 | `voice_studio/vision/proxy_ahead.py` | Overlap one private FFmpeg encode with the previous face scan, never drop a window. |
+| `voice_studio/vision/rec_memory.py` | Limit synchronous PP-OCR inference without changing normalized line tensors. |
 | `voice_studio/vision/recognition_input_policy.py` | Bound optional photometric corrections to temporary recognition inputs. |
 | `voice_studio/vision/recognition_ocr_retry.py` | Retry empty OCR crops with photometric corrections and optional enlargement. |
 | `voice_studio/vision/recognition_photometry.py` | Measure and condition pixels for recognition while leaving source images intact. |
@@ -289,7 +298,7 @@
 | `voice_studio/vision/road_boundary_tracking.py` | Carry a missing lane boundary across one verified pair of frames in a shot. |
 | `voice_studio/vision/scene_graphic_ui.py` | Run bounded native UI detail analysis on promising video samples. |
 | `voice_studio/vision/scene_object_motion.py` | Measure scene-relative displacement from tracked boxes and supported background geometry. |
-| `voice_studio/vision/scene_objects.py` | Decode COCO NanoDet-Plus predictions using the existing OpenCV DNN runtime. |
+| `voice_studio/vision/scene_objects.py` | Run the NanoDet-Plus and PicoDet-M 416 COCO detectors through OpenCV DNN. |
 | `voice_studio/vision/scene_ocr.py` | Run local bilingual OCR and project sector coordinates back onto the video. |
 | `voice_studio/vision/scene_ocr_reuse.py` | Meter OCR within one scene and reuse successful exact crop inputs. |
 | `voice_studio/vision/scene_overlap.py` | Start scene inference from prepared face geometry, validating every input before use. |
@@ -322,6 +331,7 @@
 | `voice_studio/vision/seek_policy.py` | Choose continuation or an independent seek for each requested video frame. |
 | `voice_studio/vision/selective_video.py` | Deadline-bound request protocol for the optional AG Container selective decoder. |
 | `voice_studio/vision/shared_frames.py` | Request-local frame store for repeated analysis of short constant-rate video. |
+| `voice_studio/vision/short_pulse.py` | Local one- or two-frame excursions with measured return to the background. |
 | `voice_studio/vision/shot_moodbook.py` | Extract a compact shot palette and visible-person statistics from sampled video pixels. |
 | `voice_studio/vision/small_object_pass.py` | Add detail from production anchor crops without replacing the baseline observations. |
 | `voice_studio/vision/source_clock.py` | Strict source clock for bounded native video readers, independent of proxy fps. |
@@ -332,6 +342,9 @@
 | `voice_studio/vision/track_clarity.py` | Decode short native windows for optional late-to-early track refinement. |
 | `voice_studio/vision/track_clarity_plan.py` | Select bounded, shot-local anchors from existing detector and OCR observations. |
 | `voice_studio/vision/track_clarity_worker.py` | Extend a visual observation backwards only while its local image evidence holds. |
+| `voice_studio/vision/track_lines.py` | Clip-local line reuse for the synchronous RapidOCR 3.10.1 ESLAV pilot. |
+| `voice_studio/vision/track_ocr.py` | Select temporal video analysis from the immutable mod snapshot for this run. |
+| `voice_studio/vision/track_sequence.py` | Bound PP reuse to one ordered sequence of full frames in one Studio request. |
 | `voice_studio/vision/track_speech_refinement.py` | Verify speech on opt-in recovered head samples using the original local audio. |
 | `voice_studio/vision/track_text_verification.py` | Verify an OCR track using independent reads of its aligned native-frame crops. |
 | `voice_studio/vision/tracking.py` | Persist experiment metadata in MLflow or a standalone SQLite workspace. |
@@ -578,10 +591,17 @@
 | `web/dialogue-audit.js` | Независимая проверка границ диалога, переход к кандидатам по времени исходника и черновики ASR без замены исходного текста. |
 | `web/dub-chat.js` | Парные реплики, прослушивание исходника и управление пробными дублями. |
 | `web/dub-comparison.js` | Слепое прослушивание дорожек дубляжа и оригинальной речи на общей шкале времени. |
+| `web/editor-marks.js` | Управляет отметками на шкале времени. |
 | `web/editor-monitor-actions.js` | Компактные действия монитора: перенос существующих контролов экспорта/разметки, раскрытие масок и восстановление при dispose. |
 | `web/editor-monitor-fullscreen.js` | Сохраняет монитор и его инспектор в полноэкранном режиме. |
 | `web/editor-object-window.js` | Открытие, сворачивание, разворачивание и восстановление окон деталей. |
+| `web/editor-observations.js` | Группирует наблюдения по дорожкам и разделяет разрывы. |
 | `web/editor-panel-resizer.js` | Переиспользуемый AG-adapter изменения размеров панели мышью и клавиатурой. |
+| `web/editor-playback-controls.js` | Синхронизирует кнопки плеера и позицию воспроизведения. |
+| `web/editor-range.js` | Определяет границы фрагмента и повторы. |
+| `web/editor-review.js` | Связывает просмотр, поиск и заметки редактора. |
+| `web/editor-snapshot.js` | Сохраняет кадр из монитора редактора. |
+| `web/editor-track-media.js` | Показывает превью на дорожках редактора. |
 | `web/editor-workspace.js` | Компоновка монитора/инспектора/шкалы, ограничения размеров и сохранение предпочтений рабочей области. |
 | `web/expression-frame-preview.js` | Открытие исходного кадра выражения лица и отрисовка рамки головы с синхронизацией времени video. |
 | `web/external-tts.js` | Показывает параметры внешнего синтеза и изменения в дублях. |
@@ -640,6 +660,7 @@
 | `web/transcript-editor.js` | Редактирование сохранённого транскрипта и отдельных реплик с контролем текущей ревизии. |
 | `web/transcript-inspector.js` | Сворачивание и восстановление правой панели расшифровки без удаления исходного video. |
 | `web/transcript-ocr-checks.js` | Показ расхождений между расшифровкой и текстом на экране с переходом к кадру. |
+| `web/transcript-search.js` | Ищет реплики и открывает их на шкале времени. |
 | `web/transcript-srt.js` | Подготовка SRT с исходными таймкодами и выбором письма для китайского текста. |
 | `web/trial-player.js` | Воспроизводит пробы одного запуска и перемешивает их для слепого сравнения. |
 | `web/trial-workspace.js` | Связывает выбор модели и текущие пробы с обработкой копии звука на экране синтеза. |
@@ -651,6 +672,7 @@
 | `web/video-dub.js` | UI перевода и сборки английского дубляжа, состояния задания и выдачи результата. |
 | `web/video-evidence.js` | Кандидаты фото лица для реплики, основания Light-ASD и действия прикрепления/удаления подтверждённого фото спикера. |
 | `web/video-frame-details.js` | Сведения текущего кадра и панель локальных изменений с переходом к исходному таймкоду. |
+| `web/video-frame-difference.js` | Подсвечивает отличия между двумя кадрами. |
 | `web/video-frame-inspection.js` | Интерактивные данные кадра и переходы к деталям обнаруженных элементов. |
 | `web/video-object-appearance-timeline.js` | Мини-шкала повторных появлений предмета с позициями, интервалами и подсказками времени. |
 | `web/video-object-profile.js` | Представление цифрового профиля предмета, исходных меток/уверенности, кадров и склейки прокрутки. |

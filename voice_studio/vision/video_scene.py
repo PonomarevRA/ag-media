@@ -471,7 +471,11 @@ def measure_scene_frames(folder, request, cv2, *, ocr=None, primary=None, auxili
     pilot_results = screens.pilots(frames, ocr, recognize)
     phases.end("pilots")
     objects.finish(frames, pilot_results)
-    stages = {"nanodet": objects.status}
+    # A load failure leaves no network to inspect. Report the frozen selection for this job.
+    pico = getattr(objects.detector, "picodet", False) is True
+    if objects.detector is None:
+        pico = current_snapshot().selected("vision.objects", default="builtin.nanodet") == "builtin.picodet"
+    stages = {"picodet" if pico else "nanodet": objects.status}
     for feature, result in pilot_results.items():
         if result.get("status") in ("failed", "partial"):
             stages[feature] = result["status"]

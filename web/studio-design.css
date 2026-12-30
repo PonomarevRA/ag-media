@@ -630,7 +630,7 @@ button.studio-icon.studio-quiet-action:hover:not(:disabled) {
 }
 :root[data-design-profile="editor"] main .intro h1 { font-weight: 650; }
 :root[data-design-profile="editor"] :is(.engine, .candidate) { border-radius: 2px; }
-:root[data-design-profile="editor"] .editor-timeline .editor-heading output {
+:root[data-design-profile="editor"] .editor-timeline .editor-heading #media-editor-clock {
   border-color: var(--control);
   background: var(--background);
   color: var(--accent);
@@ -686,7 +686,7 @@ button.studio-icon.studio-quiet-action:hover:not(:disabled) {
 .multitrack:is([data-presentation="flat"], [data-presentation="console"]) .track.is-playing { border-color: var(--accent); }
 .multitrack:is([data-presentation="flat"], [data-presentation="console"]) #track-seek { color-scheme: inherit; accent-color: var(--accent); }
 .editor-timeline:is([data-presentation="studio"], [data-presentation="workbench"]) { --editor-content: var(--background); }
-.editor-timeline:is([data-presentation="studio"], [data-presentation="workbench"]) :is(.editor-label, .editor-heading output, .editor-band, .editor-band:nth-child(even)) {
+.editor-timeline:is([data-presentation="studio"], [data-presentation="workbench"]) :is(.editor-label, .editor-heading #media-editor-clock, .editor-band, .editor-band:nth-child(even)) {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
